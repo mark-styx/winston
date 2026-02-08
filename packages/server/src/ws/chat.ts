@@ -242,6 +242,16 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
           }
         }
 
+        if (msg.type === 'clear_display') {
+          // Clear displayed messages but keep context/history intact
+          saveState(projectDir, {
+            chatItems: [],
+          });
+          if (socket.readyState === 1) {
+            socket.send(JSON.stringify({ type: 'display_cleared' }));
+          }
+        }
+
         if (msg.type === 'clear') {
           session.messages.length = 0;
           if (config.llm.systemPrompt) {

@@ -304,6 +304,11 @@ html, body, #root {
   cursor: default;
 }
 
+.chat-reset-btn:hover:not(:disabled) {
+  border-color: #f7768e;
+  color: #f7768e;
+}
+
 .chat-tool-args {
   color: #7dcfff;
   margin-top: 4px;

@@ -48,6 +48,7 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
   const [selectedAgent, setSelectedAgent] = useState('ollama');
   const [includeFile, setIncludeFile] = useState(false);
   const [pendingQueue, setPendingQueue] = useState<PendingMessage[]>([]);
+  const [hasContext, setHasContext] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const streamingContentRef = useRef('');
@@ -149,6 +150,7 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
 
         if (msg.type === 'history') {
           setItems(msg.items || []);
+          if (msg.items?.length > 0) setHasContext(true);
           setAgentMode(msg.agentMode || false);
           if (msg.selectedAgent) {
             setSelectedAgent(msg.selectedAgent);
@@ -209,8 +211,13 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
           setAgentMode(msg.enabled);
         }
 
+        if (msg.type === 'display_cleared') {
+          setItems([]);
+        }
+
         if (msg.type === 'cleared') {
           setItems([]);
+          setHasContext(false);
         }
       };
     }
@@ -264,6 +271,7 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
     }
 
     setItems((prev) => [...prev, { kind: 'text', role: 'user', content: displayContent }]);
+    setHasContext(true);
 
     // If disconnected, queue the message
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
@@ -281,9 +289,14 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
     setAgentMode((prev) => !prev);
   }, []);
 
-  const clearChat = useCallback(() => {
+  const clearDisplay = useCallback(() => {
     if (streaming) return;
-    if (!window.confirm('Clear chat history?')) return;
+    wsRef.current?.send(JSON.stringify({ type: 'clear_display' }));
+  }, [streaming]);
+
+  const clearAll = useCallback(() => {
+    if (streaming) return;
+    if (!window.confirm('Reset context and clear all messages?')) return;
     wsRef.current?.send(JSON.stringify({ type: 'clear' }));
   }, [streaming]);
 
@@ -339,11 +352,19 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
           )}
           <button
             className="chat-clear-btn"
-            onClick={clearChat}
+            onClick={clearDisplay}
             disabled={streaming || items.length === 0}
-            title="New chat"
+            title="Clear displayed messages (keeps context)"
           >
-            New
+            Clear
+          </button>
+          <button
+            className="chat-clear-btn chat-reset-btn"
+            onClick={clearAll}
+            disabled={streaming || !hasContext}
+            title="Reset context and clear all messages"
+          >
+            Reset
           </button>
           <span className={`chat-status ${connected ? 'connected' : ''}`}>
             {connected ? 'Connected' : 'Disconnected'}
