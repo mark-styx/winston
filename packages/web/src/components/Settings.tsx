@@ -6,7 +6,20 @@ interface SettingsProps {
   onClose: () => void;
   onProjectDirChange?: () => void;
   isMobile?: boolean;
+  theme?: string;
+  onThemeChange?: (theme: string) => void;
 }
+
+const THEMES: { id: string; name: string; colors: [string, string, string] }[] = [
+  { id: 'tokyo-night', name: 'Tokyo Night', colors: ['#1a1b26', '#7aa2f7', '#9ece6a'] },
+  { id: 'catppuccin-mocha', name: 'Catppuccin', colors: ['#1e1e2e', '#89b4fa', '#a6e3a1'] },
+  { id: 'dracula', name: 'Dracula', colors: ['#282a36', '#bd93f9', '#50fa7b'] },
+  { id: 'nord', name: 'Nord', colors: ['#2e3440', '#88c0d0', '#a3be8c'] },
+  { id: 'one-dark', name: 'One Dark', colors: ['#282c34', '#61afef', '#98c379'] },
+  { id: 'solarized-dark', name: 'Solarized', colors: ['#002b36', '#268bd2', '#859900'] },
+  { id: 'gruvbox-dark', name: 'Gruvbox', colors: ['#282828', '#83a598', '#b8bb26'] },
+  { id: 'github-light', name: 'Light', colors: ['#ffffff', '#0969da', '#1a7f37'] },
+];
 
 interface LLMConfig {
   baseUrl: string;
@@ -30,7 +43,7 @@ interface ServerConfig {
   host: string;
 }
 
-export default function Settings({ open, onClose, onProjectDirChange, isMobile }: SettingsProps) {
+export default function Settings({ open, onClose, onProjectDirChange, isMobile, theme, onThemeChange }: SettingsProps) {
   const [config, setConfig] = useState<LLMConfig>({
     baseUrl: 'http://localhost:11434/v1',
     model: 'llama3.2',
@@ -146,6 +159,24 @@ export default function Settings({ open, onClose, onProjectDirChange, isMobile }
               placeholder="/path/to/project"
             />
           </label>
+
+          <div className="settings-section-title">Theme</div>
+          <div className="theme-grid">
+            {THEMES.map((t) => (
+              <button
+                key={t.id}
+                className={`theme-option ${theme === t.id ? 'active' : ''}`}
+                onClick={() => onThemeChange?.(t.id)}
+              >
+                <span className="theme-swatch">
+                  {t.colors.map((c, i) => (
+                    <span key={i} className="theme-swatch-dot" style={{ background: c }} />
+                  ))}
+                </span>
+                {t.name}
+              </button>
+            ))}
+          </div>
 
           <div className="settings-section-title">LLM (Ollama)</div>
           <label className="settings-label">

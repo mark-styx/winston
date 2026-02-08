@@ -47,8 +47,15 @@ function AppInner() {
   const [overflowOpen, setOverflowOpen] = useState(false);
   const [chatConnected, setChatConnected] = useState(false);
   const [sharedText, setSharedText] = useState('');
+  const [theme, setTheme] = useState(() => localStorage.getItem('winston-theme') || 'tokyo-night');
   const isMobile = useIsMobile();
   const { toast } = useToast();
+
+  // Apply theme to document
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem('winston-theme', theme);
+  }, [theme]);
 
   const fetchProjectDir = useCallback(() => {
     fetch('/api/config')
@@ -297,7 +304,7 @@ function AppInner() {
           <button className={`mobile-tab ${activeTab === 'terminal' ? 'active' : ''}`} onClick={() => setActiveTab('terminal')}>Terminal</button>
           <button className={`mobile-tab ${activeTab === 'chat' ? 'active' : ''}`} onClick={() => setActiveTab('chat')}>Chat</button>
         </div>
-        <Settings open={settingsOpen} onClose={handleSettingsClose} onProjectDirChange={fetchProjectDir} isMobile />
+        <Settings open={settingsOpen} onClose={handleSettingsClose} onProjectDirChange={fetchProjectDir} isMobile theme={theme} onThemeChange={setTheme} />
         <QuickOpen open={quickOpenOpen} onClose={() => setQuickOpenOpen(false)} onSelect={handleFileSelect} projectDir={projectDir} isMobile />
         <CommandPalette open={commandPaletteOpen} onClose={() => setCommandPaletteOpen(false)} commands={commands} />
         {diffView && (
@@ -389,7 +396,7 @@ function AppInner() {
           </Allotment.Pane>
         </Allotment>
       </div>
-      <Settings open={settingsOpen} onClose={handleSettingsClose} onProjectDirChange={fetchProjectDir} />
+      <Settings open={settingsOpen} onClose={handleSettingsClose} onProjectDirChange={fetchProjectDir} theme={theme} onThemeChange={setTheme} />
       <QuickOpen open={quickOpenOpen} onClose={() => setQuickOpenOpen(false)} onSelect={handleFileSelect} projectDir={projectDir} />
       <CommandPalette open={commandPaletteOpen} onClose={() => setCommandPaletteOpen(false)} commands={commands} />
       {diffView && (
