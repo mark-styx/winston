@@ -1,0 +1,74 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import Fastify from 'fastify';
+import fastifyWebsocket from '@fastify/websocket';
+import fastifyStatic from '@fastify/static';
+import fastifyMultipart from '@fastify/multipart';
+import type { WinstonConfig } from './config.js';
+import { PtyManager } from './pty/manager.js';
+import { registerTerminalWs } from './ws/terminal.js';
+import { registerFilesApi } from './api/files.js';
+import { registerChatWs } from './ws/chat.js';
+import { registerConfigApi } from './api/config.js';
+import { registerGitApi } from './api/git.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+export async function createServer(config: WinstonConfig) {
+  const app = Fastify({ logger: true });
+
+  // Register plugins
+  await app.register(fastifyWebsocket);
+  await app.register(fastifyMultipart, { limits: { fileSize: 50 * 1024 * 1024 } });
+
+  // Serve frontend static files
+  const webDistPath = path.resolve(__dirname, '../../web/dist');
+  await app.register(fastifyStatic, {
+    root: webDistPath,
+    prefix: '/',
+    wildcard: false,
+  });
+
+  // Initialize managers
+  const ptyManager = new PtyManager(config);
+
+  // Register WebSocket routes
+  registerTerminalWs(app, ptyManager);
+  registerChatWs(app, config);
+
+  // Register REST API routes
+  registerFilesApi(app);
+  registerConfigApi(app, config);
+  registerGitApi(app, config);
+
+  // Health check
+  app.get('/api/health', async () => ({ status: 'ok' }));
+
+  // SPA fallback — serve index.html for non-API, non-WS routes
+  app.setNotFoundHandler(async (_req, reply) => {
+    return reply.sendFile('index.html');
+  });
+
+  // Graceful shutdown
+  const shutdown = async () => {
+    ptyManager.destroyAll();
+    await app.close();
+  };
+
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
+
+  return { app, ptyManager, shutdown };
+}
+
+export async function startServer(config: WinstonConfig) {
+  const { app } = await createServer(config);
+
+  await app.listen({
+    port: config.server.port,
+    host: config.server.host,
+  });
+
+  console.log(`Winston server running at http://${config.server.host}:${config.server.port}`);
+  return app;
+}

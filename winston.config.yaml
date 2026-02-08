@@ -1,0 +1,17 @@
+server:
+  port: 3000
+  host: 0.0.0.0
+
+llm:
+  baseUrl: http://localhost:11434/v1
+  apiKey: ""
+  model: llama3.2
+  systemPrompt: "You are a helpful coding assistant."
+
+agent:
+  maxIterations: 10
+  allowedCommands: ["*"]
+
+terminal:
+  shell: /bin/zsh
+  cwd: "~"

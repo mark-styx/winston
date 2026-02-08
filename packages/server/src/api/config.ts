@@ -1,0 +1,144 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import type { FastifyInstance } from 'fastify';
+import { type WinstonConfig, saveConfig } from '../config.js';
+import { getCLIAgentIds, getCLIAgentConfig } from '../llm/cli.js';
+import { loadState, saveState, listRecentProjects } from '../state.js';
+
+const execFileAsync = promisify(execFile);
+
+export function registerConfigApi(app: FastifyInstance, config: WinstonConfig) {
+  app.get('/api/config', async () => {
+    return {
+      server: config.server,
+      llm: {
+        baseUrl: config.llm.baseUrl,
+        model: config.llm.model,
+        systemPrompt: config.llm.systemPrompt,
+        apiKey: config.llm.apiKey ? '***' : '',
+      },
+      agent: config.agent,
+      terminal: config.terminal,
+      project: config.project,
+    };
+  });
+
+  app.put<{ Body: { baseUrl?: string; model?: string; apiKey?: string; systemPrompt?: string } }>(
+    '/api/config/llm',
+    async (req) => {
+      const { baseUrl, model, apiKey, systemPrompt } = req.body;
+      if (baseUrl !== undefined) config.llm.baseUrl = baseUrl;
+      if (model !== undefined) config.llm.model = model;
+      if (apiKey !== undefined) config.llm.apiKey = apiKey;
+      if (systemPrompt !== undefined) config.llm.systemPrompt = systemPrompt;
+      saveConfig(config);
+      return {
+        success: true,
+        llm: {
+          baseUrl: config.llm.baseUrl,
+          model: config.llm.model,
+          systemPrompt: config.llm.systemPrompt,
+          apiKey: config.llm.apiKey ? '***' : '',
+        },
+      };
+    },
+  );
+
+  app.put<{ Body: { directory?: string } }>(
+    '/api/config/project',
+    async (req) => {
+      const { directory } = req.body;
+      if (directory !== undefined) {
+        const resolved = directory.startsWith('~')
+          ? directory.replace('~', os.homedir())
+          : directory;
+        if (!fs.existsSync(resolved)) {
+          return { success: false, error: 'Directory does not exist' };
+        }
+        config.project.directory = resolved;
+      }
+      saveConfig(config);
+      return { success: true, project: config.project };
+    },
+  );
+
+  app.get('/api/agents', async () => {
+    const agents: Array<{
+      id: string;
+      name: string;
+      type: 'openai' | 'cli';
+      available: boolean;
+    }> = [];
+
+    // Enumerate installed Ollama models
+    const EMBEDDING_FAMILIES = new Set(['nomic-bert', 'bert', 'all-minilm']);
+    try {
+      const ollamaBase = config.llm.baseUrl.replace(/\/v1\/?$/, '');
+      const resp = await fetch(`${ollamaBase}/api/tags`);
+      if (resp.ok) {
+        const data = await resp.json() as { models: Array<{ name: string; details?: { family?: string }; size?: number }> };
+        for (const model of data.models) {
+          const family = model.details?.family || '';
+          if (EMBEDDING_FAMILIES.has(family)) continue;
+          agents.push({
+            id: `ollama:${model.name}`,
+            name: model.name,
+            type: 'openai',
+            available: true,
+          });
+        }
+      }
+    } catch {
+      // Ollama not running — no models to list
+    }
+
+    // Check CLI agents
+    for (const agentId of getCLIAgentIds()) {
+      const agentConfig = getCLIAgentConfig(agentId)!;
+      let available = false;
+      try {
+        await execFileAsync('which', [agentConfig.command]);
+        available = true;
+      } catch {
+        // which failed — try direct fs.access
+        try {
+          fs.accessSync(agentConfig.command, fs.constants.X_OK);
+          available = true;
+        } catch {
+          available = false;
+        }
+      }
+      const name = agentId === 'claude' ? 'Claude Code' : agentId === 'cursor' ? 'Cursor Agent' : agentId;
+      agents.push({ id: agentId, name, type: 'cli', available });
+    }
+
+    return agents;
+  });
+
+  app.get('/api/state', async () => {
+    const state = loadState(config.project.directory);
+    return {
+      selectedAgent: state.selectedAgent,
+      selectedFile: state.selectedFile,
+      agentMode: state.agentMode,
+    };
+  });
+
+  app.put<{ Body: { selectedFile?: string | null } }>(
+    '/api/state',
+    async (req) => {
+      const updates: Record<string, any> = {};
+      if (req.body.selectedFile !== undefined) {
+        updates.selectedFile = req.body.selectedFile;
+      }
+      saveState(config.project.directory, updates);
+      return { success: true };
+    },
+  );
+
+  app.get('/api/projects/recent', async () => {
+    return listRecentProjects();
+  });
+}

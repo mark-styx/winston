@@ -1,0 +1,133 @@
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import BottomSheet from './BottomSheet';
+
+interface QuickOpenProps {
+  open: boolean;
+  onClose: () => void;
+  onSelect: (path: string) => void;
+  projectDir?: string;
+  isMobile?: boolean;
+}
+
+export default function QuickOpen({ open, onClose, onSelect, projectDir, isMobile }: QuickOpenProps) {
+  const [query, setQuery] = useState('');
+  const [allFiles, setAllFiles] = useState<string[]>([]);
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  // Load file list when opened
+  useEffect(() => {
+    if (!open) return;
+    setQuery('');
+    setSelectedIndex(0);
+    const params = projectDir ? `?path=${encodeURIComponent(projectDir)}` : '';
+    fetch(`/api/files/list${params}`)
+      .then((r) => r.ok ? r.json() : { files: [] })
+      .then((data) => setAllFiles(data.files || []))
+      .catch(() => {});
+    // Focus input after render
+    setTimeout(() => inputRef.current?.focus(), 50);
+  }, [open, projectDir]);
+
+  // Simple fuzzy match
+  const filtered = useMemo(() => {
+    if (!query.trim()) return allFiles.slice(0, 50);
+    const q = query.toLowerCase();
+    const scored = allFiles
+      .map((f) => {
+        const name = f.split('/').pop()!.toLowerCase();
+        const rel = projectDir ? f.replace(projectDir + '/', '') : f;
+        const relLower = rel.toLowerCase();
+        // Exact name match = highest
+        if (name === q) return { file: f, rel, score: 100 };
+        // Name starts with query
+        if (name.startsWith(q)) return { file: f, rel, score: 80 };
+        // Name contains query
+        if (name.includes(q)) return { file: f, rel, score: 60 };
+        // Path contains query
+        if (relLower.includes(q)) return { file: f, rel, score: 40 };
+        // Subsequence match on name
+        let qi = 0;
+        for (const c of name) {
+          if (qi < q.length && c === q[qi]) qi++;
+        }
+        if (qi === q.length) return { file: f, rel, score: 20 };
+        return null;
+      })
+      .filter(Boolean) as Array<{ file: string; rel: string; score: number }>;
+
+    scored.sort((a, b) => b.score - a.score);
+    return scored.slice(0, 50).map((s) => s.file);
+  }, [query, allFiles, projectDir]);
+
+  const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      onClose();
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setSelectedIndex((i) => Math.min(i + 1, filtered.length - 1));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setSelectedIndex((i) => Math.max(i - 1, 0));
+    } else if (e.key === 'Enter' && filtered.length > 0) {
+      onSelect(filtered[selectedIndex]);
+      onClose();
+    }
+  }, [filtered, selectedIndex, onSelect, onClose]);
+
+  // Reset selection when query changes
+  useEffect(() => {
+    setSelectedIndex(0);
+  }, [query]);
+
+  if (!open) return null;
+
+  const content = (
+    <>
+      <input
+        ref={inputRef}
+        className="quickopen-input"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        onKeyDown={handleKeyDown}
+        placeholder="Type to search files..."
+      />
+      <div className="quickopen-results">
+        {filtered.map((file, i) => {
+          const rel = projectDir ? file.replace(projectDir + '/', '') : file;
+          const name = file.split('/').pop();
+          return (
+            <div
+              key={file}
+              className={`quickopen-item ${i === selectedIndex ? 'selected' : ''}`}
+              onClick={() => { onSelect(file); onClose(); }}
+              onMouseEnter={() => setSelectedIndex(i)}
+            >
+              <span className="quickopen-item-name">{name}</span>
+              <span className="quickopen-item-path">{rel}</span>
+            </div>
+          );
+        })}
+        {filtered.length === 0 && query && (
+          <div className="quickopen-empty">No files match</div>
+        )}
+      </div>
+    </>
+  );
+
+  if (isMobile) {
+    return (
+      <BottomSheet open={open} onClose={onClose}>
+        {content}
+      </BottomSheet>
+    );
+  }
+
+  return (
+    <div className="quickopen-overlay" onClick={onClose}>
+      <div className="quickopen-modal" onClick={(e) => e.stopPropagation()}>
+        {content}
+      </div>
+    </div>
+  );
+}

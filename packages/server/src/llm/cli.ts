@@ -1,0 +1,164 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import { randomUUID } from 'node:crypto';
+
+export interface CLIAgentConfig {
+  command: string;
+  args: string[];
+}
+
+export interface CLIEvent {
+  type: 'text' | 'tool_call' | 'tool_result' | 'error';
+  content?: string;
+  toolName?: string;
+  toolArgs?: string;
+  toolResult?: string;
+}
+
+const CLI_AGENTS: Record<string, CLIAgentConfig> = {
+  claude: {
+    command: '/Users/mark/.local/bin/claude',
+    args: ['-p', '--output-format', 'stream-json', '--verbose'],
+  },
+  cursor: {
+    command: '/usr/local/bin/cursor',
+    args: ['agent', '-p', '--output-format', 'stream-json'],
+  },
+};
+
+export function getCLIAgentConfig(agentId: string): CLIAgentConfig | undefined {
+  return CLI_AGENTS[agentId];
+}
+
+export function getCLIAgentIds(): string[] {
+  return Object.keys(CLI_AGENTS);
+}
+
+export class CLIProvider {
+  private process: ChildProcess | null = null;
+  private sessionId: string | null = null;
+
+  get hasSession(): boolean {
+    return this.sessionId !== null;
+  }
+
+  async *chat(agentId: string, message: string, cwd: string): AsyncIterable<CLIEvent> {
+    const agentConfig = CLI_AGENTS[agentId];
+    if (!agentConfig) {
+      throw new Error(`Unknown CLI agent: ${agentId}`);
+    }
+
+    const args = [...agentConfig.args];
+
+    // Use --resume for follow-up messages, --session-id for first message
+    if (agentId === 'claude') {
+      if (this.sessionId) {
+        args.push('--resume', this.sessionId);
+      } else {
+        this.sessionId = randomUUID();
+        args.push('--session-id', this.sessionId);
+      }
+    }
+
+    args.push(message);
+    const child = spawn(agentConfig.command, args, {
+      cwd,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env },
+    });
+
+    this.process = child;
+
+    // Collect stderr and yield it as error events
+    let stderrBuf = '';
+    child.stderr!.on('data', (chunk: Buffer) => {
+      stderrBuf += chunk.toString();
+    });
+
+    // Track cumulative text already yielded (CLIs send full text in each assistant message)
+    let lastTextLength = 0;
+    // Track tool_use blocks we've already seen (by id) so we don't re-emit
+    const seenToolUseIds = new Set<string>();
+
+    const rl = createInterface({ input: child.stdout! });
+
+    try {
+      for await (const line of rl) {
+        if (!line.trim()) continue;
+
+        let parsed: any;
+        try {
+          parsed = JSON.parse(line);
+        } catch {
+          // Non-JSON stdout line — forward as text
+          yield { type: 'text', content: line + '\n' };
+          continue;
+        }
+
+        // Both claude and cursor use the same NDJSON schema
+        if (parsed.type === 'assistant' && parsed.message?.content) {
+          for (const block of parsed.message.content) {
+            if (block.type === 'text' && block.text) {
+              const fullText = block.text as string;
+              if (fullText.length > lastTextLength) {
+                yield { type: 'text', content: fullText.slice(lastTextLength) };
+                lastTextLength = fullText.length;
+              }
+            }
+            if (block.type === 'tool_use' && block.id && !seenToolUseIds.has(block.id)) {
+              seenToolUseIds.add(block.id);
+              yield {
+                type: 'tool_call',
+                toolName: block.name || 'tool',
+                toolArgs: typeof block.input === 'string'
+                  ? block.input
+                  : JSON.stringify(block.input ?? {}),
+              };
+            }
+            if (block.type === 'tool_result') {
+              const resultText = typeof block.content === 'string'
+                ? block.content
+                : JSON.stringify(block.content ?? '');
+              yield {
+                type: 'tool_result',
+                toolName: block.tool_use_id || '',
+                toolResult: resultText,
+              };
+            }
+          }
+        }
+
+        if (parsed.type === 'result') {
+          // Final result — yield any remaining text
+          if (typeof parsed.result === 'string' && parsed.result.length > lastTextLength) {
+            yield { type: 'text', content: parsed.result.slice(lastTextLength) };
+          }
+          break;
+        }
+      }
+    } finally {
+      this.kill();
+    }
+
+    // Wait for process to exit
+    await new Promise<void>((resolve) => {
+      if (child.exitCode !== null) {
+        resolve();
+      } else {
+        child.on('close', () => resolve());
+      }
+    });
+
+    // Yield any collected stderr
+    if (stderrBuf.trim()) {
+      yield { type: 'error', content: stderrBuf.trim() };
+    }
+  }
+
+  kill() {
+    if (this.process && this.process.exitCode === null) {
+      this.process.kill('SIGTERM');
+      this.process = null;
+    }
+  }
+}
