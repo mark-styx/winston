@@ -17,6 +17,9 @@ interface ChatSession {
   // CLI agents persist across reconnects
   cliProviders: Map<string, CLIProvider>;
   activeCLIProvider: CLIProvider | null;
+  // Display state in memory — survives WS drops, always up-to-date
+  displayItems: any[];
+  displaySelectedAgent: string;
 }
 
 // Sessions persist across WS reconnects, keyed by project directory
@@ -59,6 +62,8 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
         sockets: new Set(),
         cliProviders: new Map(),
         activeCLIProvider: null,
+        displayItems: state.chatItems || [],
+        displaySelectedAgent: state.selectedAgent || '',
       };
       sessions.set(projectDir, session);
     }
@@ -66,14 +71,13 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
     // Add this socket to the session (supports multiple tabs/windows)
     session.sockets.add(socket);
 
-    // Send history to client
-    const state = loadState(projectDir);
-    if (state.chatItems.length > 0) {
+    // Send history from session memory (always up-to-date, survives WS drops)
+    if (session.displayItems.length > 0) {
       socket.send(JSON.stringify({
         type: 'history',
-        items: state.chatItems,
+        items: session.displayItems,
         agentMode: session.agentMode,
-        selectedAgent: state.selectedAgent,
+        selectedAgent: session.displaySelectedAgent,
       }));
     }
 
@@ -110,6 +114,13 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
         const msg = JSON.parse(raw.toString());
 
         if (msg.type === 'save_state') {
+          // Update session memory (survives WS drops)
+          session!.displayItems = msg.items || [];
+          session!.displaySelectedAgent = msg.selectedAgent || '';
+          // Clear stream buffer — client has confirmed it has the items
+          if (!session!.isStreaming) {
+            session!.streamBuffer = [];
+          }
           saveState(projectDir, {
             chatItems: msg.items,
             selectedAgent: msg.selectedAgent,

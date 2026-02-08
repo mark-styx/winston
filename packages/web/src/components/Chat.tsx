@@ -113,6 +113,7 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
     setAgentMode(false);
 
     let disposed = false;
+    let initialHistoryReceived = false;
 
     function connect() {
       if (disposed) return;
@@ -149,8 +150,13 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
         const msg = JSON.parse(event.data);
 
         if (msg.type === 'history') {
-          setItems(msg.items || []);
-          if (msg.items?.length > 0) setHasContext(true);
+          // Only replace items on the first connect — on reconnect, local state is more current
+          if (!initialHistoryReceived) {
+            initialHistoryReceived = true;
+            setItems(msg.items || []);
+            if (msg.items?.length > 0) setHasContext(true);
+          }
+          // Always sync agent settings
           setAgentMode(msg.agentMode || false);
           if (msg.selectedAgent) {
             setSelectedAgent(msg.selectedAgent);
