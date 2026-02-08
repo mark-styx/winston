@@ -158,18 +158,29 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
           return;
         }
 
+        // Server is replaying buffered stream from a previous connection
+        if (msg.type === 'streaming_resume') {
+          setStreaming(true);
+          streamingContentRef.current = '';
+          return;
+        }
+
         if (msg.type === 'token') {
-          streamingContentRef.current += msg.content;
+          setStreaming(true);
           setItems((prev) => {
             const last = prev[prev.length - 1];
             if (last?.kind === 'text' && last.role === 'assistant') {
+              streamingContentRef.current += msg.content;
               return [...prev.slice(0, -1), { kind: 'text', role: 'assistant', content: streamingContentRef.current }];
             }
-            return [...prev, { kind: 'text', role: 'assistant', content: streamingContentRef.current }];
+            // New assistant bubble after tool calls — reset accumulator
+            streamingContentRef.current = msg.content;
+            return [...prev, { kind: 'text', role: 'assistant', content: msg.content }];
           });
         }
 
         if (msg.type === 'tool_call') {
+          setStreaming(true);
           setItems((prev) => {
             const last = prev[prev.length - 1];
             if (last?.kind === 'tool_call' && last.name === msg.name && !last.result) {
@@ -270,7 +281,18 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
       }
     }
 
-    setItems((prev) => [...prev, { kind: 'text', role: 'user', content: displayContent }]);
+    setItems((prev) => {
+      const newItems = [...prev, { kind: 'text', role: 'user', content: displayContent }];
+      // Save immediately so the user message is on disk before streaming starts
+      if (wsRef.current?.readyState === 1) {
+        wsRef.current.send(JSON.stringify({
+          type: 'save_state',
+          items: newItems,
+          selectedAgent: selectedAgentRef.current,
+        }));
+      }
+      return newItems;
+    });
     setHasContext(true);
 
     // If disconnected, queue the message

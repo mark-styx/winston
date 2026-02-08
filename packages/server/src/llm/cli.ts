@@ -77,6 +77,8 @@ export class CLIProvider {
 
     // Track cumulative text already yielded (CLIs send full text in each assistant message)
     let lastTextLength = 0;
+    // Track the assistant message id so we can reset lastTextLength on new turns
+    let lastMessageId: string | null = null;
     // Track tool_use blocks we've already seen (by id) so we don't re-emit
     const seenToolUseIds = new Set<string>();
 
@@ -97,6 +99,13 @@ export class CLIProvider {
 
         // Both claude and cursor use the same NDJSON schema
         if (parsed.type === 'assistant' && parsed.message?.content) {
+          // Reset text tracking when a new assistant turn begins
+          const msgId = parsed.message.id;
+          if (msgId && msgId !== lastMessageId) {
+            lastMessageId = msgId;
+            lastTextLength = 0;
+          }
+
           for (const block of parsed.message.content) {
             if (block.type === 'text' && block.text) {
               const fullText = block.text as string;

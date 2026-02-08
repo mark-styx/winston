@@ -18,20 +18,20 @@ export function registerTerminalWs(app: FastifyInstance, ptyManager: PtyManager)
       return;
     }
 
-    // PTY stdout → WebSocket
-    const onData = session.process.onData((data: string) => {
-      if (socket.readyState === 1) {
-        socket.send(data);
-      }
-    });
-
-    // Handle PTY exit
-    const onExit = session.process.onExit(({ exitCode }) => {
+    // Per-socket handlers so we can detach cleanly
+    const onData = (data: string) => {
+      if (socket.readyState === 1) socket.send(data);
+    };
+    const onExit = (exitCode: number) => {
       if (socket.readyState === 1) {
         socket.send(`\r\n\x1b[33m[Process exited with code ${exitCode}]\x1b[0m\r\n`);
         socket.close();
       }
-    });
+    };
+
+    // Attach and replay buffered output
+    const buffered = ptyManager.attach(sessionId, onData, onExit);
+    if (buffered) socket.send(buffered);
 
     // WebSocket → PTY stdin
     socket.on('message', (message: Buffer | string) => {
@@ -51,11 +51,9 @@ export function registerTerminalWs(app: FastifyInstance, ptyManager: PtyManager)
       session.process.write(data);
     });
 
-    // Cleanup on disconnect
+    // Detach this specific socket — PTY stays alive for other tabs/reconnects
     socket.on('close', () => {
-      onData.dispose();
-      onExit.dispose();
-      ptyManager.destroy(sessionId);
+      ptyManager.detach(sessionId, onData, onExit);
     });
   });
 }
