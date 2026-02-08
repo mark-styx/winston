@@ -288,16 +288,21 @@
 }
 
 html, body, #root {
-  height: 100%;
+  height: 100vh;
+  height: 100dvh;
   width: 100%;
   overflow: hidden;
   background: var(--bg-primary);
   color: var(--text-primary);
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  /* Prevent iOS overscroll bounce */
+  overscroll-behavior: none;
+  -webkit-overflow-scrolling: touch;
 }
 
 .app {
-  height: 100%;
+  height: 100vh;
+  height: 100dvh;
   width: 100%;
   display: flex;
   flex-direction: column;
@@ -698,7 +703,9 @@ html, body, #root {
   display: flex;
   gap: 8px;
   padding: 12px;
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
   border-top: 1px solid var(--border);
+  flex-shrink: 0;
 }
 
 .chat-input {
@@ -1008,6 +1015,8 @@ html, body, #root {
   flex: 1;
   overflow: hidden;
   position: relative;
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
 }
 
 .mobile-tab-pane {
@@ -1065,6 +1074,11 @@ html, body, #root {
 
 .app.mobile .chat-input {
   font-size: 16px;
+}
+
+/* Mobile tabs already handle safe-area-inset-bottom, so don't double-pad */
+.app.mobile .chat-input-area {
+  padding-bottom: 12px;
 }
 
 /* Safe area for notched phones */
@@ -2160,10 +2174,12 @@ html, body, #root {
 
   .settings-overlay {
     padding: 8px;
+    padding-top: max(8px, env(safe-area-inset-top, 8px));
   }
 
   .settings-modal {
     max-height: 95vh;
+    max-height: 95dvh;
   }
 }
 
@@ -2244,6 +2260,8 @@ html, body, #root {
   transform: translateY(100%);
   transition: transform 0.3s ease-out;
   z-index: 1501;
+  /* Keep content below status bar on iOS PWA */
+  padding-top: env(safe-area-inset-top, 0px);
 }
 
 .bottom-sheet.open {

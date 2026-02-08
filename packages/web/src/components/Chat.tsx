@@ -235,9 +235,23 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
 
     connect();
 
+    // Reconnect immediately when app returns to foreground (iOS suspends WS)
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && !disposed) {
+        const ws = wsRef.current;
+        if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
+          clearTimeout(reconnectTimerRef.current);
+          reconnectDelayRef.current = 1000;
+          connect();
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
     return () => {
       disposed = true;
       clearTimeout(reconnectTimerRef.current);
+      document.removeEventListener('visibilitychange', onVisibility);
       const ws = wsRef.current;
       if (ws) {
         // Save current state before disconnecting

@@ -124,6 +124,18 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
 
     connect();
 
+    // Reconnect immediately when app returns to foreground (iOS suspends WS)
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && !disposed) {
+        const ws = wsRef.current;
+        if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
+          clearTimeout(reconnectTimerRef.current);
+          connect();
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
     const resizeObserver = new ResizeObserver(() => {
       fitAddon.fit();
     });
@@ -137,6 +149,7 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
     return () => {
       disposed = true;
       clearTimeout(reconnectTimerRef.current);
+      document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('resize', handleWindowResize);
       resizeObserver.disconnect();
       onData.dispose();
