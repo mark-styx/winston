@@ -201,6 +201,49 @@ export function registerGitApi(app: FastifyInstance, config: WinstonConfig) {
     }
   });
 
+  // Blame
+  app.get<{ Querystring: { path: string } }>('/api/git/blame', async (req, reply) => {
+    const cwd = config.project.directory;
+    const { path: filePath } = req.query;
+    if (!filePath) return reply.status(400).send({ error: 'path is required' });
+    try {
+      const output = await git(['blame', '--porcelain', filePath], cwd);
+      const lines: Array<{ hash: string; author: string; date: string; line: number }> = [];
+      const blameLines = output.split('\n');
+      let i = 0;
+      while (i < blameLines.length) {
+        const headerMatch = blameLines[i].match(/^([0-9a-f]{40})\s+(\d+)\s+(\d+)/);
+        if (headerMatch) {
+          const hash = headerMatch[1];
+          const lineNum = parseInt(headerMatch[3], 10);
+          let author = '';
+          let date = '';
+          i++;
+          while (i < blameLines.length && !blameLines[i].startsWith('\t')) {
+            if (blameLines[i].startsWith('author ')) author = blameLines[i].substring(7);
+            if (blameLines[i].startsWith('author-time ')) {
+              const ts = parseInt(blameLines[i].substring(12), 10);
+              const d = new Date(ts * 1000);
+              const now = Date.now();
+              const diffDays = Math.floor((now - d.getTime()) / (86400 * 1000));
+              if (diffDays < 1) date = 'today';
+              else if (diffDays < 7) date = `${diffDays}d ago`;
+              else if (diffDays < 30) date = `${Math.floor(diffDays / 7)}w ago`;
+              else if (diffDays < 365) date = `${Math.floor(diffDays / 30)}mo ago`;
+              else date = `${Math.floor(diffDays / 365)}y ago`;
+            }
+            i++;
+          }
+          lines.push({ hash: hash.substring(0, 8), author, date, line: lineNum });
+        }
+        i++;
+      }
+      return { lines };
+    } catch (err: any) {
+      return reply.status(500).send({ error: err.message || 'git blame failed' });
+    }
+  });
+
   // Fetch
   app.post('/api/git/fetch', async (_req, reply) => {
     const cwd = config.project.directory;

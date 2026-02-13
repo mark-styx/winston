@@ -17,10 +17,19 @@ interface EditorProps {
   onOpenFilesChange?: (files: string[]) => void;
   onFileSelect?: (path: string) => void;
   onCursorChange?: (line: number, col: number) => void;
+  onSelectionChange?: (info: SelectionInfo | null) => void;
   theme?: string;
   fontSize?: number;
   editorInstanceRef?: React.MutableRefObject<any>;
   onSplit?: () => void;
+  pinnedTabs?: string[];
+  onPinnedTabsChange?: (tabs: string[]) => void;
+}
+
+export interface SelectionInfo {
+  selections: number;
+  selectedChars: number;
+  selectedLines: number;
 }
 
 function getLanguage(filePath: string): string {
@@ -50,18 +59,54 @@ function getLanguage(filePath: string): string {
   return langMap[ext || ''] || 'plaintext';
 }
 
-export default function Editor({ filePath, openFiles = [], onOpenFilesChange, onFileSelect, onCursorChange, theme, fontSize = 14, editorInstanceRef, onSplit }: EditorProps) {
+export default function Editor({ filePath, openFiles = [], onOpenFilesChange, onFileSelect, onCursorChange, onSelectionChange, theme, fontSize = 14, editorInstanceRef, onSplit, pinnedTabs = [], onPinnedTabsChange }: EditorProps) {
   const [content, setContent] = useState<string>('');
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [wordWrap, setWordWrap] = useState(true);
   const [tabMenu, setTabMenu] = useState<{ x: number; y: number; tab: string } | null>(null);
   const [mdPreview, setMdPreview] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [editorSettings, setEditorSettings] = useState(() => {
+    const saved = localStorage.getItem('winston-editor-settings');
+    return saved ? JSON.parse(saved) : {
+      minimap: false,
+      bracketPairColorization: true,
+      renderWhitespace: 'none' as string,
+      guides: true,
+      stickyScroll: false,
+    };
+  });
   const contentRef = useRef<string>('');
   const savedContentRef = useRef<string>('');
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout>>();
   const editorRef = useRef<any>(null);
+  const settingsRef = useRef<HTMLDivElement>(null);
   const { readFile, writeFile } = useFiles();
+
+  // Persist editor settings
+  useEffect(() => {
+    localStorage.setItem('winston-editor-settings', JSON.stringify(editorSettings));
+    editorRef.current?.updateOptions({
+      minimap: { enabled: editorSettings.minimap },
+      'bracketPairColorization.enabled': editorSettings.bracketPairColorization,
+      renderWhitespace: editorSettings.renderWhitespace,
+      guides: { indentation: editorSettings.guides, bracketPairs: editorSettings.guides },
+      stickyScroll: { enabled: editorSettings.stickyScroll },
+    });
+  }, [editorSettings]);
+
+  // Close settings popover on outside click
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const handler = (e: MouseEvent) => {
+      if (settingsRef.current && !settingsRef.current.contains(e.target as Node)) {
+        setSettingsOpen(false);
+      }
+    };
+    setTimeout(() => window.addEventListener('click', handler), 0);
+    return () => window.removeEventListener('click', handler);
+  }, [settingsOpen]);
 
   // Load file content when path changes
   useEffect(() => {
@@ -124,30 +169,49 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
     if (isDirty) scheduleAutoSave();
   }, [scheduleAutoSave]);
 
+  const isPinned = useCallback((path: string) => pinnedTabs.includes(path), [pinnedTabs]);
+
+  const togglePin = useCallback((path: string) => {
+    if (!onPinnedTabsChange) return;
+    if (pinnedTabs.includes(path)) {
+      onPinnedTabsChange(pinnedTabs.filter((t) => t !== path));
+    } else {
+      onPinnedTabsChange([...pinnedTabs, path]);
+    }
+  }, [pinnedTabs, onPinnedTabsChange]);
+
   const closeTab = useCallback((path: string, e?: React.MouseEvent) => {
     e?.stopPropagation();
     if (!onOpenFilesChange) return;
+    if (isPinned(path)) return; // Don't close pinned tabs
     const newFiles = openFiles.filter((f) => f !== path);
     onOpenFilesChange(newFiles);
-    // If closing the active tab, switch to the last remaining tab
     if (path === filePath && newFiles.length > 0 && onFileSelect) {
       onFileSelect(newFiles[newFiles.length - 1]);
     } else if (newFiles.length === 0 && onFileSelect) {
       onFileSelect('');
     }
-  }, [openFiles, onOpenFilesChange, onFileSelect, filePath]);
+  }, [openFiles, onOpenFilesChange, onFileSelect, filePath, isPinned]);
 
   const closeOtherTabs = useCallback((path: string) => {
     if (!onOpenFilesChange) return;
-    onOpenFilesChange([path]);
+    // Keep pinned tabs + the specified tab
+    const keep = openFiles.filter((f) => f === path || isPinned(f));
+    onOpenFilesChange(keep);
     onFileSelect?.(path);
-  }, [onOpenFilesChange, onFileSelect]);
+  }, [onOpenFilesChange, onFileSelect, openFiles, isPinned]);
 
   const closeAllTabs = useCallback(() => {
     if (!onOpenFilesChange) return;
-    onOpenFilesChange([]);
-    onFileSelect?.('');
-  }, [onOpenFilesChange, onFileSelect]);
+    // Keep only pinned tabs
+    const keep = openFiles.filter((f) => isPinned(f));
+    onOpenFilesChange(keep);
+    if (keep.length > 0) {
+      onFileSelect?.(keep[0]);
+    } else {
+      onFileSelect?.('');
+    }
+  }, [onOpenFilesChange, onFileSelect, openFiles, isPinned]);
 
   // Close tab context menu on click outside
   useEffect(() => {
@@ -199,14 +263,51 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
     editor.onDidChangeCursorPosition((e: any) => {
       onCursorChange?.(e.position.lineNumber, e.position.column);
     });
-  }, [onCursorChange, editorInstanceRef]);
+    editor.onDidChangeCursorSelection(() => {
+      const selections = editor.getSelections();
+      if (!selections || selections.length === 0) {
+        onSelectionChange?.(null);
+        return;
+      }
+      const model = editor.getModel();
+      if (!model) return;
+      let selectedChars = 0;
+      let selectedLines = 0;
+      for (const sel of selections) {
+        const text = model.getValueInRange(sel);
+        if (text.length > 0) {
+          selectedChars += text.length;
+          selectedLines += sel.endLineNumber - sel.startLineNumber + (sel.endColumn > 1 || sel.endLineNumber > sel.startLineNumber ? 1 : 0);
+        }
+      }
+      if (selectedChars === 0) {
+        onSelectionChange?.(selections.length > 1 ? { selections: selections.length, selectedChars: 0, selectedLines: 0 } : null);
+      } else {
+        onSelectionChange?.({ selections: selections.length, selectedChars, selectedLines });
+      }
+    });
+    // Apply saved editor settings on mount
+    editor.updateOptions({
+      minimap: { enabled: editorSettings.minimap },
+      'bracketPairColorization.enabled': editorSettings.bracketPairColorization,
+      renderWhitespace: editorSettings.renderWhitespace,
+      guides: { indentation: editorSettings.guides, bracketPairs: editorSettings.guides },
+      stickyScroll: { enabled: editorSettings.stickyScroll },
+    });
+  }, [onCursorChange, onSelectionChange, editorInstanceRef, editorSettings]);
 
   // Update word wrap and font size in existing editor instance
   useEffect(() => {
     editorRef.current?.updateOptions({ wordWrap: wordWrap ? 'on' : 'off', fontSize });
   }, [wordWrap, fontSize]);
 
-  const tabs = openFiles.length > 0 ? openFiles : [filePath];
+  // Sort tabs: pinned first, then unpinned
+  const rawTabs = openFiles.length > 0 ? openFiles : [filePath];
+  const tabs = [...rawTabs].sort((a, b) => {
+    const ap = isPinned(a) ? 0 : 1;
+    const bp = isPinned(b) ? 0 : 1;
+    return ap - bp;
+  });
 
   // Breadcrumb segments from file path
   const segments = filePath.split('/').filter(Boolean);
@@ -217,16 +318,18 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
         {tabs.map((tab) => {
           const name = tab.split('/').pop() || tab;
           const isActive = tab === filePath;
+          const pinned = isPinned(tab);
           return (
             <div
               key={tab}
-              className={`editor-tab ${isActive ? 'active' : ''}`}
+              className={`editor-tab ${isActive ? 'active' : ''} ${pinned ? 'pinned' : ''}`}
               onClick={() => onFileSelect?.(tab)}
               onContextMenu={(e) => { e.preventDefault(); setTabMenu({ x: e.clientX, y: e.clientY, tab }); }}
             >
+              {pinned && <span className="editor-tab-pin">*</span>}
               {name}
               {isActive && dirty && <span className="editor-dirty-dot" />}
-              {tabs.length > 1 && (
+              {!pinned && tabs.length > 1 && (
                 <button
                   className="editor-tab-close"
                   onClick={(e) => closeTab(tab, e)}
@@ -260,6 +363,44 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
               Split
             </button>
           )}
+          <div style={{ position: 'relative' }}>
+            <button
+              className={`editor-wrap-btn ${settingsOpen ? 'active' : ''}`}
+              onClick={(e) => { e.stopPropagation(); setSettingsOpen((v) => !v); }}
+              title="Editor settings"
+            >
+              Settings
+            </button>
+            {settingsOpen && (
+              <div className="editor-settings-popover" ref={settingsRef}>
+                <div className="editor-settings-title">Editor Settings</div>
+                <label className="editor-settings-toggle">
+                  <input type="checkbox" checked={editorSettings.minimap} onChange={(e) => setEditorSettings((s: typeof editorSettings) => ({ ...s, minimap: e.target.checked }))} />
+                  Minimap
+                </label>
+                <label className="editor-settings-toggle">
+                  <input type="checkbox" checked={editorSettings.bracketPairColorization} onChange={(e) => setEditorSettings((s: typeof editorSettings) => ({ ...s, bracketPairColorization: e.target.checked }))} />
+                  Bracket Pair Colors
+                </label>
+                <label className="editor-settings-toggle">
+                  <input type="checkbox" checked={editorSettings.guides} onChange={(e) => setEditorSettings((s: typeof editorSettings) => ({ ...s, guides: e.target.checked }))} />
+                  Indent Guides
+                </label>
+                <label className="editor-settings-toggle">
+                  <input type="checkbox" checked={editorSettings.stickyScroll} onChange={(e) => setEditorSettings((s: typeof editorSettings) => ({ ...s, stickyScroll: e.target.checked }))} />
+                  Sticky Scroll
+                </label>
+                <label className="editor-settings-toggle">
+                  <span>Whitespace</span>
+                  <select value={editorSettings.renderWhitespace} onChange={(e) => setEditorSettings((s: typeof editorSettings) => ({ ...s, renderWhitespace: e.target.value }))}>
+                    <option value="none">None</option>
+                    <option value="boundary">Boundary</option>
+                    <option value="all">All</option>
+                  </select>
+                </label>
+              </div>
+            )}
+          </div>
         </div>
       </div>
       <div className="editor-breadcrumb">
@@ -279,7 +420,7 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
             onChange={handleChange}
             onMount={handleEditorMount}
             options={{
-              minimap: { enabled: false },
+              minimap: { enabled: editorSettings.minimap },
               fontSize,
               fontFamily: "'SF Mono', 'Monaco', 'Menlo', monospace",
               lineNumbers: 'on',
@@ -287,6 +428,9 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
               wordWrap: wordWrap ? 'on' : 'off',
               tabSize: 2,
               automaticLayout: true,
+              renderWhitespace: editorSettings.renderWhitespace,
+              guides: { indentation: editorSettings.guides, bracketPairs: editorSettings.guides },
+              stickyScroll: { enabled: editorSettings.stickyScroll },
             }}
           />
         )}
@@ -298,6 +442,11 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
       </div>
       {tabMenu && (
         <div className="editor-tab-menu" style={{ top: tabMenu.y, left: tabMenu.x }}>
+          {onPinnedTabsChange && (
+            <div className="editor-tab-menu-item" onClick={() => { togglePin(tabMenu.tab); setTabMenu(null); }}>
+              {isPinned(tabMenu.tab) ? 'Unpin Tab' : 'Pin Tab'}
+            </div>
+          )}
           <div className="editor-tab-menu-item" onClick={() => { closeTab(tabMenu.tab); setTabMenu(null); }}>Close</div>
           <div className="editor-tab-menu-item" onClick={() => { closeOtherTabs(tabMenu.tab); setTabMenu(null); }}>Close Others</div>
           <div className="editor-tab-menu-item" onClick={() => { closeAllTabs(); setTabMenu(null); }}>Close All</div>

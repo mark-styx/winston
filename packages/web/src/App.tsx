@@ -14,11 +14,13 @@ import CommandPalette, { type PaletteCommand } from './components/CommandPalette
 import DiffView from './components/DiffView';
 import KeyboardHelp from './components/KeyboardHelp';
 import StatusBar from './components/StatusBar';
+import SymbolOutline from './components/SymbolOutline';
 import { ToastProvider, useToast } from './components/Toast';
 import { useSwipe } from './hooks/useSwipe';
+import type { SelectionInfo } from './components/Editor';
 
 type MobileTab = 'files' | 'editor' | 'terminal' | 'chat';
-type SidebarTab = 'files' | 'search' | 'git';
+type SidebarTab = 'files' | 'search' | 'git' | 'outline';
 
 function useIsMobile() {
   const [mobile, setMobile] = useState(window.innerWidth < 768);
@@ -86,6 +88,9 @@ function AppInner() {
   const [goToLineOpen, setGoToLineOpen] = useState(false);
   const [fontSize, setFontSize] = useState(() => parseInt(localStorage.getItem('winston-font-size') || '14', 10));
   const [recentFiles, setRecentFiles] = useState<string[]>([]);
+  const [selectionInfo, setSelectionInfo] = useState<SelectionInfo | null>(null);
+  const [pinnedTabs, setPinnedTabs] = useState<string[]>([]);
+  const [notifySound, setNotifySound] = useState(() => localStorage.getItem('winston-notify-sound') !== 'false');
   const editorRef = useRef<any>(null);
   const isMobile = useIsMobile();
   const { toast } = useToast();
@@ -261,6 +266,30 @@ function AppInner() {
     localStorage.setItem('winston-font-size', String(fontSize));
   }, [fontSize]);
 
+  // Persist notification sound preference
+  useEffect(() => {
+    localStorage.setItem('winston-notify-sound', String(notifySound));
+  }, [notifySound]);
+
+  // Play notification sound
+  const playNotifySound = useCallback(() => {
+    if (!notifySound) return;
+    try {
+      const ctx = new AudioContext();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(880, ctx.currentTime);
+      osc.frequency.setValueAtTime(1100, ctx.currentTime + 0.1);
+      gain.gain.setValueAtTime(0.15, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.3);
+      osc.start(ctx.currentTime);
+      osc.stop(ctx.currentTime + 0.3);
+    } catch { /* audio not available */ }
+  }, [notifySound]);
+
   const handleFileSelect = useCallback((path: string) => {
     if (!path) {
       setSelectedFile(null);
@@ -344,7 +373,7 @@ function AppInner() {
       // Cmd+B — Toggle sidebar tab
       if (meta && e.key === 'b') {
         e.preventDefault();
-        setSidebarTab((prev) => prev === 'files' ? 'search' : prev === 'search' ? 'git' : 'files');
+        setSidebarTab((prev) => prev === 'files' ? 'search' : prev === 'search' ? 'git' : prev === 'git' ? 'outline' : 'files');
       }
 
       // Cmd+, — Settings
@@ -426,6 +455,8 @@ function AppInner() {
     { id: 'sidebar-files', label: 'Show Files', action: () => setSidebarTab('files') },
     { id: 'sidebar-search', label: 'Show Search', action: () => setSidebarTab('search') },
     { id: 'sidebar-git', label: 'Show Git', action: () => setSidebarTab('git') },
+    { id: 'sidebar-outline', label: 'Show Outline', action: () => setSidebarTab('outline') },
+    { id: 'toggle-notify', label: notifySound ? 'Disable Notification Sound' : 'Enable Notification Sound', action: () => setNotifySound((v) => !v) },
     { id: 'focus-chat', label: 'Focus Chat', shortcut: 'Cmd+K', action: () => chatInputRef.current?.focus() },
     { id: 'toggle-theme', label: 'Toggle Light/Dark', action: () => setTheme((t) => t === 'github-light' ? 'tokyo-night' : 'github-light') },
     { id: 'close-file', label: 'Close Current File', action: () => {
@@ -498,7 +529,7 @@ function AppInner() {
               initialInput={sharedText}
               onUiSync={handleUiSync}
               sendUiSyncRef={sendUiSyncRef}
-              onNewMessage={() => { if (activeTab !== 'chat') setChatBadge(true); }}
+              onNewMessage={() => { if (activeTab !== 'chat') setChatBadge(true); playNotifySound(); }}
             />
           </div>
         </div>
@@ -540,9 +571,12 @@ function AppInner() {
           onOpenFilesChange={setOpenFiles}
           onFileSelect={handleFileSelect}
           onCursorChange={(line, col) => setCursorPos({ line, col })}
+          onSelectionChange={setSelectionInfo}
           theme={resolvedTheme}
           fontSize={fontSize}
           editorInstanceRef={editorRef}
+          pinnedTabs={pinnedTabs}
+          onPinnedTabsChange={setPinnedTabs}
         />
         {goToLineOpen && (
           <GoToLineDialog
@@ -591,6 +625,12 @@ function AppInner() {
                 >
                   Git
                 </button>
+                <button
+                  className={`sidebar-tab ${sidebarTab === 'outline' ? 'active' : ''}`}
+                  onClick={() => setSidebarTab('outline')}
+                >
+                  Outline
+                </button>
               </div>
               {sidebarTab === 'files' && (
                 <FileTree rootPath={projectDir} onFileSelect={handleFileSelect} selectedFile={selectedFile ?? undefined} />
@@ -600,6 +640,9 @@ function AppInner() {
               )}
               {sidebarTab === 'git' && (
                 <GitPanel projectDir={projectDir} />
+              )}
+              {sidebarTab === 'outline' && (
+                <SymbolOutline filePath={selectedFile} editorRef={editorRef} />
               )}
             </div>
           </Allotment.Pane>
@@ -615,10 +658,13 @@ function AppInner() {
                         onOpenFilesChange={setOpenFiles}
                         onFileSelect={handleFileSelect}
                         onCursorChange={(line, col) => setCursorPos({ line, col })}
+                        onSelectionChange={setSelectionInfo}
                         theme={resolvedTheme}
                         fontSize={fontSize}
                         editorInstanceRef={editorRef}
                         onSplit={() => { if (selectedFile) setSplitFile(selectedFile); }}
+                        pinnedTabs={pinnedTabs}
+                        onPinnedTabsChange={setPinnedTabs}
                       />
                     </Allotment.Pane>
                     <Allotment.Pane>
@@ -637,10 +683,13 @@ function AppInner() {
                     onOpenFilesChange={setOpenFiles}
                     onFileSelect={handleFileSelect}
                     onCursorChange={(line, col) => setCursorPos({ line, col })}
+                    onSelectionChange={setSelectionInfo}
                     theme={resolvedTheme}
                     fontSize={fontSize}
                     editorInstanceRef={editorRef}
                     onSplit={() => { if (selectedFile) setSplitFile(selectedFile); }}
+                    pinnedTabs={pinnedTabs}
+                    onPinnedTabsChange={setPinnedTabs}
                   />
                 )}
               </Allotment.Pane>
@@ -659,6 +708,7 @@ function AppInner() {
               initialInput={sharedText}
               onUiSync={handleUiSync}
               sendUiSyncRef={sendUiSyncRef}
+              onNewMessage={playNotifySound}
             />
           </Allotment.Pane>
         </Allotment>
@@ -667,7 +717,7 @@ function AppInner() {
       <QuickOpen open={quickOpenOpen} onClose={() => setQuickOpenOpen(false)} onSelect={handleFileSelect} projectDir={projectDir} recentFiles={recentFiles} />
       <CommandPalette open={commandPaletteOpen} onClose={() => setCommandPaletteOpen(false)} commands={commands} />
       <KeyboardHelp open={keyboardHelpOpen} onClose={() => setKeyboardHelpOpen(false)} />
-      <StatusBar filePath={selectedFile} gitBranch={gitBranch} connected={chatConnected} cursorLine={cursorPos.line} cursorCol={cursorPos.col} fontSize={fontSize} />
+      <StatusBar filePath={selectedFile} gitBranch={gitBranch} connected={chatConnected} cursorLine={cursorPos.line} cursorCol={cursorPos.col} fontSize={fontSize} selectionInfo={selectionInfo} />
       {goToLineOpen && (
         <GoToLineDialog
           onGo={(line) => { editorRef.current?.revealLineInCenter(line); editorRef.current?.setPosition({ lineNumber: line, column: 1 }); editorRef.current?.focus(); setGoToLineOpen(false); }}

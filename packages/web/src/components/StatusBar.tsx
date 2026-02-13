@@ -1,3 +1,9 @@
+interface SelectionInfo {
+  selections: number;
+  selectedChars: number;
+  selectedLines: number;
+}
+
 interface StatusBarProps {
   filePath?: string | null;
   gitBranch?: string;
@@ -5,6 +11,7 @@ interface StatusBarProps {
   cursorLine?: number;
   cursorCol?: number;
   fontSize?: number;
+  selectionInfo?: SelectionInfo | null;
 }
 
 function getLang(path: string): string {
@@ -17,7 +24,7 @@ function getLang(path: string): string {
   return map[ext] || ext.toUpperCase() || 'Plain Text';
 }
 
-export default function StatusBar({ filePath, gitBranch, connected, cursorLine, cursorCol, fontSize }: StatusBarProps) {
+export default function StatusBar({ filePath, gitBranch, connected, cursorLine, cursorCol, fontSize, selectionInfo }: StatusBarProps) {
   return (
     <div className="status-bar">
       <div className="status-bar-left">
@@ -31,6 +38,16 @@ export default function StatusBar({ filePath, gitBranch, connected, cursorLine, 
       <div className="status-bar-right">
         {filePath && cursorLine != null && (
           <span className="status-bar-item">Ln {cursorLine}, Col {cursorCol ?? 1}</span>
+        )}
+        {selectionInfo && selectionInfo.selectedChars > 0 && (
+          <span className="status-bar-item status-bar-selection">
+            {selectionInfo.selectedChars} selected{selectionInfo.selectedLines > 1 ? ` (${selectionInfo.selectedLines} lines)` : ''}
+          </span>
+        )}
+        {selectionInfo && selectionInfo.selections > 1 && selectionInfo.selectedChars === 0 && (
+          <span className="status-bar-item status-bar-selection">
+            {selectionInfo.selections} cursors
+          </span>
         )}
         {filePath && (
           <span className="status-bar-item">{getLang(filePath)}</span>
