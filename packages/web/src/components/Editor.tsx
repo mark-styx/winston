@@ -74,6 +74,9 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [blameVisible, setBlameVisible] = useState(false);
   const [dragOverTab, setDragOverTab] = useState<string | null>(null);
+  const [breadcrumbDropdown, setBreadcrumbDropdown] = useState<{ segIdx: number; items: Array<{ name: string; path: string; type: string }> } | null>(null);
+  const [tabScrollable, setTabScrollable] = useState(false);
+  const tabBarRef = useRef<HTMLDivElement>(null);
   const [editorSettings, setEditorSettings] = useState(() => {
     const saved = localStorage.getItem('winston-editor-settings');
     return saved ? JSON.parse(saved) : {
@@ -426,6 +429,48 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
         onSelectionChange?.({ selections: selections.length, selectedChars, selectedLines });
       }
     });
+    // Color preview decorations for CSS colors
+    const colorDecRef = { current: null as any };
+    const updateColorDecorations = () => {
+      const model = editor.getModel();
+      const monaco = (window as any).monaco;
+      if (!model || !monaco) return;
+      const text = model.getValue();
+      const colorRegex = /#([0-9a-fA-F]{3,8})\b|rgba?\(\s*\d+[\s,]+\d+[\s,]+\d+(?:[\s,/]+[\d.]+%?)?\s*\)|hsl\([^)]+\)/g;
+      const decorations: any[] = [];
+      let match;
+      while ((match = colorRegex.exec(text)) !== null) {
+        const pos = model.getPositionAt(match.index);
+        const endPos = model.getPositionAt(match.index + match[0].length);
+        decorations.push({
+          range: new monaco.Range(pos.lineNumber, pos.column, endPos.lineNumber, endPos.column),
+          options: {
+            before: {
+              content: '\u00A0\u00A0',
+              inlineClassName: 'color-preview-swatch',
+              inlineClassNameAffectsLetterSpacing: true,
+            },
+            beforeContentClassName: `color-preview-swatch-bg`,
+          },
+        });
+      }
+      if (colorDecRef.current) colorDecRef.current.clear();
+      colorDecRef.current = editor.createDecorationsCollection(decorations);
+      // Inject inline color styles via CSS custom properties on decoration elements
+      requestAnimationFrame(() => {
+        const elements = document.querySelectorAll('.color-preview-swatch');
+        const colorMatches = text.matchAll(/#([0-9a-fA-F]{3,8})\b|rgba?\(\s*\d+[\s,]+\d+[\s,]+\d+(?:[\s,/]+[\d.]+%?)?\s*\)|hsl\([^)]+\)/g);
+        const colors = [...colorMatches].map((m) => m[0]);
+        elements.forEach((el, idx) => {
+          if (colors[idx]) {
+            (el as HTMLElement).style.backgroundColor = colors[idx];
+          }
+        });
+      });
+    };
+    editor.onDidChangeModelContent(updateColorDecorations);
+    setTimeout(updateColorDecorations, 500);
+
     // Apply saved editor settings on mount
     editor.updateOptions({
       minimap: { enabled: editorSettings.minimap },
@@ -449,12 +494,52 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
     return ap - bp;
   });
 
+  // Tab overflow scroll detection
+  useEffect(() => {
+    const el = tabBarRef.current;
+    if (!el) return;
+    const check = () => setTabScrollable(el.scrollWidth > el.clientWidth);
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [tabs.length]);
+
+  const scrollTabs = useCallback((dir: 'left' | 'right') => {
+    tabBarRef.current?.scrollBy({ left: dir === 'left' ? -120 : 120, behavior: 'smooth' });
+  }, []);
+
+  // Breadcrumb click to show sibling files
+  const handleBreadcrumbClick = useCallback((segIdx: number) => {
+    if (!filePath) return;
+    const parts = filePath.split('/').filter(Boolean);
+    const dirPath = '/' + parts.slice(0, segIdx + 1).join('/');
+    // If clicking the file segment itself, do nothing
+    if (segIdx === parts.length - 1) return;
+    fetch(`/api/files?path=${encodeURIComponent(dirPath)}`)
+      .then((r) => r.ok ? r.json() : [])
+      .then((items: Array<{ name: string; path: string; type: string }>) => {
+        setBreadcrumbDropdown({ segIdx, items: items.filter((f: any) => f.type === 'file').slice(0, 20) });
+      })
+      .catch(() => {});
+  }, [filePath]);
+
+  // Close breadcrumb dropdown on outside click
+  useEffect(() => {
+    if (!breadcrumbDropdown) return;
+    const handler = () => setBreadcrumbDropdown(null);
+    setTimeout(() => window.addEventListener('click', handler), 0);
+    return () => window.removeEventListener('click', handler);
+  }, [breadcrumbDropdown]);
+
   // Breadcrumb segments from file path
   const segments = filePath.split('/').filter(Boolean);
 
   return (
     <div className="editor-container">
-      <div className="editor-tab-bar">
+      <div className="editor-tab-bar-wrapper">
+        {tabScrollable && <button className="editor-tab-scroll-btn left" onClick={() => scrollTabs('left')}>&lsaquo;</button>}
+      <div className="editor-tab-bar" ref={tabBarRef}>
         {tabs.map((tab) => {
           const name = tab.split('/').pop() || tab;
           const isActive = tab === filePath;
@@ -576,11 +661,32 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
           </div>
         </div>
       </div>
+        {tabScrollable && <button className="editor-tab-scroll-btn right" onClick={() => scrollTabs('right')}>&rsaquo;</button>}
+      </div>
       <div className="editor-breadcrumb">
         {segments.map((seg, i) => (
-          <span key={i}>
+          <span key={i} style={{ position: 'relative' }}>
             {i > 0 && <span className="editor-breadcrumb-sep">/</span>}
-            <span className={`editor-breadcrumb-seg ${i === segments.length - 1 ? 'current' : ''}`}>{seg}</span>
+            <span
+              className={`editor-breadcrumb-seg ${i === segments.length - 1 ? 'current' : ''}`}
+              onClick={() => handleBreadcrumbClick(i)}
+            >
+              {seg}
+            </span>
+            {breadcrumbDropdown && breadcrumbDropdown.segIdx === i && (
+              <div className="breadcrumb-dropdown" onClick={(e) => e.stopPropagation()}>
+                {breadcrumbDropdown.items.length === 0 && <div className="breadcrumb-dropdown-empty">No files</div>}
+                {breadcrumbDropdown.items.map((item) => (
+                  <div
+                    key={item.path}
+                    className={`breadcrumb-dropdown-item ${item.path === filePath ? 'active' : ''}`}
+                    onClick={() => { onFileSelect?.(item.path); setBreadcrumbDropdown(null); }}
+                  >
+                    {item.name}
+                  </div>
+                ))}
+              </div>
+            )}
           </span>
         ))}
       </div>

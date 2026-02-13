@@ -91,6 +91,10 @@ function AppInner() {
   const [selectionInfo, setSelectionInfo] = useState<SelectionInfo | null>(null);
   const [pinnedTabs, setPinnedTabs] = useState<string[]>([]);
   const [notifySound, setNotifySound] = useState(() => localStorage.getItem('winston-notify-sound') !== 'false');
+  const [snippets, setSnippets] = useState<Array<{ name: string; code: string; language: string }>>(() => {
+    try { return JSON.parse(localStorage.getItem('winston-snippets') || '[]'); } catch { return []; }
+  });
+  const [remoteFile, setRemoteFile] = useState<string | null>(null);
   const editorRef = useRef<any>(null);
   const isMobile = useIsMobile();
   const { toast } = useToast();
@@ -133,6 +137,9 @@ function AppInner() {
       const nativeInputValueSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
       nativeInputValueSetter?.call(chatInputRef.current, data.chatInputDraft);
       chatInputRef.current.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    if (data.presenceFile !== undefined) {
+      setRemoteFile(data.presenceFile);
     }
     requestAnimationFrame(() => { isRemoteUpdate.current = false; });
   }, []);
@@ -260,6 +267,7 @@ function AppInner() {
   useEffect(() => { syncUiState({ theme }); }, [theme, syncUiState]);
   useEffect(() => { syncUiState({ activeTerminalTab }); }, [activeTerminalTab, syncUiState]);
   useEffect(() => { syncUiState({ openFiles }); }, [openFiles, syncUiState]);
+  useEffect(() => { syncUiState({ presenceFile: selectedFile }); }, [selectedFile, syncUiState]);
 
   // Persist font size
   useEffect(() => {
@@ -270,6 +278,11 @@ function AppInner() {
   useEffect(() => {
     localStorage.setItem('winston-notify-sound', String(notifySound));
   }, [notifySound]);
+
+  // Persist snippets
+  useEffect(() => {
+    localStorage.setItem('winston-snippets', JSON.stringify(snippets));
+  }, [snippets]);
 
   // Play notification sound
   const playNotifySound = useCallback(() => {
@@ -476,6 +489,33 @@ function AppInner() {
     { id: 'font-decrease', label: 'Decrease Font Size', shortcut: 'Cmd+-', action: () => setFontSize((s) => Math.max(s - 2, 8)) },
     { id: 'split-editor', label: 'Split Editor Right', action: () => { if (selectedFile) setSplitFile(selectedFile); }},
     { id: 'close-split', label: 'Close Split Editor', action: () => setSplitFile(null) },
+    { id: 'save-snippet', label: 'Save Selection as Snippet', action: () => {
+      const editor = editorRef.current;
+      if (!editor) { toast('No active editor', 'error'); return; }
+      const sel = editor.getSelection();
+      const model = editor.getModel();
+      if (!sel || !model) return;
+      const code = model.getValueInRange(sel);
+      if (!code.trim()) { toast('No selection', 'error'); return; }
+      const name = prompt('Snippet name:');
+      if (!name) return;
+      const lang = selectedFile ? selectedFile.split('.').pop() || '' : '';
+      setSnippets((prev) => [...prev, { name, code, language: lang }]);
+      toast(`Snippet "${name}" saved`, 'success');
+    }},
+    ...snippets.map((s, i) => ({
+      id: `snippet-${i}`,
+      label: `Insert Snippet: ${s.name}`,
+      action: () => {
+        const editor = editorRef.current;
+        if (!editor) return;
+        const sel = editor.getSelection();
+        if (sel) {
+          editor.executeEdits('snippet', [{ range: sel, text: s.code }]);
+        }
+      },
+    })),
+    { id: 'clear-snippets', label: 'Clear All Snippets', action: () => { setSnippets([]); toast('Snippets cleared', 'success'); }},
   ];
 
   if (isMobile) {
@@ -732,7 +772,7 @@ function AppInner() {
       <QuickOpen open={quickOpenOpen} onClose={() => setQuickOpenOpen(false)} onSelect={handleFileSelect} projectDir={projectDir} recentFiles={recentFiles} />
       <CommandPalette open={commandPaletteOpen} onClose={() => setCommandPaletteOpen(false)} commands={commands} />
       <KeyboardHelp open={keyboardHelpOpen} onClose={() => setKeyboardHelpOpen(false)} />
-      <StatusBar filePath={selectedFile} gitBranch={gitBranch} connected={chatConnected} cursorLine={cursorPos.line} cursorCol={cursorPos.col} fontSize={fontSize} selectionInfo={selectionInfo} />
+      <StatusBar filePath={selectedFile} gitBranch={gitBranch} connected={chatConnected} cursorLine={cursorPos.line} cursorCol={cursorPos.col} fontSize={fontSize} selectionInfo={selectionInfo} remoteFile={remoteFile} />
       {goToLineOpen && (
         <GoToLineDialog
           onGo={(line) => { editorRef.current?.revealLineInCenter(line); editorRef.current?.setPosition({ lineNumber: line, column: 1 }); editorRef.current?.focus(); setGoToLineOpen(false); }}

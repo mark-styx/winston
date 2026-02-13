@@ -30,6 +30,17 @@ export function registerTerminalsApi(app: FastifyInstance, ptyManager: PtyManage
     return { id: session.id, name: session.name, alive: true };
   });
 
+  /** Rename a terminal session. */
+  app.patch<{ Params: { id: string }; Body: { name: string } }>('/api/terminals/:id', async (req, reply) => {
+    const projectDir = config.project.directory;
+    const session = ptyManager.get(req.params.id);
+    if (!session) return reply.status(404).send({ error: 'not found' });
+    session.name = req.body.name;
+    const allTabs = ptyManager.listSessions(projectDir).map((s) => ({ id: s.id, name: s.name }));
+    saveState(projectDir, { terminalTabs: allTabs });
+    return { success: true };
+  });
+
   /** Destroy a terminal session. */
   app.delete<{ Params: { id: string } }>('/api/terminals/:id', async (req) => {
     const projectDir = config.project.directory;

@@ -47,6 +47,9 @@ export default function TerminalTabs({ projectDir, isMobile, activeTerminalTab: 
     return 13; // mobile default
   });
 
+  const [renamingTab, setRenamingTab] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+
   // Swipe zone ref
   const swipeZoneRef = useRef<HTMLDivElement>(null);
 
@@ -196,6 +199,27 @@ export default function TerminalTabs({ projectDir, isMobile, activeTerminalTab: 
         .catch(() => {});
     }
   }, [tabs.length, setActiveTabAndSync]);
+
+  const startRename = useCallback((id: string) => {
+    const tab = tabs.find((t) => t.id === id);
+    if (!tab) return;
+    setRenamingTab(id);
+    setRenameValue(tab.name);
+  }, [tabs]);
+
+  const commitRename = useCallback((id: string) => {
+    const name = renameValue.trim();
+    if (name) {
+      setTabs((prev) => prev.map((t) => t.id === id ? { ...t, name } : t));
+      // Persist to server
+      fetch(`/api/terminals/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      }).catch(() => {});
+    }
+    setRenamingTab(null);
+  }, [renameValue]);
 
   // Handle terminal death callback
   const handleTerminalDied = useCallback((sessionId: string) => {
@@ -371,8 +395,21 @@ export default function TerminalTabs({ projectDir, isMobile, activeTerminalTab: 
             key={tab.id}
             className={`terminal-tab ${activeTab === tab.id ? 'active' : ''} ${tab.alive === false ? 'dead' : ''}`}
             onClick={() => setActiveTabAndSync(tab.id)}
+            onDoubleClick={() => startRename(tab.id)}
           >
-            <span className="terminal-tab-name">{tab.name}</span>
+            {renamingTab === tab.id ? (
+              <input
+                className="terminal-tab-rename-input"
+                value={renameValue}
+                onChange={(e) => setRenameValue(e.target.value)}
+                onBlur={() => commitRename(tab.id)}
+                onKeyDown={(e) => { if (e.key === 'Enter') commitRename(tab.id); if (e.key === 'Escape') setRenamingTab(null); }}
+                onClick={(e) => e.stopPropagation()}
+                autoFocus
+              />
+            ) : (
+              <span className="terminal-tab-name">{tab.name}</span>
+            )}
             {tab.alive === false && (
               <span className="terminal-tab-dead-dot" title="Terminal exited" />
             )}

@@ -4381,3 +4381,124 @@ button, a, input, textarea, select,
   background: var(--accent-bg);
   border-color: var(--accent);
 }
+
+/* ========== Terminal Tab Rename ========== */
+.terminal-tab-rename-input {
+  background: var(--bg-surface);
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  color: var(--text-primary);
+  font-size: 11px;
+  padding: 1px 4px;
+  width: 80px;
+  outline: none;
+  font-family: inherit;
+}
+
+/* ========== Breadcrumb Folder Picker ========== */
+.breadcrumb-dropdown {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  margin-top: 2px;
+  min-width: 180px;
+  max-height: 240px;
+  overflow-y: auto;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 0;
+  box-shadow: 0 8px 24px var(--shadow);
+  z-index: 200;
+  animation: dropdown-in 0.1s ease-out;
+}
+
+.breadcrumb-dropdown-item {
+  padding: 4px 12px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.breadcrumb-dropdown-item:hover {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.breadcrumb-dropdown-item.active {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.breadcrumb-dropdown-empty {
+  padding: 8px 12px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.editor-breadcrumb-seg {
+  cursor: pointer;
+}
+
+.editor-breadcrumb-seg:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+/* ========== Editor Tab Scroll Overflow ========== */
+.editor-tab-bar-wrapper {
+  display: flex;
+  align-items: stretch;
+}
+
+.editor-tab-bar-wrapper .editor-tab-bar {
+  overflow-x: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  flex: 1;
+  min-width: 0;
+}
+
+.editor-tab-bar-wrapper .editor-tab-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.editor-tab-scroll-btn {
+  flex-shrink: 0;
+  width: 20px;
+  background: var(--bg-deeper);
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.editor-tab-scroll-btn:hover {
+  color: var(--text-primary);
+  background: var(--bg-surface);
+}
+
+/* ========== Color Preview Swatch ========== */
+.color-preview-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  border: 1px solid var(--text-muted);
+  margin-right: 3px;
+  vertical-align: middle;
+}
+
+/* ========== Device Presence ========== */
+.status-bar-presence {
+  color: var(--cyan, var(--accent));
+  font-style: italic;
+  opacity: 0.85;
+}

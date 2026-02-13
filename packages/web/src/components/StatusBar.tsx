@@ -12,6 +12,7 @@ interface StatusBarProps {
   cursorCol?: number;
   fontSize?: number;
   selectionInfo?: SelectionInfo | null;
+  remoteFile?: string | null;
 }
 
 function getLang(path: string): string {
@@ -24,7 +25,7 @@ function getLang(path: string): string {
   return map[ext] || ext.toUpperCase() || 'Plain Text';
 }
 
-export default function StatusBar({ filePath, gitBranch, connected, cursorLine, cursorCol, fontSize, selectionInfo }: StatusBarProps) {
+export default function StatusBar({ filePath, gitBranch, connected, cursorLine, cursorCol, fontSize, selectionInfo, remoteFile }: StatusBarProps) {
   return (
     <div className="status-bar">
       <div className="status-bar-left">
@@ -34,6 +35,11 @@ export default function StatusBar({ filePath, gitBranch, connected, cursorLine, 
         <span className={`status-bar-item status-bar-connection ${connected ? 'connected' : ''}`}>
           {connected ? 'Connected' : 'Disconnected'}
         </span>
+        {remoteFile && (
+          <span className="status-bar-item status-bar-presence" title={`Another device is viewing: ${remoteFile}`}>
+            &#128065; {remoteFile.split('/').pop()}
+          </span>
+        )}
       </div>
       <div className="status-bar-right">
         {filePath && cursorLine != null && (
