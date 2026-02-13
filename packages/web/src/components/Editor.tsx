@@ -18,6 +18,8 @@ interface EditorProps {
   onFileSelect?: (path: string) => void;
   onCursorChange?: (line: number, col: number) => void;
   onSelectionChange?: (info: SelectionInfo | null) => void;
+  onSendToChat?: (text: string) => void;
+  onRevealInTree?: (path: string) => void;
   theme?: string;
   fontSize?: number;
   editorInstanceRef?: React.MutableRefObject<any>;
@@ -64,7 +66,7 @@ export interface Bookmark {
   line: number;
 }
 
-export default function Editor({ filePath, openFiles = [], onOpenFilesChange, onFileSelect, onCursorChange, onSelectionChange, theme, fontSize = 14, editorInstanceRef, onSplit, pinnedTabs = [], onPinnedTabsChange }: EditorProps) {
+export default function Editor({ filePath, openFiles = [], onOpenFilesChange, onFileSelect, onCursorChange, onSelectionChange, onSendToChat, onRevealInTree, theme, fontSize = 14, editorInstanceRef, onSplit, pinnedTabs = [], onPinnedTabsChange }: EditorProps) {
   const [content, setContent] = useState<string>('');
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -76,6 +78,7 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
   const [dragOverTab, setDragOverTab] = useState<string | null>(null);
   const [breadcrumbDropdown, setBreadcrumbDropdown] = useState<{ segIdx: number; items: Array<{ name: string; path: string; type: string }> } | null>(null);
   const [tabScrollable, setTabScrollable] = useState(false);
+  const [floatingToolbar, setFloatingToolbar] = useState<{ x: number; y: number; text: string } | null>(null);
   const tabBarRef = useRef<HTMLDivElement>(null);
   const [editorSettings, setEditorSettings] = useState(() => {
     const saved = localStorage.getItem('winston-editor-settings');
@@ -429,6 +432,34 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
         onSelectionChange?.({ selections: selections.length, selectedChars, selectedLines });
       }
     });
+    // Floating toolbar on selection
+    editor.onMouseUp(() => {
+      const sel = editor.getSelection();
+      const model = editor.getModel();
+      if (!sel || !model || sel.isEmpty()) {
+        setFloatingToolbar(null);
+        return;
+      }
+      const text = model.getValueInRange(sel);
+      if (text.length < 2 || text.length > 5000) {
+        setFloatingToolbar(null);
+        return;
+      }
+      // Get pixel coordinates of the selection end
+      const pos = sel.getEndPosition();
+      const coords = editor.getScrolledVisiblePosition(pos);
+      const domNode = editor.getDomNode();
+      if (coords && domNode) {
+        const rect = domNode.getBoundingClientRect();
+        setFloatingToolbar({ x: rect.left + coords.left, y: rect.top + coords.top - 40, text });
+      }
+    });
+    editor.onDidChangeCursorSelection((e: any) => {
+      if (e.reason === 3) return; // explicit selection, keep toolbar
+      const sel = editor.getSelection();
+      if (!sel || sel.isEmpty()) setFloatingToolbar(null);
+    });
+
     // Color preview decorations for CSS colors
     const colorDecRef = { current: null as any };
     const updateColorDecorations = () => {
@@ -728,12 +759,39 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
           )}
           <div className="editor-tab-menu-item" onClick={() => { closeTab(tabMenu.tab); setTabMenu(null); }}>Close</div>
           <div className="editor-tab-menu-item" onClick={() => { closeOtherTabs(tabMenu.tab); setTabMenu(null); }}>Close Others</div>
+          <div className="editor-tab-menu-item" onClick={() => {
+            if (!onOpenFilesChange) return;
+            const idx = openFiles.indexOf(tabMenu.tab);
+            const keep = openFiles.filter((f, i) => i <= idx || isPinned(f));
+            onOpenFilesChange(keep);
+            setTabMenu(null);
+          }}>Close to the Right</div>
           <div className="editor-tab-menu-item" onClick={() => { closeAllTabs(); setTabMenu(null); }}>Close All</div>
           <div className="editor-tab-menu-sep" />
           <div className="editor-tab-menu-item" onClick={() => { navigator.clipboard.writeText(tabMenu.tab); setTabMenu(null); }}>Copy Path</div>
+          {onRevealInTree && (
+            <div className="editor-tab-menu-item" onClick={() => { onRevealInTree(tabMenu.tab); setTabMenu(null); }}>Reveal in File Tree</div>
+          )}
           {onSplit && (
             <div className="editor-tab-menu-item" onClick={() => { onSplit(); setTabMenu(null); }}>Split Right</div>
           )}
+        </div>
+      )}
+      {floatingToolbar && (
+        <div className="editor-floating-toolbar" style={{ top: floatingToolbar.y, left: floatingToolbar.x }}>
+          <button onClick={() => { navigator.clipboard.writeText(floatingToolbar.text); setFloatingToolbar(null); }}>Copy</button>
+          {onSendToChat && (
+            <>
+              <button onClick={() => { onSendToChat(`Explain this code:\n\`\`\`\n${floatingToolbar.text}\n\`\`\``); setFloatingToolbar(null); }}>Ask AI</button>
+              <button onClick={() => { onSendToChat(`Refactor this code:\n\`\`\`\n${floatingToolbar.text}\n\`\`\``); setFloatingToolbar(null); }}>Refactor</button>
+            </>
+          )}
+          <button onClick={() => {
+            // Search for selected text in project
+            const query = encodeURIComponent(floatingToolbar.text.slice(0, 100));
+            window.dispatchEvent(new CustomEvent('winston-search', { detail: { query: floatingToolbar.text.slice(0, 100) } }));
+            setFloatingToolbar(null);
+          }}>Search</button>
         </div>
       )}
     </div>

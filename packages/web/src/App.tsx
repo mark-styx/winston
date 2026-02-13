@@ -12,6 +12,7 @@ import GitPanel from './components/GitPanel';
 import QuickOpen from './components/QuickOpen';
 import CommandPalette, { type PaletteCommand } from './components/CommandPalette';
 import DiffView from './components/DiffView';
+import { DiffEditor } from '@monaco-editor/react';
 import KeyboardHelp from './components/KeyboardHelp';
 import StatusBar from './components/StatusBar';
 import SymbolOutline from './components/SymbolOutline';
@@ -20,7 +21,13 @@ import { useSwipe } from './hooks/useSwipe';
 import type { SelectionInfo } from './components/Editor';
 
 type MobileTab = 'files' | 'editor' | 'terminal' | 'chat';
-type SidebarTab = 'files' | 'search' | 'git' | 'outline';
+type SidebarTab = 'files' | 'search' | 'git' | 'outline' | 'problems';
+
+interface Workspace {
+  name: string;
+  files: string[];
+  activeFile: string | null;
+}
 
 function useIsMobile() {
   const [mobile, setMobile] = useState(window.innerWidth < 768);
@@ -52,6 +59,55 @@ function GoToLineDialog({ onGo, onClose }: { onGo: (line: number) => void; onClo
             if (e.key === 'Escape') onClose();
           }}
         />
+      </div>
+    </div>
+  );
+}
+
+function FileCompareOverlay({ left, right, onClose, theme, fontSize }: { left: string; right: string; onClose: () => void; theme: string; fontSize: number }) {
+  const [leftContent, setLeftContent] = useState('');
+  const [rightContent, setRightContent] = useState('');
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    setLoading(true);
+    Promise.all([
+      fetch(`/api/files/read?path=${encodeURIComponent(left)}`).then((r) => r.ok ? r.json() : { content: '' }),
+      fetch(`/api/files/read?path=${encodeURIComponent(right)}`).then((r) => r.ok ? r.json() : { content: '' }),
+    ]).then(([l, r]) => {
+      setLeftContent(l.content || '');
+      setRightContent(r.content || '');
+    }).catch(() => {}).finally(() => setLoading(false));
+  }, [left, right]);
+
+  return (
+    <div className="diff-overlay" onClick={onClose}>
+      <div className="diff-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="diff-header">
+          <span className="diff-title">Compare: {left.split('/').pop()} ↔ {right.split('/').pop()}</span>
+          <div className="diff-actions">
+            <button className="diff-cancel-btn" onClick={onClose}>Close</button>
+          </div>
+        </div>
+        <div className="diff-content">
+          {loading ? <div className="diff-loading">Loading...</div> : (
+            <DiffEditor
+              original={leftContent}
+              modified={rightContent}
+              language="plaintext"
+              theme={theme === 'github-light' ? 'vs' : 'vs-dark'}
+              options={{
+                readOnly: true,
+                minimap: { enabled: false },
+                fontSize,
+                fontFamily: "'SF Mono', 'Monaco', 'Menlo', monospace",
+                scrollBeyondLastLine: false,
+                renderSideBySide: true,
+                automaticLayout: true,
+              }}
+            />
+          )}
+        </div>
       </div>
     </div>
   );
@@ -95,6 +151,11 @@ function AppInner() {
     try { return JSON.parse(localStorage.getItem('winston-snippets') || '[]'); } catch { return []; }
   });
   const [remoteFile, setRemoteFile] = useState<string | null>(null);
+  const [workspaces, setWorkspaces] = useState<Workspace[]>(() => {
+    try { return JSON.parse(localStorage.getItem('winston-workspaces') || '[]'); } catch { return []; }
+  });
+  const [compareFiles, setCompareFiles] = useState<{ left: string; right: string } | null>(null);
+  const [diagnostics, setDiagnostics] = useState<Array<{ file: string; line: number; message: string; severity: string }>>([]);
   const editorRef = useRef<any>(null);
   const isMobile = useIsMobile();
   const { toast } = useToast();
@@ -284,6 +345,43 @@ function AppInner() {
     localStorage.setItem('winston-snippets', JSON.stringify(snippets));
   }, [snippets]);
 
+  // Persist workspaces
+  useEffect(() => {
+    localStorage.setItem('winston-workspaces', JSON.stringify(workspaces));
+  }, [workspaces]);
+
+  // Collect Monaco diagnostics periodically
+  useEffect(() => {
+    const interval = setInterval(() => {
+      const monaco = (window as any).monaco;
+      if (!monaco) return;
+      const markers = monaco.editor.getModelMarkers({});
+      const problems = markers
+        .filter((m: any) => m.severity >= 4) // warning & error
+        .map((m: any) => ({
+          file: m.resource?.path || '',
+          line: m.startLineNumber,
+          message: m.message,
+          severity: m.severity >= 8 ? 'error' : 'warning',
+        }))
+        .slice(0, 50);
+      setDiagnostics(problems);
+    }, 3000);
+    return () => clearInterval(interval);
+  }, []);
+
+  // Listen for search events from editor floating toolbar
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const detail = (e as CustomEvent).detail;
+      if (detail?.query) {
+        setSidebarTab('search');
+      }
+    };
+    window.addEventListener('winston-search', handler);
+    return () => window.removeEventListener('winston-search', handler);
+  }, []);
+
   // Play notification sound
   const playNotifySound = useCallback(() => {
     if (!notifySound) return;
@@ -302,6 +400,24 @@ function AppInner() {
       osc.stop(ctx.currentTime + 0.3);
     } catch { /* audio not available */ }
   }, [notifySound]);
+
+  // Send text to chat input
+  const sendTextToChat = useCallback((text: string) => {
+    if (chatInputRef.current) {
+      const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+      nativeSetter?.call(chatInputRef.current, text);
+      chatInputRef.current.dispatchEvent(new Event('input', { bubbles: true }));
+      chatInputRef.current.focus();
+    }
+    if (isMobile) setActiveTab('chat');
+  }, [isMobile]);
+
+  // Reveal file in tree
+  const revealInTree = useCallback((path: string) => {
+    setSidebarTab('files');
+    // The FileTree should auto-expand to show the file since selectedFile will match
+    setSelectedFile(path);
+  }, []);
 
   const handleFileSelect = useCallback((path: string) => {
     if (!path) {
@@ -386,7 +502,7 @@ function AppInner() {
       // Cmd+B — Toggle sidebar tab
       if (meta && e.key === 'b') {
         e.preventDefault();
-        setSidebarTab((prev) => prev === 'files' ? 'search' : prev === 'search' ? 'git' : prev === 'git' ? 'outline' : 'files');
+        setSidebarTab((prev) => prev === 'files' ? 'search' : prev === 'search' ? 'git' : prev === 'git' ? 'outline' : prev === 'outline' ? 'problems' : 'files');
       }
 
       // Cmd+, — Settings
@@ -516,6 +632,27 @@ function AppInner() {
       },
     })),
     { id: 'clear-snippets', label: 'Clear All Snippets', action: () => { setSnippets([]); toast('Snippets cleared', 'success'); }},
+    { id: 'save-workspace', label: 'Save Workspace', action: () => {
+      const name = prompt('Workspace name:');
+      if (!name) return;
+      setWorkspaces((prev) => [...prev.filter((w) => w.name !== name), { name, files: openFiles, activeFile: selectedFile }]);
+      toast(`Workspace "${name}" saved`, 'success');
+    }},
+    ...workspaces.map((w) => ({
+      id: `workspace-${w.name}`,
+      label: `Restore Workspace: ${w.name}`,
+      action: () => {
+        setOpenFiles(w.files);
+        if (w.activeFile) setSelectedFile(w.activeFile);
+        toast(`Workspace "${w.name}" restored`, 'success');
+      },
+    })),
+    { id: 'clear-workspaces', label: 'Clear All Workspaces', action: () => { setWorkspaces([]); toast('Workspaces cleared', 'success'); }},
+    { id: 'compare-files', label: 'Compare Open Files', action: () => {
+      if (openFiles.length < 2) { toast('Need at least 2 open files', 'error'); return; }
+      setCompareFiles({ left: openFiles[0], right: selectedFile || openFiles[1] });
+    }},
+    { id: 'show-problems', label: 'Show Problems', action: () => setSidebarTab('problems') },
   ];
 
   if (isMobile) {
@@ -679,6 +816,12 @@ function AppInner() {
                 >
                   Outline
                 </button>
+                <button
+                  className={`sidebar-tab ${sidebarTab === 'problems' ? 'active' : ''}`}
+                  onClick={() => setSidebarTab('problems')}
+                >
+                  Problems{diagnostics.length > 0 && <span className="sidebar-tab-badge">{diagnostics.length}</span>}
+                </button>
               </div>
               {sidebarTab === 'files' && (
                 <FileTree rootPath={projectDir} onFileSelect={handleFileSelect} selectedFile={selectedFile ?? undefined} />
@@ -691,6 +834,31 @@ function AppInner() {
               )}
               {sidebarTab === 'outline' && (
                 <SymbolOutline filePath={selectedFile} editorRef={editorRef} />
+              )}
+              {sidebarTab === 'problems' && (
+                <div className="problems-panel">
+                  <div className="problems-header">Problems ({diagnostics.length})</div>
+                  {diagnostics.length === 0 && <div className="problems-empty">No problems detected</div>}
+                  <div className="problems-list">
+                    {diagnostics.map((d, i) => (
+                      <div
+                        key={i}
+                        className={`problems-item problems-${d.severity}`}
+                        onClick={() => {
+                          handleFileSelect(d.file);
+                          setTimeout(() => {
+                            editorRef.current?.revealLineInCenter(d.line);
+                            editorRef.current?.setPosition({ lineNumber: d.line, column: 1 });
+                          }, 100);
+                        }}
+                      >
+                        <span className="problems-icon">{d.severity === 'error' ? '\u2716' : '\u26A0'}</span>
+                        <span className="problems-message">{d.message}</span>
+                        <span className="problems-location">{d.file.split('/').pop()}:{d.line}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               )}
             </div>
           </Allotment.Pane>
@@ -707,6 +875,8 @@ function AppInner() {
                         onFileSelect={handleFileSelect}
                         onCursorChange={(line, col) => setCursorPos({ line, col })}
                         onSelectionChange={setSelectionInfo}
+                        onSendToChat={sendTextToChat}
+                        onRevealInTree={revealInTree}
                         theme={resolvedTheme}
                         fontSize={fontSize}
                         editorInstanceRef={editorRef}
@@ -732,6 +902,8 @@ function AppInner() {
                     onFileSelect={handleFileSelect}
                     onCursorChange={(line, col) => setCursorPos({ line, col })}
                     onSelectionChange={setSelectionInfo}
+                    onSendToChat={sendTextToChat}
+                    onRevealInTree={revealInTree}
                     theme={resolvedTheme}
                     fontSize={fontSize}
                     editorInstanceRef={editorRef}
@@ -789,6 +961,7 @@ function AppInner() {
           onClose={() => setDiffView(null)}
         />
       )}
+      {compareFiles && <FileCompareOverlay left={compareFiles.left} right={compareFiles.right} onClose={() => setCompareFiles(null)} theme={resolvedTheme} fontSize={fontSize} />}
     </div>
   );
 }
