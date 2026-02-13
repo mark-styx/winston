@@ -7,6 +7,7 @@ interface EditorProps {
   openFiles?: string[];
   onOpenFilesChange?: (files: string[]) => void;
   onFileSelect?: (path: string) => void;
+  onCursorChange?: (line: number, col: number) => void;
 }
 
 function getLanguage(filePath: string): string {
@@ -36,13 +37,15 @@ function getLanguage(filePath: string): string {
   return langMap[ext || ''] || 'plaintext';
 }
 
-export default function Editor({ filePath, openFiles = [], onOpenFilesChange, onFileSelect }: EditorProps) {
+export default function Editor({ filePath, openFiles = [], onOpenFilesChange, onFileSelect, onCursorChange }: EditorProps) {
   const [content, setContent] = useState<string>('');
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [wordWrap, setWordWrap] = useState(true);
   const contentRef = useRef<string>('');
   const savedContentRef = useRef<string>('');
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout>>();
+  const editorRef = useRef<any>(null);
   const { readFile, writeFile } = useFiles();
 
   // Load file content when path changes
@@ -127,7 +130,22 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
     );
   }
 
+  const handleEditorMount = useCallback((editor: any) => {
+    editorRef.current = editor;
+    editor.onDidChangeCursorPosition((e: any) => {
+      onCursorChange?.(e.position.lineNumber, e.position.column);
+    });
+  }, [onCursorChange]);
+
+  // Update word wrap in existing editor instance
+  useEffect(() => {
+    editorRef.current?.updateOptions({ wordWrap: wordWrap ? 'on' : 'off' });
+  }, [wordWrap]);
+
   const tabs = openFiles.length > 0 ? openFiles : [filePath];
+
+  // Breadcrumb segments from file path
+  const segments = filePath.split('/').filter(Boolean);
 
   return (
     <div className="editor-container">
@@ -155,6 +173,23 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
           );
         })}
         {saving && <span className="editor-saving">Saving...</span>}
+        <div className="editor-toolbar-right">
+          <button
+            className={`editor-wrap-btn ${wordWrap ? 'active' : ''}`}
+            onClick={() => setWordWrap((v) => !v)}
+            title={wordWrap ? 'Word wrap ON' : 'Word wrap OFF'}
+          >
+            Wrap
+          </button>
+        </div>
+      </div>
+      <div className="editor-breadcrumb">
+        {segments.map((seg, i) => (
+          <span key={i}>
+            {i > 0 && <span className="editor-breadcrumb-sep">/</span>}
+            <span className={`editor-breadcrumb-seg ${i === segments.length - 1 ? 'current' : ''}`}>{seg}</span>
+          </span>
+        ))}
       </div>
       <div className="editor-content">
         <MonacoEditor
@@ -162,13 +197,14 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
           value={content}
           theme="vs-dark"
           onChange={handleChange}
+          onMount={handleEditorMount}
           options={{
             minimap: { enabled: false },
             fontSize: 14,
             fontFamily: "'SF Mono', 'Monaco', 'Menlo', monospace",
             lineNumbers: 'on',
             scrollBeyondLastLine: false,
-            wordWrap: 'on',
+            wordWrap: wordWrap ? 'on' : 'off',
             tabSize: 2,
             automaticLayout: true,
           }}

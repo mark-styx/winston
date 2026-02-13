@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, type DragEvent } from 'react';
 import type { FileEntry } from '../hooks/useFiles';
 import { useFiles } from '../hooks/useFiles';
 import { usePullToRefresh } from '../hooks/usePullToRefresh';
@@ -140,6 +140,36 @@ export default function FileTree({ rootPath, onFileSelect, selectedFile, isMobil
   }, [refresh]);
 
   const { refreshing } = usePullToRefresh(contentRef, refresh);
+  const [dragOver, setDragOver] = useState(false);
+
+  const handleDrop = useCallback(async (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragOver(false);
+    const files = e.dataTransfer?.files;
+    if (!files || files.length === 0) return;
+    for (const file of Array.from(files)) {
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('path', currentPath || rootPath || '');
+      try {
+        await fetch('/api/files/upload', { method: 'POST', body: formData });
+      } catch { /* ignore */ }
+    }
+    refresh();
+    onUploadComplete?.();
+  }, [currentPath, rootPath, refresh, onUploadComplete]);
+
+  const handleDragOver = useCallback((e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDragOver(true);
+  }, []);
+
+  const handleDragLeave = useCallback((e: DragEvent<HTMLDivElement>) => {
+    // Only trigger if leaving the container itself
+    if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+    setDragOver(false);
+  }, []);
 
   // Focus input when shown
   useEffect(() => {
@@ -269,7 +299,7 @@ export default function FileTree({ rootPath, onFileSelect, selectedFile, isMobil
   }, [currentPath, rootPath, refresh, onUploadComplete]);
 
   return (
-    <div className="file-tree" onContextMenu={handleRootContextMenu}>
+    <div className={`file-tree ${dragOver ? 'drag-over' : ''}`} onContextMenu={handleRootContextMenu} onDrop={handleDrop} onDragOver={handleDragOver} onDragLeave={handleDragLeave}>
       <div className="file-tree-header">
         <span className="file-tree-title">FILES</span>
         {isMobile && (

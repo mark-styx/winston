@@ -454,6 +454,31 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
     wsRef.current?.send(JSON.stringify({ type: 'clear' }));
   }, [streaming]);
 
+  const exportChat = useCallback(() => {
+    const agentName = agents.find((a) => a.id === selectedAgent)?.name || 'AI';
+    const lines = items.map((item) => {
+      if (item.kind === 'text') {
+        const role = item.role === 'user' ? '**You**' : item.role === 'error' ? '**Error**' : `**${agentName}**`;
+        return `### ${role}\n\n${item.content}\n`;
+      }
+      if (item.kind === 'tool_call') {
+        let s = `> **Tool: ${item.name}**`;
+        if (item.args) s += `\n> \`${item.args}\``;
+        if (item.result) s += `\n> Result: ${item.result.slice(0, 200)}${item.result.length > 200 ? '...' : ''}`;
+        return s + '\n';
+      }
+      return '';
+    });
+    const md = `# Chat Export\n\n${lines.join('\n---\n\n')}`;
+    const blob = new Blob([md], { type: 'text/markdown' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `winston-chat-${new Date().toISOString().slice(0, 10)}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }, [items, agents, selectedAgent]);
+
   const handleAgentChange = useCallback((newAgent: string) => {
     setSelectedAgent(newAgent);
     setTimeout(() => {
@@ -492,14 +517,15 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
     if (atMatch) {
       const query = atMatch[1].toLowerCase();
       const matches = fileListCache.current
-        .map((f) => f.replace(/.*\//, '')) // basename
-        .filter((f) => f.toLowerCase().includes(query))
-        .slice(0, 8);
-      // dedupe
-      const unique = [...new Set(matches)];
-      setFileSuggestions(unique);
+        .filter((f) => {
+          const lower = f.toLowerCase();
+          const basename = lower.split('/').pop() || '';
+          return basename.includes(query) || lower.includes(query);
+        })
+        .slice(0, 10);
+      setFileSuggestions(matches);
       setSuggestionIdx(0);
-      setShowSuggestions(unique.length > 0);
+      setShowSuggestions(matches.length > 0);
     } else {
       setShowSuggestions(false);
     }
@@ -638,6 +664,15 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
               Agent {agentMode ? 'ON' : 'OFF'}
             </button>
           )}
+          {items.length > 0 && (
+            <button
+              className="chat-clear-btn"
+              onClick={exportChat}
+              title="Export chat as markdown"
+            >
+              Export
+            </button>
+          )}
           <button
             className="chat-clear-btn"
             onClick={clearDisplay}
@@ -740,15 +775,20 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
             )}
             {showSuggestions && (
               <div className="chat-suggestions">
-                {fileSuggestions.map((f, i) => (
-                  <div
-                    key={f}
-                    className={`chat-suggestion-item ${i === suggestionIdx ? 'selected' : ''}`}
-                    onMouseDown={(e) => { e.preventDefault(); applySuggestion(f); }}
-                  >
-                    {f}
-                  </div>
-                ))}
+                {fileSuggestions.map((f, i) => {
+                  const basename = f.split('/').pop() || f;
+                  const dir = f.slice(0, f.length - basename.length);
+                  return (
+                    <div
+                      key={f}
+                      className={`chat-suggestion-item ${i === suggestionIdx ? 'selected' : ''}`}
+                      onMouseDown={(e) => { e.preventDefault(); applySuggestion(basename); }}
+                    >
+                      <span className="suggestion-basename">{basename}</span>
+                      {dir && <span className="suggestion-path">{dir}</span>}
+                    </div>
+                  );
+                })}
               </div>
             )}
             <textarea

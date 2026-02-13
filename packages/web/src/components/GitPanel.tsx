@@ -49,6 +49,8 @@ export default function GitPanel({ projectDir }: GitPanelProps) {
   const [newBranchName, setNewBranchName] = useState('');
   const [showNewBranch, setShowNewBranch] = useState(false);
   const [error, setError] = useState('');
+  const [diffFile, setDiffFile] = useState<string | null>(null);
+  const [diffContent, setDiffContent] = useState('');
 
   const showError = useCallback((msg: string) => {
     setError(msg);
@@ -88,6 +90,19 @@ export default function GitPanel({ projectDir }: GitPanelProps) {
     if (tab === 'branches') refreshBranches();
     if (tab === 'log') refreshLog();
   }, [tab, refreshBranches, refreshLog]);
+
+  const viewDiff = useCallback(async (path: string) => {
+    if (diffFile === path) { setDiffFile(null); setDiffContent(''); return; }
+    try {
+      const resp = await fetch(`/api/git/diff?path=${encodeURIComponent(path)}`);
+      const data = await resp.json();
+      setDiffFile(path);
+      setDiffContent(data.diff || '(no diff available — file may be untracked)');
+    } catch {
+      setDiffFile(path);
+      setDiffContent('Failed to load diff');
+    }
+  }, [diffFile]);
 
   const stageFile = useCallback(async (path: string) => {
     const resp = await fetch('/api/git/stage', {
@@ -262,11 +277,23 @@ export default function GitPanel({ projectDir }: GitPanelProps) {
               <div className="git-empty">No changes</div>
             )}
             {files.map((f) => (
-              <div key={f.path} className="git-file" onClick={() => stageFile(f.path)}>
-                <span className={`git-file-status git-status-${f.status.replace(/\?/g, 'q')}`}>
-                  {f.status}
-                </span>
-                <span className="git-file-path">{f.path}</span>
+              <div key={f.path}>
+                <div className={`git-file ${diffFile === f.path ? 'expanded' : ''}`}>
+                  <span className={`git-file-status git-status-${f.status.replace(/\?/g, 'q')}`}>
+                    {f.status}
+                  </span>
+                  <span className="git-file-path" onClick={() => viewDiff(f.path)}>{f.path}</span>
+                  <button className="git-file-stage-btn" onClick={() => stageFile(f.path)} title="Stage">+</button>
+                </div>
+                {diffFile === f.path && (
+                  <div className="git-diff-inline">
+                    {diffContent.split('\n').map((line, i) => (
+                      <div key={i} className={`git-diff-line ${line.startsWith('+') && !line.startsWith('+++') ? 'add' : line.startsWith('-') && !line.startsWith('---') ? 'remove' : line.startsWith('@@') ? 'hunk' : ''}`}>
+                        {line}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             ))}
           </div>

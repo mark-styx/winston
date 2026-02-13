@@ -13,6 +13,7 @@ import QuickOpen from './components/QuickOpen';
 import CommandPalette, { type PaletteCommand } from './components/CommandPalette';
 import DiffView from './components/DiffView';
 import KeyboardHelp from './components/KeyboardHelp';
+import StatusBar from './components/StatusBar';
 import { ToastProvider, useToast } from './components/Toast';
 import { useSwipe } from './hooks/useSwipe';
 
@@ -52,6 +53,8 @@ function AppInner() {
   const [theme, setTheme] = useState(() => localStorage.getItem('winston-theme') || 'tokyo-night');
   const [activeTerminalTab, setActiveTerminalTab] = useState('');
   const [terminalFullscreen, setTerminalFullscreen] = useState(false);
+  const [gitBranch, setGitBranch] = useState('');
+  const [cursorPos, setCursorPos] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
   const isMobile = useIsMobile();
   const { toast } = useToast();
 
@@ -162,6 +165,19 @@ function AppInner() {
       window.history.replaceState({}, '', '/');
     }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Fetch git branch periodically
+  useEffect(() => {
+    const fetchBranch = () => {
+      fetch('/api/git/status')
+        .then((r) => r.ok ? r.json() : null)
+        .then((d) => { if (d?.branch) setGitBranch(d.branch); })
+        .catch(() => {});
+    };
+    fetchBranch();
+    const interval = setInterval(fetchBranch, 10000);
+    return () => clearInterval(interval);
+  }, [projectDir]);
 
   // Auto-exit terminal fullscreen when switching away from terminal tab
   useEffect(() => {
@@ -476,6 +492,7 @@ function AppInner() {
                   openFiles={openFiles}
                   onOpenFilesChange={setOpenFiles}
                   onFileSelect={handleFileSelect}
+                  onCursorChange={(line, col) => setCursorPos({ line, col })}
                 />
               </Allotment.Pane>
               <Allotment.Pane preferredSize="40%">
@@ -500,6 +517,8 @@ function AppInner() {
       <Settings open={settingsOpen} onClose={handleSettingsClose} onProjectDirChange={fetchProjectDir} theme={theme} onThemeChange={setTheme} />
       <QuickOpen open={quickOpenOpen} onClose={() => setQuickOpenOpen(false)} onSelect={handleFileSelect} projectDir={projectDir} />
       <CommandPalette open={commandPaletteOpen} onClose={() => setCommandPaletteOpen(false)} commands={commands} />
+      <KeyboardHelp open={keyboardHelpOpen} onClose={() => setKeyboardHelpOpen(false)} />
+      <StatusBar filePath={selectedFile} gitBranch={gitBranch} connected={chatConnected} cursorLine={cursorPos.line} cursorCol={cursorPos.col} />
       {diffView && (
         <DiffView
           open={true}
