@@ -5,9 +5,26 @@ interface GitFile {
   status: string;
 }
 
+interface GitBranch {
+  name: string;
+  current: boolean;
+  upstream: string | null;
+  isRemote: boolean;
+}
+
+interface GitCommit {
+  hash: string;
+  short: string;
+  message: string;
+  author: string;
+  date: string;
+}
+
 interface GitPanelProps {
   projectDir?: string;
 }
+
+type GitTab = 'changes' | 'branches' | 'log';
 
 const STATUS_LABELS: Record<string, string> = {
   'M': 'Modified',
@@ -26,6 +43,17 @@ export default function GitPanel({ projectDir }: GitPanelProps) {
   const [commitMsg, setCommitMsg] = useState('');
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState('');
+  const [tab, setTab] = useState<GitTab>('changes');
+  const [branches, setBranches] = useState<GitBranch[]>([]);
+  const [commits, setCommits] = useState<GitCommit[]>([]);
+  const [newBranchName, setNewBranchName] = useState('');
+  const [showNewBranch, setShowNewBranch] = useState(false);
+  const [error, setError] = useState('');
+
+  const showError = useCallback((msg: string) => {
+    setError(msg);
+    setTimeout(() => setError(''), 4000);
+  }, []);
 
   const refresh = useCallback(() => {
     fetch('/api/git/status')
@@ -38,28 +66,49 @@ export default function GitPanel({ projectDir }: GitPanelProps) {
       .catch(() => setIsRepo(false));
   }, []);
 
+  const refreshBranches = useCallback(() => {
+    fetch('/api/git/branches')
+      .then((r) => r.ok ? r.json() : { branches: [] })
+      .then((data) => setBranches(data.branches || []))
+      .catch(() => {});
+  }, []);
+
+  const refreshLog = useCallback(() => {
+    fetch('/api/git/log?limit=30')
+      .then((r) => r.ok ? r.json() : { commits: [] })
+      .then((data) => setCommits(data.commits || []))
+      .catch(() => {});
+  }, []);
+
   useEffect(() => {
     refresh();
   }, [refresh, projectDir]);
 
+  useEffect(() => {
+    if (tab === 'branches') refreshBranches();
+    if (tab === 'log') refreshLog();
+  }, [tab, refreshBranches, refreshLog]);
+
   const stageFile = useCallback(async (path: string) => {
-    await fetch('/api/git/stage', {
+    const resp = await fetch('/api/git/stage', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ files: [path] }),
     });
+    if (!resp.ok) { const d = await resp.json().catch(() => ({})); showError(d.error || 'Stage failed'); }
     refresh();
-  }, [refresh]);
+  }, [refresh, showError]);
 
   const stageAll = useCallback(async () => {
     const paths = files.map((f) => f.path);
-    await fetch('/api/git/stage', {
+    const resp = await fetch('/api/git/stage', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ files: paths }),
     });
+    if (!resp.ok) { const d = await resp.json().catch(() => ({})); showError(d.error || 'Stage failed'); }
     refresh();
-  }, [files, refresh]);
+  }, [files, refresh, showError]);
 
   const commit = useCallback(async () => {
     if (!commitMsg.trim()) return;
@@ -78,12 +127,97 @@ export default function GitPanel({ projectDir }: GitPanelProps) {
         setTimeout(() => setStatus(''), 3000);
         refresh();
       } else {
-        setStatus(data.error || 'Commit failed');
+        showError(data.error || 'Commit failed');
       }
     } finally {
       setLoading(false);
     }
-  }, [commitMsg, refresh]);
+  }, [commitMsg, refresh, showError]);
+
+  const checkoutBranch = useCallback(async (branchName: string) => {
+    try {
+      const resp = await fetch('/api/git/checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ branch: branchName }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        showError(data.error || 'Checkout failed');
+        return;
+      }
+      refresh();
+      refreshBranches();
+    } catch {
+      showError('Checkout failed');
+    }
+  }, [refresh, refreshBranches, showError]);
+
+  const createBranch = useCallback(async () => {
+    const name = newBranchName.trim();
+    if (!name) return;
+    try {
+      const resp = await fetch('/api/git/branch/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        showError(data.error || 'Create branch failed');
+        return;
+      }
+      setNewBranchName('');
+      setShowNewBranch(false);
+      refresh();
+      refreshBranches();
+    } catch {
+      showError('Create branch failed');
+    }
+  }, [newBranchName, refresh, refreshBranches, showError]);
+
+  const deleteBranch = useCallback(async (branchName: string) => {
+    if (!window.confirm(`Delete branch "${branchName}"?`)) return;
+    try {
+      const resp = await fetch('/api/git/branch', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ branch: branchName }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        showError(data.error || 'Delete branch failed');
+        return;
+      }
+      refreshBranches();
+    } catch {
+      showError('Delete branch failed');
+    }
+  }, [refreshBranches, showError]);
+
+  const stash = useCallback(async () => {
+    try {
+      const resp = await fetch('/api/git/stash', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      if (!resp.ok) { const d = await resp.json().catch(() => ({})); showError(d.error || 'Stash failed'); return; }
+      refresh();
+    } catch {
+      showError('Stash failed');
+    }
+  }, [refresh, showError]);
+
+  const stashPop = useCallback(async () => {
+    try {
+      const resp = await fetch('/api/git/stash/pop', { method: 'POST' });
+      if (!resp.ok) { const d = await resp.json().catch(() => ({})); showError(d.error || 'Stash pop failed'); return; }
+      refresh();
+    } catch {
+      showError('Stash pop failed');
+    }
+  }, [refresh, showError]);
 
   if (!isRepo) {
     return (
@@ -93,39 +227,136 @@ export default function GitPanel({ projectDir }: GitPanelProps) {
     );
   }
 
+  const localBranches = branches.filter((b) => !b.isRemote);
+  const remoteBranches = branches.filter((b) => b.isRemote);
+
   return (
     <div className="git-panel">
       <div className="git-header">
         <span className="git-branch">{branch}</span>
-        <button className="git-refresh-btn" onClick={refresh} title="Refresh">R</button>
-      </div>
-      <div className="git-files">
-        {files.length === 0 && (
-          <div className="git-empty">No changes</div>
-        )}
-        {files.map((f) => (
-          <div key={f.path} className="git-file" onClick={() => stageFile(f.path)}>
-            <span className={`git-file-status git-status-${f.status.replace(/\?/g, 'q')}`}>
-              {f.status}
-            </span>
-            <span className="git-file-path">{f.path}</span>
-          </div>
-        ))}
-      </div>
-      {files.length > 0 && (
-        <div className="git-actions">
-          <button className="git-stage-all" onClick={stageAll}>Stage All</button>
-          <input
-            className="git-commit-input"
-            value={commitMsg}
-            onChange={(e) => setCommitMsg(e.target.value)}
-            placeholder="Commit message..."
-            onKeyDown={(e) => { if (e.key === 'Enter') commit(); }}
-          />
-          <button className="git-commit-btn" onClick={commit} disabled={loading || !commitMsg.trim()}>
-            {loading ? '...' : 'Commit'}
+        <div className="git-header-actions">
+          <button className="git-refresh-btn" onClick={() => { refresh(); if (tab === 'branches') refreshBranches(); if (tab === 'log') refreshLog(); }} title="Refresh">
+            Refresh
           </button>
-          {status && <span className="git-status-msg">{status}</span>}
+        </div>
+      </div>
+
+      {error && <div className="git-error">{error}</div>}
+
+      <div className="git-tabs">
+        <button className={`git-tab ${tab === 'changes' ? 'active' : ''}`} onClick={() => setTab('changes')}>
+          Changes{files.length > 0 ? ` (${files.length})` : ''}
+        </button>
+        <button className={`git-tab ${tab === 'branches' ? 'active' : ''}`} onClick={() => setTab('branches')}>
+          Branches
+        </button>
+        <button className={`git-tab ${tab === 'log' ? 'active' : ''}`} onClick={() => setTab('log')}>
+          Log
+        </button>
+      </div>
+
+      {tab === 'changes' && (
+        <>
+          <div className="git-files">
+            {files.length === 0 && (
+              <div className="git-empty">No changes</div>
+            )}
+            {files.map((f) => (
+              <div key={f.path} className="git-file" onClick={() => stageFile(f.path)}>
+                <span className={`git-file-status git-status-${f.status.replace(/\?/g, 'q')}`}>
+                  {f.status}
+                </span>
+                <span className="git-file-path">{f.path}</span>
+              </div>
+            ))}
+          </div>
+          <div className="git-actions">
+            {files.length > 0 && (
+              <>
+                <button className="git-stage-all" onClick={stageAll}>Stage All</button>
+                <button className="git-stash-btn" onClick={stash} title="Stash changes">Stash</button>
+              </>
+            )}
+            <button className="git-stash-btn" onClick={stashPop} title="Pop stash">Pop</button>
+          </div>
+          {files.length > 0 && (
+            <div className="git-commit-area">
+              <input
+                className="git-commit-input"
+                value={commitMsg}
+                onChange={(e) => setCommitMsg(e.target.value)}
+                placeholder="Commit message..."
+                onKeyDown={(e) => { if (e.key === 'Enter') commit(); }}
+              />
+              <button className="git-commit-btn" onClick={commit} disabled={loading || !commitMsg.trim()}>
+                {loading ? '...' : 'Commit'}
+              </button>
+              {status && <span className="git-status-msg">{status}</span>}
+            </div>
+          )}
+        </>
+      )}
+
+      {tab === 'branches' && (
+        <div className="git-branch-list">
+          <div className="git-branch-section">
+            <div className="git-branch-section-header">
+              <span>Local</span>
+              <button className="git-new-branch-btn" onClick={() => setShowNewBranch((v) => !v)}>+ New</button>
+            </div>
+            {showNewBranch && (
+              <div className="git-new-branch-row">
+                <input
+                  className="git-new-branch-input"
+                  value={newBranchName}
+                  onChange={(e) => setNewBranchName(e.target.value)}
+                  placeholder="branch-name"
+                  onKeyDown={(e) => { if (e.key === 'Enter') createBranch(); if (e.key === 'Escape') setShowNewBranch(false); }}
+                  autoFocus
+                />
+                <button className="git-new-branch-ok" onClick={createBranch}>Create</button>
+              </div>
+            )}
+            {localBranches.map((b) => (
+              <div key={b.name} className={`git-branch-item ${b.name === branch ? 'current' : ''}`}>
+                <span className="git-branch-name" onClick={() => b.name !== branch ? checkoutBranch(b.name) : undefined}>
+                  {b.name === branch && <span className="git-branch-indicator">*</span>}
+                  {b.name}
+                </span>
+                {b.name !== branch && (
+                  <button className="git-branch-delete" onClick={() => deleteBranch(b.name)} title="Delete">x</button>
+                )}
+              </div>
+            ))}
+          </div>
+          {remoteBranches.length > 0 && (
+            <div className="git-branch-section">
+              <div className="git-branch-section-header"><span>Remote</span></div>
+              {remoteBranches.map((b) => (
+                <div key={b.name} className="git-branch-item remote">
+                  <span className="git-branch-name" onClick={() => checkoutBranch(b.name.replace(/^origin\//, ''))}>
+                    {b.name}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === 'log' && (
+        <div className="git-log">
+          {commits.length === 0 && <div className="git-empty">No commits</div>}
+          {commits.map((c) => (
+            <div key={c.hash} className="git-log-entry">
+              <div className="git-log-header">
+                <span className="git-log-hash">{c.short}</span>
+                <span className="git-log-date">{c.date}</span>
+              </div>
+              <div className="git-log-message">{c.message}</div>
+              <div className="git-log-author">{c.author}</div>
+            </div>
+          ))}
         </div>
       )}
     </div>

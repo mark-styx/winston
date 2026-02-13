@@ -190,7 +190,10 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
                 }
               }
             } catch (err: any) {
-              sessionSend(session!, { type: 'error', content: err?.message || 'CLI agent error' });
+              const msg = err?.message || 'CLI agent error';
+              const hint = msg.includes('ENOENT') ? ' — is the CLI installed and in PATH?' :
+                           msg.includes('ECONNREFUSED') ? ' — is the service running?' : '';
+              sessionSend(session!, { type: 'error', content: `${selectedAgent} error: ${msg}${hint}` });
             } finally {
               session!.activeCLIProvider = null;
             }
@@ -236,7 +239,11 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
                 }
               }
             } catch (err: any) {
-              sessionSend(session!, { type: 'error', content: err?.message || 'Agent error' });
+              const msg = err?.message || 'Agent error';
+              const hint = msg.includes('ECONNREFUSED') ? ' — is the LLM server running?' :
+                           msg.includes('401') ? ' — check your API key' :
+                           msg.includes('404') ? ' — model not found, check config' : '';
+              sessionSend(session!, { type: 'error', content: `Agent error: ${msg}${hint}` });
             }
           } else {
             // Simple chat mode — stream tokens
@@ -247,7 +254,13 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
                 sessionSend(session!, { type: 'token', content: token });
               }
             } catch (err: any) {
-              sessionSend(session!, { type: 'error', content: err?.message || 'LLM request failed' });
+              const msg = err?.message || 'LLM request failed';
+              const hint = msg.includes('ECONNREFUSED') ? ' — is the LLM server running? Check Settings > Base URL' :
+                           msg.includes('401') || msg.includes('Unauthorized') ? ' — invalid API key, check Settings' :
+                           msg.includes('404') ? ' — model not found, check Settings > Model' :
+                           msg.includes('429') ? ' — rate limited, try again shortly' :
+                           msg.includes('timeout') || msg.includes('ETIMEDOUT') ? ' — request timed out, try again' : '';
+              sessionSend(session!, { type: 'error', content: `LLM error: ${msg}${hint}` });
             }
 
             session!.messages.push({ role: 'assistant', content: assistantContent });

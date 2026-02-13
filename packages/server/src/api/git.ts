@@ -95,4 +95,109 @@ export function registerGitApi(app: FastifyInstance, config: WinstonConfig) {
       return { diff: '' };
     }
   });
+
+  // List branches
+  app.get('/api/git/branches', async () => {
+    const cwd = config.project.directory;
+    try {
+      const output = await git(['branch', '-a', '--format=%(refname:short)\t%(HEAD)\t%(upstream:short)'], cwd);
+      const current = (await git(['branch', '--show-current'], cwd)).trim();
+      const branches = output.trim().split('\n').filter(Boolean).map((line) => {
+        const [name, head, upstream] = line.split('\t');
+        return {
+          name: name.trim(),
+          current: head.trim() === '*',
+          upstream: upstream?.trim() || null,
+          isRemote: name.startsWith('origin/'),
+        };
+      });
+      return { branches, current };
+    } catch {
+      return { branches: [], current: '' };
+    }
+  });
+
+  // Switch branch
+  app.post<{ Body: { branch: string } }>('/api/git/checkout', async (req, reply) => {
+    const cwd = config.project.directory;
+    const { branch } = req.body;
+    if (!branch) return reply.status(400).send({ error: 'branch is required' });
+    try {
+      await git(['checkout', branch], cwd);
+      return { success: true };
+    } catch (err: any) {
+      return reply.status(500).send({ error: err.message || 'checkout failed' });
+    }
+  });
+
+  // Create branch
+  app.post<{ Body: { name: string; startPoint?: string } }>('/api/git/branch/create', async (req, reply) => {
+    const cwd = config.project.directory;
+    const { name, startPoint } = req.body;
+    if (!name) return reply.status(400).send({ error: 'name is required' });
+    try {
+      const args = ['checkout', '-b', name];
+      if (startPoint) args.push(startPoint);
+      await git(args, cwd);
+      return { success: true };
+    } catch (err: any) {
+      return reply.status(500).send({ error: err.message || 'create branch failed' });
+    }
+  });
+
+  // Delete branch
+  app.delete<{ Body: { branch: string; force?: boolean } }>('/api/git/branch', async (req, reply) => {
+    const cwd = config.project.directory;
+    const { branch, force } = req.body;
+    if (!branch) return reply.status(400).send({ error: 'branch is required' });
+    try {
+      await git(['branch', force ? '-D' : '-d', branch], cwd);
+      return { success: true };
+    } catch (err: any) {
+      return reply.status(500).send({ error: err.message || 'delete branch failed' });
+    }
+  });
+
+  // Git log
+  app.get<{ Querystring: { limit?: string } }>('/api/git/log', async (req) => {
+    const cwd = config.project.directory;
+    const limit = Math.min(parseInt(req.query.limit || '20', 10), 100);
+    try {
+      const output = await git(
+        ['log', `--max-count=${limit}`, '--format=%H\t%h\t%s\t%an\t%ar'],
+        cwd,
+      );
+      const commits = output.trim().split('\n').filter(Boolean).map((line) => {
+        const [hash, short, message, author, date] = line.split('\t');
+        return { hash, short, message, author, date };
+      });
+      return { commits };
+    } catch {
+      return { commits: [] };
+    }
+  });
+
+  // Stash
+  app.post<{ Body: { message?: string } }>('/api/git/stash', async (req, reply) => {
+    const cwd = config.project.directory;
+    try {
+      const args = ['stash', 'push'];
+      if (req.body?.message) args.push('-m', req.body.message);
+      await git(args, cwd);
+      return { success: true };
+    } catch (err: any) {
+      return reply.status(500).send({ error: err.message || 'stash failed' });
+    }
+  });
+
+  // Stash pop
+  app.post('/api/git/stash/pop', async (_req, reply) => {
+    const cwd = config.project.directory;
+    try {
+      await git(['stash', 'pop'], cwd);
+      return { success: true };
+    } catch (err: any) {
+      return reply.status(500).send({ error: err.message || 'stash pop failed' });
+    }
+  });
 }

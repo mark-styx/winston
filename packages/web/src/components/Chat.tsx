@@ -40,6 +40,23 @@ interface PendingMessage {
   timestamp: number;
 }
 
+interface SlashCommand {
+  name: string;
+  description: string;
+  action: 'send' | 'local';
+}
+
+const SLASH_COMMANDS: SlashCommand[] = [
+  { name: '/help', description: 'Show available commands', action: 'local' },
+  { name: '/clear', description: 'Clear displayed messages (keep context)', action: 'local' },
+  { name: '/reset', description: 'Reset context and clear all messages', action: 'local' },
+  { name: '/agent', description: 'Toggle agent mode (tool-calling)', action: 'local' },
+  { name: '/model', description: 'Show current model info', action: 'local' },
+  { name: '/compact', description: 'Summarize conversation context', action: 'send' },
+  { name: '/diff', description: 'Show git diff of current changes', action: 'send' },
+  { name: '/status', description: 'Show git status', action: 'send' },
+];
+
 export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputRef, onConnectionChange, initialInput, onUiSync, sendUiSyncRef }: ChatProps) {
   const [items, setItems] = useState<ChatItem[]>([]);
   const [input, setInput] = useState('');
@@ -54,6 +71,9 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
   const [fileSuggestions, setFileSuggestions] = useState<string[]>([]);
   const [suggestionIdx, setSuggestionIdx] = useState(0);
   const [showSuggestions, setShowSuggestions] = useState(false);
+  const [slashMatches, setSlashMatches] = useState<SlashCommand[]>([]);
+  const [slashIdx, setSlashIdx] = useState(0);
+  const [showSlash, setShowSlash] = useState(false);
   const [historyIdx, setHistoryIdx] = useState(-1);
   const wsRef = useRef<WebSocket | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -337,6 +357,22 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
     if (content === '/clear') { clearDisplay(); setInput(''); setHistoryIdx(-1); return; }
     if (content === '/reset') { clearAll(); setInput(''); setHistoryIdx(-1); return; }
     if (content === '/agent') { toggleAgent(); setInput(''); setHistoryIdx(-1); return; }
+    if (content === '/help') {
+      setInput(''); setHistoryIdx(-1);
+      const helpText = SLASH_COMMANDS.map((c) => `**${c.name}** — ${c.description}`).join('\n');
+      const userMsg: ChatItem = { kind: 'text' as const, role: 'user' as const, content };
+      const helpMsg: ChatItem = { kind: 'text' as const, role: 'assistant' as const, content: `Available commands:\n\n${helpText}\n\nUse **@filename** to attach file context. Arrow up/down to browse message history.` };
+      setItems((prev) => [...prev, userMsg, helpMsg]);
+      return;
+    }
+    if (content === '/model') {
+      setInput(''); setHistoryIdx(-1);
+      const agentInfo = agents.find((a) => a.id === selectedAgent);
+      const userMsg: ChatItem = { kind: 'text' as const, role: 'user' as const, content };
+      const infoMsg: ChatItem = { kind: 'text' as const, role: 'assistant' as const, content: `Current agent: **${agentInfo?.name || selectedAgent}** (${agentInfo?.type || 'unknown'})\nAgent mode: ${agentMode ? 'ON' : 'OFF'}` };
+      setItems((prev) => [...prev, userMsg, infoMsg]);
+      return;
+    }
 
     const displayContent = content;
     setInput('');
@@ -386,7 +422,8 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
     setStreaming(true);
     streamingContentRef.current = '';
     wsRef.current.send(JSON.stringify({ type: 'message', content, agent: selectedAgent }));
-  }, [input, streaming, selectedAgent, includeFile, selectedFile]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [input, streaming, selectedAgent, includeFile, selectedFile, agents, agentMode]);
 
   const toggleAgent = useCallback(() => {
     wsRef.current?.send(JSON.stringify({ type: 'toggle_agent' }));
@@ -424,6 +461,17 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
     inputDraft.current = val;
     autoResize(e.target);
 
+    // Slash command detection — when input starts with /
+    if (val.startsWith('/') && !val.includes(' ')) {
+      const query = val.toLowerCase();
+      const matches = SLASH_COMMANDS.filter((c) => c.name.startsWith(query));
+      setSlashMatches(matches);
+      setSlashIdx(0);
+      setShowSlash(matches.length > 0);
+    } else {
+      setShowSlash(false);
+    }
+
     // @ mention detection — find @ at start of word
     const cursor = e.target.selectionStart || 0;
     const before = val.slice(0, cursor);
@@ -460,6 +508,33 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
   }, [input, chatInputRef]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // Slash command navigation
+    if (showSlash) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSlashIdx((i) => Math.min(i + 1, slashMatches.length - 1));
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSlashIdx((i) => Math.max(i - 1, 0));
+        return;
+      }
+      if (e.key === 'Tab' || e.key === 'Enter') {
+        if (slashMatches[slashIdx]) {
+          e.preventDefault();
+          setInput(slashMatches[slashIdx].name);
+          setShowSlash(false);
+          return;
+        }
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setShowSlash(false);
+        return;
+      }
+    }
+
     // Suggestion navigation
     if (showSuggestions) {
       if (e.key === 'ArrowDown') {
@@ -518,7 +593,7 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
       }
       return;
     }
-  }, [send, showSuggestions, fileSuggestions, suggestionIdx, applySuggestion, historyIdx, input, autoResize]);
+  }, [send, showSlash, slashMatches, slashIdx, showSuggestions, fileSuggestions, suggestionIdx, applySuggestion, historyIdx, input, autoResize]);
 
   const selectedAgentName = agents.find((a) => a.id === selectedAgent)?.name || 'AI';
   const fileName = selectedFile?.split('/').pop();
@@ -629,11 +704,25 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
             </button>
           )}
           <span className="chat-input-hint">
-            {streaming ? '' : 'Enter to send, Shift+Enter for newline, @ to mention file'}
+            {streaming ? '' : '/ for commands, @ to mention file'}
           </span>
         </div>
         <div className="chat-input-row">
           <div className="chat-input-wrapper">
+            {showSlash && (
+              <div className="slash-suggestions">
+                {slashMatches.map((cmd, i) => (
+                  <div
+                    key={cmd.name}
+                    className={`slash-suggestion-item ${i === slashIdx ? 'selected' : ''}`}
+                    onMouseDown={(e) => { e.preventDefault(); setInput(cmd.name); setShowSlash(false); }}
+                  >
+                    <span className="slash-cmd-name">{cmd.name}</span>
+                    <span className="slash-cmd-desc">{cmd.description}</span>
+                  </div>
+                ))}
+              </div>
+            )}
             {showSuggestions && (
               <div className="chat-suggestions">
                 {fileSuggestions.map((f, i) => (
