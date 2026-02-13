@@ -78,6 +78,24 @@ export function registerFilesApi(app: FastifyInstance) {
     return { path: resolved, entries: files };
   });
 
+  // Serve raw file (for images, etc.)
+  app.get<{ Querystring: { path: string } }>('/api/files/raw', async (req, reply) => {
+    const filePath = req.query.path;
+    if (!filePath) {
+      return reply.status(400).send({ error: 'path is required' });
+    }
+    const resolved = path.resolve(filePath);
+    const ext = path.extname(resolved).toLowerCase();
+    const mimeMap: Record<string, string> = {
+      '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+      '.gif': 'image/gif', '.svg': 'image/svg+xml', '.webp': 'image/webp',
+      '.ico': 'image/x-icon', '.bmp': 'image/bmp', '.avif': 'image/avif',
+    };
+    const mime = mimeMap[ext] || 'application/octet-stream';
+    const data = await fs.readFile(resolved);
+    return reply.type(mime).send(data);
+  });
+
   // Read file content
   app.get<{ Querystring: { path: string } }>('/api/files/read', async (req, reply) => {
     const filePath = req.query.path;
@@ -200,10 +218,10 @@ export function registerFilesApi(app: FastifyInstance) {
   });
 
   // Search files with grep
-  app.get<{ Querystring: { q: string; path?: string; maxResults?: string } }>(
+  app.get<{ Querystring: { q: string; path?: string; maxResults?: string; regex?: string; ignoreCase?: string } }>(
     '/api/files/search',
     async (req, reply) => {
-      const { q, path: searchPath, maxResults } = req.query;
+      const { q, path: searchPath, maxResults, regex, ignoreCase } = req.query;
       if (!q) {
         return reply.status(400).send({ error: 'q (query) is required' });
       }
@@ -211,10 +229,13 @@ export function registerFilesApi(app: FastifyInstance) {
       const dir = path.resolve(searchPath || process.cwd());
       const limit = parseInt(maxResults || '50', 10);
 
+      const grepFlags: string[] = ['-rn', '--include=*.{ts,tsx,js,jsx,json,md,css,html,py,rs,go,sh,yaml,yml,toml,sql,txt}'];
+      if (ignoreCase === '1') grepFlags.push('-i');
+      if (!regex || regex !== '1') grepFlags.push('-F'); // fixed string (non-regex) by default
+
       try {
         const { stdout } = await execFileAsync('grep', [
-          '-rn', '--include=*.{ts,tsx,js,jsx,json,md,css,html,py,rs,go,sh,yaml,yml,toml,sql,txt}',
-          '-l', q, dir,
+          ...grepFlags, '-l', q, dir,
         ], { maxBuffer: 1024 * 1024, timeout: 10000 });
 
         const files = stdout.trim().split('\n').filter(Boolean).slice(0, limit);
@@ -222,10 +243,14 @@ export function registerFilesApi(app: FastifyInstance) {
         // Get matching lines for each file
         const results: Array<{ file: string; matches: Array<{ line: number; content: string }> }> = [];
 
+        const lineFlags = ['-n'];
+        if (ignoreCase === '1') lineFlags.push('-i');
+        if (!regex || regex !== '1') lineFlags.push('-F');
+
         for (const file of files) {
           try {
             const { stdout: lineOutput } = await execFileAsync('grep', [
-              '-n', q, file,
+              ...lineFlags, q, file,
             ], { maxBuffer: 256 * 1024, timeout: 5000 });
 
             const matches = lineOutput.trim().split('\n').filter(Boolean).slice(0, 10).map((line) => {
@@ -250,6 +275,43 @@ export function registerFilesApi(app: FastifyInstance) {
         }
         return reply.status(500).send({ error: err.message || 'Search failed' });
       }
+    },
+  );
+
+  // Replace in files
+  app.post<{ Body: { search: string; replace: string; files: string[]; regex?: boolean; ignoreCase?: boolean } }>(
+    '/api/files/replace',
+    async (req, reply) => {
+      const { search, replace, files, regex, ignoreCase } = req.body;
+      if (!search || replace === undefined || !files?.length) {
+        return reply.status(400).send({ error: 'search, replace, and files are required' });
+      }
+      let replaced = 0;
+      const errors: string[] = [];
+      for (const filePath of files) {
+        try {
+          const resolved = path.resolve(filePath);
+          const content = await fs.readFile(resolved, 'utf-8');
+          let updated: string;
+          if (regex) {
+            const flags = 'g' + (ignoreCase ? 'i' : '');
+            const re = new RegExp(search, flags);
+            updated = content.replace(re, replace);
+          } else if (ignoreCase) {
+            const re = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+            updated = content.replace(re, replace);
+          } else {
+            updated = content.split(search).join(replace);
+          }
+          if (updated !== content) {
+            await fs.writeFile(resolved, updated, 'utf-8');
+            replaced++;
+          }
+        } catch (err: any) {
+          errors.push(`${filePath}: ${err.message}`);
+        }
+      }
+      return { replaced, errors };
     },
   );
 }

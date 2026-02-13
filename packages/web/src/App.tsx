@@ -352,11 +352,23 @@ function AppInner() {
   const commands: PaletteCommand[] = [
     { id: 'quick-open', label: 'Open File', shortcut: 'Cmd+P', action: () => setQuickOpenOpen(true) },
     { id: 'settings', label: 'Open Settings', shortcut: 'Cmd+,', action: () => setSettingsOpen(true) },
-    { id: 'new-chat', label: 'New Chat', action: () => {} },
+    { id: 'keyboard-help', label: 'Keyboard Shortcuts', shortcut: 'Cmd+/', action: () => setKeyboardHelpOpen(true) },
     { id: 'sidebar-files', label: 'Show Files', action: () => setSidebarTab('files') },
     { id: 'sidebar-search', label: 'Show Search', action: () => setSidebarTab('search') },
     { id: 'sidebar-git', label: 'Show Git', action: () => setSidebarTab('git') },
     { id: 'focus-chat', label: 'Focus Chat', shortcut: 'Cmd+K', action: () => chatInputRef.current?.focus() },
+    { id: 'toggle-theme', label: 'Toggle Light/Dark', action: () => setTheme((t) => t === 'github-light' ? 'tokyo-night' : 'github-light') },
+    { id: 'close-file', label: 'Close Current File', action: () => {
+      if (selectedFile) {
+        const newFiles = openFiles.filter((f) => f !== selectedFile);
+        setOpenFiles(newFiles);
+        setSelectedFile(newFiles.length > 0 ? newFiles[newFiles.length - 1] : null);
+      }
+    }},
+    { id: 'close-all', label: 'Close All Files', action: () => { setOpenFiles([]); setSelectedFile(null); }},
+    { id: 'git-pull', label: 'Git: Pull', action: () => { fetch('/api/git/pull', { method: 'POST' }).then(() => toast('Pulled', 'success')).catch(() => toast('Pull failed', 'error')); }},
+    { id: 'git-push', label: 'Git: Push', action: () => { fetch('/api/git/push', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then(() => toast('Pushed', 'success')).catch(() => toast('Push failed', 'error')); }},
+    { id: 'git-fetch', label: 'Git: Fetch', action: () => { fetch('/api/git/fetch', { method: 'POST' }).then(() => toast('Fetched', 'success')).catch(() => toast('Fetch failed', 'error')); }},
   ];
 
   if (isMobile) {
@@ -394,6 +406,7 @@ function AppInner() {
               openFiles={openFiles}
               onOpenFilesChange={setOpenFiles}
               onFileSelect={handleFileSelect}
+              theme={resolvedTheme}
             />
           </div>
           <div className="mobile-tab-pane" style={{ display: activeTab === 'terminal' ? 'flex' : 'none' }}>
@@ -493,6 +506,7 @@ function AppInner() {
                   onOpenFilesChange={setOpenFiles}
                   onFileSelect={handleFileSelect}
                   onCursorChange={(line, col) => setCursorPos({ line, col })}
+                  theme={resolvedTheme}
                 />
               </Allotment.Pane>
               <Allotment.Pane preferredSize="40%">

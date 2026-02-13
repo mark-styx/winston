@@ -77,6 +77,8 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
   const [historyIdx, setHistoryIdx] = useState(-1);
   const [streamStart, setStreamStart] = useState<number | null>(null);
   const [elapsed, setElapsed] = useState(0);
+  const [chatSearch, setChatSearch] = useState('');
+  const [showChatSearch, setShowChatSearch] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const streamingContentRef = useRef('');
@@ -689,11 +691,35 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
           >
             Reset
           </button>
+          <button
+            className={`chat-clear-btn ${showChatSearch ? 'active' : ''}`}
+            onClick={() => { setShowChatSearch((v) => !v); if (showChatSearch) setChatSearch(''); }}
+            title="Search messages"
+          >
+            Find
+          </button>
           <span className={`chat-status ${connected ? 'connected' : ''}`}>
             {connected ? 'Connected' : 'Disconnected'}
           </span>
         </div>
       </div>
+      {showChatSearch && (
+        <div className="chat-search-bar">
+          <input
+            className="chat-search-input"
+            value={chatSearch}
+            onChange={(e) => setChatSearch(e.target.value)}
+            placeholder="Search messages..."
+            autoFocus
+            onKeyDown={(e) => { if (e.key === 'Escape') { setShowChatSearch(false); setChatSearch(''); } }}
+          />
+          {chatSearch && (
+            <span className="chat-search-count">
+              {items.filter((item) => item.kind === 'text' && item.content.toLowerCase().includes(chatSearch.toLowerCase())).length} matches
+            </span>
+          )}
+        </div>
+      )}
       <div className="chat-messages">
         {items.length === 0 && (
           <div className="chat-empty">
@@ -702,6 +728,10 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
           </div>
         )}
         {items.map((item, i) => {
+          // Filter by chat search
+          if (chatSearch && item.kind === 'text' && !item.content.toLowerCase().includes(chatSearch.toLowerCase())) {
+            return null;
+          }
           if (item.kind === 'text') {
             return (
               <ChatMessage
@@ -714,6 +744,7 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
             );
           }
           if (item.kind === 'tool_call') {
+            if (chatSearch) return null; // hide tool calls during search
             return (
               <div key={i} className="chat-tool-call">
                 <div className="chat-tool-name">{item.name}</div>

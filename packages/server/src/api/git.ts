@@ -200,4 +200,46 @@ export function registerGitApi(app: FastifyInstance, config: WinstonConfig) {
       return reply.status(500).send({ error: err.message || 'stash pop failed' });
     }
   });
+
+  // Fetch
+  app.post('/api/git/fetch', async (_req, reply) => {
+    const cwd = config.project.directory;
+    try {
+      const output = await git(['fetch', '--all', '--prune'], cwd);
+      return { success: true, output: output.trim() };
+    } catch (err: any) {
+      return reply.status(500).send({ error: err.message || 'git fetch failed' });
+    }
+  });
+
+  // Pull
+  app.post('/api/git/pull', async (_req, reply) => {
+    const cwd = config.project.directory;
+    try {
+      const output = await git(['pull'], cwd);
+      return { success: true, output: output.trim() };
+    } catch (err: any) {
+      return reply.status(500).send({ error: err.message || 'git pull failed' });
+    }
+  });
+
+  // Push
+  app.post<{ Body: { force?: boolean } }>('/api/git/push', async (req, reply) => {
+    const cwd = config.project.directory;
+    try {
+      const args = ['push'];
+      if (req.body?.force) args.push('--force-with-lease');
+      // Set upstream if needed
+      const branch = (await git(['branch', '--show-current'], cwd)).trim();
+      try {
+        await git(['rev-parse', '--abbrev-ref', `${branch}@{upstream}`], cwd);
+      } catch {
+        args.push('-u', 'origin', branch);
+      }
+      const output = await git(args, cwd);
+      return { success: true, output: output.trim() };
+    } catch (err: any) {
+      return reply.status(500).send({ error: err.message || 'git push failed' });
+    }
+  });
 }

@@ -2,12 +2,20 @@ import { useEffect, useState, useRef, useCallback } from 'react';
 import MonacoEditor from '@monaco-editor/react';
 import { useFiles } from '../hooks/useFiles';
 
+const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'ico', 'bmp', 'avif']);
+
+function isImageFile(filePath: string): boolean {
+  const ext = filePath.split('.').pop()?.toLowerCase() || '';
+  return IMAGE_EXTS.has(ext);
+}
+
 interface EditorProps {
   filePath: string | null;
   openFiles?: string[];
   onOpenFilesChange?: (files: string[]) => void;
   onFileSelect?: (path: string) => void;
   onCursorChange?: (line: number, col: number) => void;
+  theme?: string;
 }
 
 function getLanguage(filePath: string): string {
@@ -37,7 +45,7 @@ function getLanguage(filePath: string): string {
   return langMap[ext || ''] || 'plaintext';
 }
 
-export default function Editor({ filePath, openFiles = [], onOpenFilesChange, onFileSelect, onCursorChange }: EditorProps) {
+export default function Editor({ filePath, openFiles = [], onOpenFilesChange, onFileSelect, onCursorChange, theme }: EditorProps) {
   const [content, setContent] = useState<string>('');
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -122,10 +130,38 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
     }
   }, [openFiles, onOpenFilesChange, onFileSelect, filePath]);
 
+  const monacoTheme = theme === 'github-light' ? 'vs' : 'vs-dark';
+
   if (!filePath) {
     return (
       <div className="editor-empty">
         <p>Select a file to edit</p>
+      </div>
+    );
+  }
+
+  // Image preview
+  if (isImageFile(filePath)) {
+    return (
+      <div className="editor-container">
+        <div className="editor-tab-bar">
+          {(openFiles.length > 0 ? openFiles : [filePath]).map((tab) => {
+            const name = tab.split('/').pop() || tab;
+            const isActive = tab === filePath;
+            return (
+              <div key={tab} className={`editor-tab ${isActive ? 'active' : ''}`} onClick={() => onFileSelect?.(tab)}>
+                {name}
+                {(openFiles.length > 0 ? openFiles : [filePath]).length > 1 && (
+                  <button className="editor-tab-close" onClick={(e) => closeTab(tab, e)}>x</button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        <div className="editor-image-preview">
+          <img src={`/api/files/raw?path=${encodeURIComponent(filePath)}`} alt={filePath.split('/').pop() || ''} />
+          <div className="editor-image-name">{filePath.split('/').pop()}</div>
+        </div>
       </div>
     );
   }
@@ -195,7 +231,7 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
         <MonacoEditor
           language={getLanguage(filePath)}
           value={content}
-          theme="vs-dark"
+          theme={monacoTheme}
           onChange={handleChange}
           onMount={handleEditorMount}
           options={{

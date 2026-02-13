@@ -234,6 +234,45 @@ export default function GitPanel({ projectDir }: GitPanelProps) {
     }
   }, [refresh, showError]);
 
+  const [syncing, setSyncing] = useState('');
+
+  const gitFetch = useCallback(async () => {
+    setSyncing('fetch');
+    try {
+      const resp = await fetch('/api/git/fetch', { method: 'POST' });
+      if (!resp.ok) { const d = await resp.json().catch(() => ({})); showError(d.error || 'Fetch failed'); return; }
+      refresh();
+      if (tab === 'branches') refreshBranches();
+      if (tab === 'log') refreshLog();
+    } catch { showError('Fetch failed'); }
+    finally { setSyncing(''); }
+  }, [refresh, refreshBranches, refreshLog, tab, showError]);
+
+  const gitPull = useCallback(async () => {
+    setSyncing('pull');
+    try {
+      const resp = await fetch('/api/git/pull', { method: 'POST' });
+      if (!resp.ok) { const d = await resp.json().catch(() => ({})); showError(d.error || 'Pull failed'); return; }
+      refresh();
+      if (tab === 'log') refreshLog();
+    } catch { showError('Pull failed'); }
+    finally { setSyncing(''); }
+  }, [refresh, refreshLog, tab, showError]);
+
+  const gitPush = useCallback(async () => {
+    setSyncing('push');
+    try {
+      const resp = await fetch('/api/git/push', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      if (!resp.ok) { const d = await resp.json().catch(() => ({})); showError(d.error || 'Push failed'); return; }
+      refresh();
+    } catch { showError('Push failed'); }
+    finally { setSyncing(''); }
+  }, [refresh, showError]);
+
   if (!isRepo) {
     return (
       <div className="git-panel">
@@ -250,6 +289,15 @@ export default function GitPanel({ projectDir }: GitPanelProps) {
       <div className="git-header">
         <span className="git-branch">{branch}</span>
         <div className="git-header-actions">
+          <button className="git-sync-btn" onClick={gitFetch} disabled={!!syncing} title="Fetch">
+            {syncing === 'fetch' ? '...' : 'Fetch'}
+          </button>
+          <button className="git-sync-btn" onClick={gitPull} disabled={!!syncing} title="Pull">
+            {syncing === 'pull' ? '...' : 'Pull'}
+          </button>
+          <button className="git-sync-btn" onClick={gitPush} disabled={!!syncing} title="Push">
+            {syncing === 'push' ? '...' : 'Push'}
+          </button>
           <button className="git-refresh-btn" onClick={() => { refresh(); if (tab === 'branches') refreshBranches(); if (tab === 'log') refreshLog(); }} title="Refresh">
             Refresh
           </button>
