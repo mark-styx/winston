@@ -7,9 +7,10 @@ interface QuickOpenProps {
   onSelect: (path: string) => void;
   projectDir?: string;
   isMobile?: boolean;
+  recentFiles?: string[];
 }
 
-export default function QuickOpen({ open, onClose, onSelect, projectDir, isMobile }: QuickOpenProps) {
+export default function QuickOpen({ open, onClose, onSelect, projectDir, isMobile, recentFiles = [] }: QuickOpenProps) {
   const [query, setQuery] = useState('');
   const [allFiles, setAllFiles] = useState<string[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -31,7 +32,15 @@ export default function QuickOpen({ open, onClose, onSelect, projectDir, isMobil
 
   // Simple fuzzy match
   const filtered = useMemo(() => {
-    if (!query.trim()) return allFiles.slice(0, 50);
+    if (!query.trim()) {
+      // Show recent files first, then the rest
+      if (recentFiles.length > 0) {
+        const recentSet = new Set(recentFiles);
+        const rest = allFiles.filter((f) => !recentSet.has(f)).slice(0, 50 - recentFiles.length);
+        return [...recentFiles, ...rest];
+      }
+      return allFiles.slice(0, 50);
+    }
     const q = query.toLowerCase();
     const scored = allFiles
       .map((f) => {
@@ -96,6 +105,7 @@ export default function QuickOpen({ open, onClose, onSelect, projectDir, isMobil
         {filtered.map((file, i) => {
           const rel = projectDir ? file.replace(projectDir + '/', '') : file;
           const name = file.split('/').pop();
+          const isRecent = !query.trim() && recentFiles.includes(file);
           return (
             <div
               key={file}
@@ -105,6 +115,7 @@ export default function QuickOpen({ open, onClose, onSelect, projectDir, isMobil
             >
               <span className="quickopen-item-name">{name}</span>
               <span className="quickopen-item-path">{rel}</span>
+              {isRecent && <span className="quickopen-item-recent">recent</span>}
             </div>
           );
         })}

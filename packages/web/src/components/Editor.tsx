@@ -18,6 +18,9 @@ interface EditorProps {
   onFileSelect?: (path: string) => void;
   onCursorChange?: (line: number, col: number) => void;
   theme?: string;
+  fontSize?: number;
+  editorInstanceRef?: React.MutableRefObject<any>;
+  onSplit?: () => void;
 }
 
 function getLanguage(filePath: string): string {
@@ -47,7 +50,7 @@ function getLanguage(filePath: string): string {
   return langMap[ext || ''] || 'plaintext';
 }
 
-export default function Editor({ filePath, openFiles = [], onOpenFilesChange, onFileSelect, onCursorChange, theme }: EditorProps) {
+export default function Editor({ filePath, openFiles = [], onOpenFilesChange, onFileSelect, onCursorChange, theme, fontSize = 14, editorInstanceRef, onSplit }: EditorProps) {
   const [content, setContent] = useState<string>('');
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -192,15 +195,16 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
 
   const handleEditorMount = useCallback((editor: any) => {
     editorRef.current = editor;
+    if (editorInstanceRef) editorInstanceRef.current = editor;
     editor.onDidChangeCursorPosition((e: any) => {
       onCursorChange?.(e.position.lineNumber, e.position.column);
     });
-  }, [onCursorChange]);
+  }, [onCursorChange, editorInstanceRef]);
 
-  // Update word wrap in existing editor instance
+  // Update word wrap and font size in existing editor instance
   useEffect(() => {
-    editorRef.current?.updateOptions({ wordWrap: wordWrap ? 'on' : 'off' });
-  }, [wordWrap]);
+    editorRef.current?.updateOptions({ wordWrap: wordWrap ? 'on' : 'off', fontSize });
+  }, [wordWrap, fontSize]);
 
   const tabs = openFiles.length > 0 ? openFiles : [filePath];
 
@@ -251,6 +255,11 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
           >
             Wrap
           </button>
+          {onSplit && (
+            <button className="editor-wrap-btn" onClick={onSplit} title="Split editor right">
+              Split
+            </button>
+          )}
         </div>
       </div>
       <div className="editor-breadcrumb">
@@ -271,7 +280,7 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
             onMount={handleEditorMount}
             options={{
               minimap: { enabled: false },
-              fontSize: 14,
+              fontSize,
               fontFamily: "'SF Mono', 'Monaco', 'Menlo', monospace",
               lineNumbers: 'on',
               scrollBeyondLastLine: false,
@@ -294,6 +303,9 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
           <div className="editor-tab-menu-item" onClick={() => { closeAllTabs(); setTabMenu(null); }}>Close All</div>
           <div className="editor-tab-menu-sep" />
           <div className="editor-tab-menu-item" onClick={() => { navigator.clipboard.writeText(tabMenu.tab); setTabMenu(null); }}>Copy Path</div>
+          {onSplit && (
+            <div className="editor-tab-menu-item" onClick={() => { onSplit(); setTabMenu(null); }}>Split Right</div>
+          )}
         </div>
       )}
     </div>

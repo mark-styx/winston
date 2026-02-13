@@ -4,6 +4,27 @@ import { useFiles } from '../hooks/useFiles';
 import { usePullToRefresh } from '../hooks/usePullToRefresh';
 import { useLongPress } from '../hooks/useLongPress';
 
+const FILE_TYPE_COLORS: Record<string, string> = {
+  ts: '#3178c6', tsx: '#3178c6',
+  js: '#f7df1e', jsx: '#f7df1e',
+  py: '#3776ab',
+  css: '#1572b6', scss: '#cf649a',
+  html: '#e34f26',
+  json: '#a8a8a8',
+  md: '#ffffff',
+  rs: '#dea584',
+  go: '#00add8',
+  yaml: '#cb171e', yml: '#cb171e',
+  sh: '#89e051',
+  sql: '#e38c00',
+  svg: '#ffb13b',
+};
+
+function getFileTypeColor(name: string): string | null {
+  const ext = name.split('.').pop()?.toLowerCase() || '';
+  return FILE_TYPE_COLORS[ext] || null;
+}
+
 interface FileTreeProps {
   rootPath?: string;
   onFileSelect: (path: string) => void;
@@ -83,6 +104,10 @@ function TreeNode({ entry, onFileSelect, selectedFile, level, onContextMenu }: T
         onTouchMove={longPressHandlers.onTouchMove}
       >
         <span className="tree-icon">{icon}</span>
+        {entry.type === 'file' && (() => {
+          const color = getFileTypeColor(entry.name);
+          return color ? <span className="tree-type-dot" style={{ background: color }} /> : null;
+        })()}
         <span className="tree-name">{entry.name}</span>
       </div>
       {expanded && children.map((child) => (

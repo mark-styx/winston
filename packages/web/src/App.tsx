@@ -30,6 +30,31 @@ function useIsMobile() {
   return mobile;
 }
 
+function GoToLineDialog({ onGo, onClose }: { onGo: (line: number) => void; onClose: () => void }) {
+  const [value, setValue] = useState('');
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => { setTimeout(() => inputRef.current?.focus(), 50); }, []);
+  return (
+    <div className="goto-line-overlay" onClick={onClose}>
+      <div className="goto-line-dialog" onClick={(e) => e.stopPropagation()}>
+        <input
+          ref={inputRef}
+          className="goto-line-input"
+          type="number"
+          min={1}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          placeholder="Go to line..."
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && value) { onGo(parseInt(value, 10)); }
+            if (e.key === 'Escape') onClose();
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
 function AppInner() {
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [openFiles, setOpenFiles] = useState<string[]>([]);
@@ -56,6 +81,12 @@ function AppInner() {
   const [gitBranch, setGitBranch] = useState('');
   const [cursorPos, setCursorPos] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
   const [chatBadge, setChatBadge] = useState(false);
+  const [zenMode, setZenMode] = useState(false);
+  const [splitFile, setSplitFile] = useState<string | null>(null);
+  const [goToLineOpen, setGoToLineOpen] = useState(false);
+  const [fontSize, setFontSize] = useState(() => parseInt(localStorage.getItem('winston-font-size') || '14', 10));
+  const [recentFiles, setRecentFiles] = useState<string[]>([]);
+  const editorRef = useRef<any>(null);
   const isMobile = useIsMobile();
   const { toast } = useToast();
 
@@ -225,6 +256,11 @@ function AppInner() {
   useEffect(() => { syncUiState({ activeTerminalTab }); }, [activeTerminalTab, syncUiState]);
   useEffect(() => { syncUiState({ openFiles }); }, [openFiles, syncUiState]);
 
+  // Persist font size
+  useEffect(() => {
+    localStorage.setItem('winston-font-size', String(fontSize));
+  }, [fontSize]);
+
   const handleFileSelect = useCallback((path: string) => {
     if (!path) {
       setSelectedFile(null);
@@ -233,6 +269,7 @@ function AppInner() {
     }
     setSelectedFile(path);
     setOpenFiles((prev) => prev.includes(path) ? prev : [...prev, path]);
+    setRecentFiles((prev) => [path, ...prev.filter((f) => f !== path)].slice(0, 15));
     if (isMobile) setActiveTab('editor');
     syncUiState({ selectedFile: path });
     fetch('/api/state', {
@@ -321,10 +358,37 @@ function AppInner() {
         e.preventDefault();
         setKeyboardHelpOpen((v) => !v);
       }
+
+      // Cmd+Shift+Z — Zen mode (not on mobile)
+      if (meta && e.shiftKey && (e.key === 'z' || e.key === 'Z')) {
+        e.preventDefault();
+        setZenMode((v) => !v);
+      }
+
+      // Cmd+G — Go to line
+      if (meta && e.key === 'g' && !e.shiftKey) {
+        e.preventDefault();
+        setGoToLineOpen((v) => !v);
+      }
+
+      // Cmd+= / Cmd+- — Font size
+      if (meta && (e.key === '=' || e.key === '+')) {
+        e.preventDefault();
+        setFontSize((s) => Math.min(s + 2, 32));
+      }
+      if (meta && e.key === '-') {
+        e.preventDefault();
+        setFontSize((s) => Math.max(s - 2, 8));
+      }
+
+      // Escape — exit zen mode
+      if (e.key === 'Escape' && zenMode) {
+        setZenMode(false);
+      }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, []);
+  }, [zenMode]);
 
   // Mobile swipe navigation
   const MOBILE_TABS: MobileTab[] = ['files', 'editor', 'terminal', 'chat'];
@@ -375,6 +439,12 @@ function AppInner() {
     { id: 'git-pull', label: 'Git: Pull', action: () => { fetch('/api/git/pull', { method: 'POST' }).then(() => toast('Pulled', 'success')).catch(() => toast('Pull failed', 'error')); }},
     { id: 'git-push', label: 'Git: Push', action: () => { fetch('/api/git/push', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then(() => toast('Pushed', 'success')).catch(() => toast('Push failed', 'error')); }},
     { id: 'git-fetch', label: 'Git: Fetch', action: () => { fetch('/api/git/fetch', { method: 'POST' }).then(() => toast('Fetched', 'success')).catch(() => toast('Fetch failed', 'error')); }},
+    { id: 'zen-mode', label: 'Toggle Zen Mode', shortcut: 'Cmd+Shift+Z', action: () => setZenMode((v) => !v) },
+    { id: 'go-to-line', label: 'Go to Line', shortcut: 'Cmd+G', action: () => setGoToLineOpen(true) },
+    { id: 'font-increase', label: 'Increase Font Size', shortcut: 'Cmd+=', action: () => setFontSize((s) => Math.min(s + 2, 32)) },
+    { id: 'font-decrease', label: 'Decrease Font Size', shortcut: 'Cmd+-', action: () => setFontSize((s) => Math.max(s - 2, 8)) },
+    { id: 'split-editor', label: 'Split Editor Right', action: () => { if (selectedFile) setSplitFile(selectedFile); }},
+    { id: 'close-split', label: 'Close Split Editor', action: () => setSplitFile(null) },
   ];
 
   if (isMobile) {
@@ -441,7 +511,7 @@ function AppInner() {
           </button>
         </div>}
         <Settings open={settingsOpen} onClose={handleSettingsClose} onProjectDirChange={fetchProjectDir} isMobile theme={theme} onThemeChange={setTheme} />
-        <QuickOpen open={quickOpenOpen} onClose={() => setQuickOpenOpen(false)} onSelect={handleFileSelect} projectDir={projectDir} isMobile />
+        <QuickOpen open={quickOpenOpen} onClose={() => setQuickOpenOpen(false)} onSelect={handleFileSelect} projectDir={projectDir} isMobile recentFiles={recentFiles} />
         <CommandPalette open={commandPaletteOpen} onClose={() => setCommandPaletteOpen(false)} commands={commands} />
         <KeyboardHelp open={keyboardHelpOpen} onClose={() => setKeyboardHelpOpen(false)} />
         {diffView && (
@@ -455,6 +525,33 @@ function AppInner() {
             isMobile
           />
         )}
+      </div>
+    );
+  }
+
+  // Zen mode — just the editor
+  if (zenMode) {
+    return (
+      <div className="app zen-mode">
+        <div className="zen-hint" onClick={() => setZenMode(false)}>Esc to exit zen mode</div>
+        <Editor
+          filePath={selectedFile}
+          openFiles={openFiles}
+          onOpenFilesChange={setOpenFiles}
+          onFileSelect={handleFileSelect}
+          onCursorChange={(line, col) => setCursorPos({ line, col })}
+          theme={resolvedTheme}
+          fontSize={fontSize}
+          editorInstanceRef={editorRef}
+        />
+        {goToLineOpen && (
+          <GoToLineDialog
+            onGo={(line) => { editorRef.current?.revealLineInCenter(line); editorRef.current?.setPosition({ lineNumber: line, column: 1 }); editorRef.current?.focus(); setGoToLineOpen(false); }}
+            onClose={() => setGoToLineOpen(false)}
+          />
+        )}
+        <QuickOpen open={quickOpenOpen} onClose={() => setQuickOpenOpen(false)} onSelect={handleFileSelect} projectDir={projectDir} recentFiles={recentFiles} />
+        <CommandPalette open={commandPaletteOpen} onClose={() => setCommandPaletteOpen(false)} commands={commands} />
       </div>
     );
   }
@@ -509,14 +606,43 @@ function AppInner() {
           <Allotment.Pane>
             <Allotment vertical>
               <Allotment.Pane preferredSize="60%">
-                <Editor
-                  filePath={selectedFile}
-                  openFiles={openFiles}
-                  onOpenFilesChange={setOpenFiles}
-                  onFileSelect={handleFileSelect}
-                  onCursorChange={(line, col) => setCursorPos({ line, col })}
-                  theme={resolvedTheme}
-                />
+                {splitFile ? (
+                  <Allotment>
+                    <Allotment.Pane>
+                      <Editor
+                        filePath={selectedFile}
+                        openFiles={openFiles}
+                        onOpenFilesChange={setOpenFiles}
+                        onFileSelect={handleFileSelect}
+                        onCursorChange={(line, col) => setCursorPos({ line, col })}
+                        theme={resolvedTheme}
+                        fontSize={fontSize}
+                        editorInstanceRef={editorRef}
+                        onSplit={() => { if (selectedFile) setSplitFile(selectedFile); }}
+                      />
+                    </Allotment.Pane>
+                    <Allotment.Pane>
+                      <Editor
+                        filePath={splitFile}
+                        onFileSelect={(path) => { if (path) setSplitFile(path); else setSplitFile(null); }}
+                        theme={resolvedTheme}
+                        fontSize={fontSize}
+                      />
+                    </Allotment.Pane>
+                  </Allotment>
+                ) : (
+                  <Editor
+                    filePath={selectedFile}
+                    openFiles={openFiles}
+                    onOpenFilesChange={setOpenFiles}
+                    onFileSelect={handleFileSelect}
+                    onCursorChange={(line, col) => setCursorPos({ line, col })}
+                    theme={resolvedTheme}
+                    fontSize={fontSize}
+                    editorInstanceRef={editorRef}
+                    onSplit={() => { if (selectedFile) setSplitFile(selectedFile); }}
+                  />
+                )}
               </Allotment.Pane>
               <Allotment.Pane preferredSize="40%">
                 <TerminalTabs projectDir={projectDir} activeTerminalTab={activeTerminalTab} onActiveTabChange={setActiveTerminalTab} />
@@ -538,10 +664,16 @@ function AppInner() {
         </Allotment>
       </div>
       <Settings open={settingsOpen} onClose={handleSettingsClose} onProjectDirChange={fetchProjectDir} theme={theme} onThemeChange={setTheme} />
-      <QuickOpen open={quickOpenOpen} onClose={() => setQuickOpenOpen(false)} onSelect={handleFileSelect} projectDir={projectDir} />
+      <QuickOpen open={quickOpenOpen} onClose={() => setQuickOpenOpen(false)} onSelect={handleFileSelect} projectDir={projectDir} recentFiles={recentFiles} />
       <CommandPalette open={commandPaletteOpen} onClose={() => setCommandPaletteOpen(false)} commands={commands} />
       <KeyboardHelp open={keyboardHelpOpen} onClose={() => setKeyboardHelpOpen(false)} />
-      <StatusBar filePath={selectedFile} gitBranch={gitBranch} connected={chatConnected} cursorLine={cursorPos.line} cursorCol={cursorPos.col} />
+      <StatusBar filePath={selectedFile} gitBranch={gitBranch} connected={chatConnected} cursorLine={cursorPos.line} cursorCol={cursorPos.col} fontSize={fontSize} />
+      {goToLineOpen && (
+        <GoToLineDialog
+          onGo={(line) => { editorRef.current?.revealLineInCenter(line); editorRef.current?.setPosition({ lineNumber: line, column: 1 }); editorRef.current?.focus(); setGoToLineOpen(false); }}
+          onClose={() => setGoToLineOpen(false)}
+        />
+      )}
       {diffView && (
         <DiffView
           open={true}

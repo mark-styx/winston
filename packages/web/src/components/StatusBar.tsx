@@ -4,6 +4,7 @@ interface StatusBarProps {
   connected?: boolean;
   cursorLine?: number;
   cursorCol?: number;
+  fontSize?: number;
 }
 
 function getLang(path: string): string {
@@ -16,7 +17,7 @@ function getLang(path: string): string {
   return map[ext] || ext.toUpperCase() || 'Plain Text';
 }
 
-export default function StatusBar({ filePath, gitBranch, connected, cursorLine, cursorCol }: StatusBarProps) {
+export default function StatusBar({ filePath, gitBranch, connected, cursorLine, cursorCol, fontSize }: StatusBarProps) {
   return (
     <div className="status-bar">
       <div className="status-bar-left">
@@ -34,6 +35,7 @@ export default function StatusBar({ filePath, gitBranch, connected, cursorLine, 
         {filePath && (
           <span className="status-bar-item">{getLang(filePath)}</span>
         )}
+        {fontSize && <span className="status-bar-item">{fontSize}px</span>}
         <span className="status-bar-item">UTF-8</span>
       </div>
     </div>
