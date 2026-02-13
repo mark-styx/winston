@@ -11,6 +11,7 @@ interface SettingsProps {
 }
 
 const THEMES: { id: string; name: string; colors: [string, string, string] }[] = [
+  { id: 'system', name: 'System', colors: ['#808080', '#7aa2f7', '#ffffff'] },
   { id: 'tokyo-night', name: 'Tokyo Night', colors: ['#1a1b26', '#7aa2f7', '#9ece6a'] },
   { id: 'catppuccin-mocha', name: 'Catppuccin', colors: ['#1e1e2e', '#89b4fa', '#a6e3a1'] },
   { id: 'dracula', name: 'Dracula', colors: ['#282a36', '#bd93f9', '#50fa7b'] },

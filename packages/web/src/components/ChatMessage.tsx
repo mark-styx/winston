@@ -36,12 +36,29 @@ function ApplyButton({ onClick }: { onClick: () => void }) {
   );
 }
 
+function MessageCopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = useCallback(() => {
+    navigator.clipboard.writeText(text).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    });
+  }, [text]);
+  return (
+    <button className="msg-copy-btn" onClick={copy} title="Copy message">
+      {copied ? 'Copied' : 'Copy'}
+    </button>
+  );
+}
+
 export default function ChatMessage({ content, role, roleName, onApplyCode }: ChatMessageProps) {
   if (role === 'user' || role === 'error') {
     return (
       <div className={`chat-message ${role}`}>
-        <div className="chat-message-role">
-          {role === 'user' ? 'You' : 'Error'}
+        <div className="chat-message-header">
+          <div className="chat-message-role">
+            {role === 'user' ? 'You' : 'Error'}
+          </div>
         </div>
         <div className="chat-message-content">{content}</div>
       </div>
@@ -50,7 +67,10 @@ export default function ChatMessage({ content, role, roleName, onApplyCode }: Ch
 
   return (
     <div className={`chat-message ${role}`}>
-      <div className="chat-message-role">{roleName}</div>
+      <div className="chat-message-header">
+        <div className="chat-message-role">{roleName}</div>
+        <MessageCopyButton text={content} />
+      </div>
       <div className="chat-message-content markdown-body">
         <ReactMarkdown
           remarkPlugins={[remarkGfm]}

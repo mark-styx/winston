@@ -75,6 +75,8 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
   const [slashIdx, setSlashIdx] = useState(0);
   const [showSlash, setShowSlash] = useState(false);
   const [historyIdx, setHistoryIdx] = useState(-1);
+  const [streamStart, setStreamStart] = useState<number | null>(null);
+  const [elapsed, setElapsed] = useState(0);
   const wsRef = useRef<WebSocket | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const streamingContentRef = useRef('');
@@ -90,6 +92,17 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
 
   // Keep refs in sync
   useEffect(() => { selectedAgentRef.current = selectedAgent; }, [selectedAgent]);
+
+  // Streaming elapsed timer
+  useEffect(() => {
+    if (streaming && !streamStart) setStreamStart(Date.now());
+    if (!streaming) { setStreamStart(null); setElapsed(0); }
+  }, [streaming, streamStart]);
+  useEffect(() => {
+    if (!streamStart) return;
+    const interval = setInterval(() => setElapsed(Math.floor((Date.now() - streamStart) / 1000)), 1000);
+    return () => clearInterval(interval);
+  }, [streamStart]);
   useEffect(() => { itemsRef.current = items; }, [items]);
   useEffect(() => { pendingQueueRef.current = pendingQueue; }, [pendingQueue]);
   useEffect(() => { onConnectionChange?.(connected); }, [connected, onConnectionChange]);
@@ -680,11 +693,13 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
           }
           return null;
         })}
-        {streaming && items[items.length - 1]?.kind !== 'text' && (
-          <div className="chat-typing">
-            <span className="typing-dot" />
-            <span className="typing-dot" />
-            <span className="typing-dot" />
+        {streaming && (
+          <div className="chat-streaming-indicator">
+            <span className="streaming-pulse" />
+            <span className="streaming-label">
+              {items[items.length - 1]?.kind === 'tool_call' ? 'Running tool...' : 'Generating...'}
+              {elapsed > 0 && <span className="streaming-elapsed">{elapsed}s</span>}
+            </span>
           </div>
         )}
         <div ref={messagesEndRef} />

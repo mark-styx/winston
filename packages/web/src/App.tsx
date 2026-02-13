@@ -12,6 +12,7 @@ import GitPanel from './components/GitPanel';
 import QuickOpen from './components/QuickOpen';
 import CommandPalette, { type PaletteCommand } from './components/CommandPalette';
 import DiffView from './components/DiffView';
+import KeyboardHelp from './components/KeyboardHelp';
 import { ToastProvider, useToast } from './components/Toast';
 import { useSwipe } from './hooks/useSwipe';
 
@@ -37,6 +38,7 @@ function AppInner() {
   const [projectDir, setProjectDir] = useState<string | undefined>(undefined);
   const [quickOpenOpen, setQuickOpenOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [keyboardHelpOpen, setKeyboardHelpOpen] = useState(false);
   const [diffView, setDiffView] = useState<{
     filePath: string;
     newContent: string;
@@ -95,10 +97,26 @@ function AppInner() {
     requestAnimationFrame(() => { isRemoteUpdate.current = false; });
   }, []);
 
+  // Resolve "system" theme to actual theme based on OS preference
+  const resolvedTheme = theme === 'system'
+    ? (window.matchMedia('(prefers-color-scheme: light)').matches ? 'github-light' : 'tokyo-night')
+    : theme;
+
   // Apply theme to document
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
+    document.documentElement.setAttribute('data-theme', resolvedTheme);
     localStorage.setItem('winston-theme', theme);
+  }, [theme, resolvedTheme]);
+
+  // Listen for OS theme changes when in system mode
+  useEffect(() => {
+    if (theme !== 'system') return;
+    const mql = window.matchMedia('(prefers-color-scheme: light)');
+    const handler = (e: MediaQueryListEvent) => {
+      document.documentElement.setAttribute('data-theme', e.matches ? 'github-light' : 'tokyo-night');
+    };
+    mql.addEventListener('change', handler);
+    return () => mql.removeEventListener('change', handler);
   }, [theme]);
 
   const fetchProjectDir = useCallback(() => {
@@ -275,6 +293,12 @@ function AppInner() {
         e.preventDefault();
         setSettingsOpen(true);
       }
+
+      // Cmd+/ — Keyboard shortcuts help
+      if (meta && e.key === '/') {
+        e.preventDefault();
+        setKeyboardHelpOpen((v) => !v);
+      }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
@@ -381,6 +405,7 @@ function AppInner() {
         <Settings open={settingsOpen} onClose={handleSettingsClose} onProjectDirChange={fetchProjectDir} isMobile theme={theme} onThemeChange={setTheme} />
         <QuickOpen open={quickOpenOpen} onClose={() => setQuickOpenOpen(false)} onSelect={handleFileSelect} projectDir={projectDir} isMobile />
         <CommandPalette open={commandPaletteOpen} onClose={() => setCommandPaletteOpen(false)} commands={commands} />
+        <KeyboardHelp open={keyboardHelpOpen} onClose={() => setKeyboardHelpOpen(false)} />
         {diffView && (
           <DiffView
             open={true}

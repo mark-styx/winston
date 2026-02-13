@@ -330,6 +330,12 @@ export default function FileTree({ rootPath, onFileSelect, selectedFile, isMobil
             <>
               <div className="tree-context-separator" />
               <div className="tree-context-item" onClick={startRename}>Rename</div>
+              <div className="tree-context-item" onClick={() => {
+                if (contextMenu.entry) {
+                  navigator.clipboard.writeText(contextMenu.entry.path);
+                }
+                setContextMenu(null);
+              }}>Copy Path</div>
               <div className="tree-context-item tree-context-danger" onClick={handleDelete}>Delete</div>
             </>
           )}
