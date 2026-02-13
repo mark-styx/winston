@@ -32,6 +32,7 @@ interface ChatProps {
   initialInput?: string;
   onUiSync?: (data: Record<string, any>) => void;
   sendUiSyncRef?: React.MutableRefObject<((data: Record<string, any>) => void) | null>;
+  onNewMessage?: () => void;
 }
 
 interface PendingMessage {
@@ -57,7 +58,7 @@ const SLASH_COMMANDS: SlashCommand[] = [
   { name: '/status', description: 'Show git status', action: 'send' },
 ];
 
-export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputRef, onConnectionChange, initialInput, onUiSync, sendUiSyncRef }: ChatProps) {
+export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputRef, onConnectionChange, initialInput, onUiSync, sendUiSyncRef, onNewMessage }: ChatProps) {
   const [items, setItems] = useState<ChatItem[]>([]);
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
@@ -79,6 +80,8 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
   const [elapsed, setElapsed] = useState(0);
   const [chatSearch, setChatSearch] = useState('');
   const [showChatSearch, setShowChatSearch] = useState(false);
+  const [autoScroll, setAutoScroll] = useState(true);
+  const chatMessagesRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const streamingContentRef = useRef('');
@@ -147,12 +150,22 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
   useEffect(() => { messageHistory.current = userMessages; }, [userMessages]);
 
   const scrollToBottom = useCallback(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, []);
+    if (autoScroll) {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [autoScroll]);
 
   useEffect(() => {
     scrollToBottom();
   }, [items, scrollToBottom]);
+
+  // Detect user scrolling up to disable auto-scroll
+  const handleMessagesScroll = useCallback(() => {
+    const el = chatMessagesRef.current;
+    if (!el) return;
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+    setAutoScroll(atBottom);
+  }, []);
 
   // Fetch available agents, then restore selectedAgent from persisted state
   useEffect(() => {
@@ -292,6 +305,7 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
           setStreaming(false);
           streamingContentRef.current = '';
           setTimeout(() => sendSaveState(), 0);
+          onNewMessage?.();
           // Push notification when user is away
           if (document.hidden && Notification.permission === 'granted') {
             new Notification('Winston', { body: 'Agent finished', icon: '/icon.svg' });
@@ -720,7 +734,7 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
           )}
         </div>
       )}
-      <div className="chat-messages">
+      <div className="chat-messages" ref={chatMessagesRef} onScroll={handleMessagesScroll}>
         {items.length === 0 && (
           <div className="chat-empty">
             Send a message to chat with {selectedAgentName}.
@@ -746,15 +760,7 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
           if (item.kind === 'tool_call') {
             if (chatSearch) return null; // hide tool calls during search
             return (
-              <div key={i} className="chat-tool-call">
-                <div className="chat-tool-name">{item.name}</div>
-                {item.args && (
-                  <div className="chat-tool-args">{formatToolArgs(item.args)}</div>
-                )}
-                {item.result && (
-                  <div className="chat-tool-result">{item.result}</div>
-                )}
-              </div>
+              <ToolCallBlock key={i} name={item.name} args={item.args} result={item.result} />
             );
           }
           return null;
@@ -769,6 +775,14 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
           </div>
         )}
         <div ref={messagesEndRef} />
+        {!autoScroll && (
+          <button
+            className="chat-scroll-btn"
+            onClick={() => { setAutoScroll(true); messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }}
+          >
+            Scroll to bottom
+          </button>
+        )}
       </div>
       <div className="chat-input-area">
         {pendingQueue.length > 0 && (
@@ -842,6 +856,29 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+function ToolCallBlock({ name, args, result }: { name: string; args: string; result?: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const summary = formatToolArgs(args);
+  const hasDetails = !!(args || result);
+
+  return (
+    <div className={`chat-tool-call ${expanded ? 'expanded' : ''}`}>
+      <div className="chat-tool-header" onClick={() => hasDetails && setExpanded((v) => !v)}>
+        <span className="chat-tool-chevron">{expanded ? '\u25BE' : '\u25B8'}</span>
+        <span className="chat-tool-name">{name}</span>
+        {!expanded && summary && <span className="chat-tool-summary">{summary}</span>}
+        {result && !expanded && <span className="chat-tool-done">Done</span>}
+      </div>
+      {expanded && (
+        <div className="chat-tool-details">
+          {args && <div className="chat-tool-args">{formatToolArgs(args)}</div>}
+          {result && <div className="chat-tool-result">{result}</div>}
+        </div>
+      )}
     </div>
   );
 }

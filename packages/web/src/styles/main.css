@@ -1002,11 +1002,31 @@ button, a, input, textarea, select,
   background: var(--bg-surface);
   border: 1px solid var(--border);
   border-radius: 8px;
-  padding: 10px 14px;
   font-size: 12px;
   font-family: 'SF Mono', 'Monaco', 'Menlo', monospace;
   margin: 2px 0;
   border-left: 3px solid var(--purple);
+  overflow: hidden;
+}
+
+.chat-tool-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.chat-tool-header:hover {
+  background: var(--border);
+}
+
+.chat-tool-chevron {
+  color: var(--text-muted);
+  font-size: 10px;
+  width: 12px;
+  flex-shrink: 0;
 }
 
 .chat-tool-name {
@@ -1017,6 +1037,34 @@ button, a, input, textarea, select,
   letter-spacing: 0.3px;
 }
 
+.chat-tool-summary {
+  color: var(--text-muted);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+
+.chat-tool-done {
+  font-size: 10px;
+  color: var(--green);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.chat-tool-details {
+  padding: 0 12px 10px;
+  border-top: 1px solid var(--border);
+}
+
+.chat-tool-args {
+  color: var(--text-secondary);
+  margin-top: 8px;
+  white-space: pre-wrap;
+  font-size: 11px;
+}
+
 .chat-tool-result {
   color: var(--text-secondary);
   margin-top: 6px;
@@ -1025,6 +1073,27 @@ button, a, input, textarea, select,
   overflow-y: auto;
   font-size: 11px;
   opacity: 0.8;
+}
+
+.chat-scroll-btn {
+  position: sticky;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 11px;
+  padding: 4px 16px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  cursor: pointer;
+  box-shadow: 0 2px 8px var(--shadow);
+  z-index: 5;
+}
+
+.chat-scroll-btn:hover {
+  background: var(--bg-surface);
+  color: var(--text-primary);
 }
 
 /* Settings Modal */
@@ -1329,6 +1398,20 @@ button, a, input, textarea, select,
   color: var(--accent);
   border-top-color: var(--accent);
   font-weight: 700;
+}
+
+.mobile-tab {
+  position: relative;
+}
+
+.mobile-tab-badge {
+  position: absolute;
+  top: 6px;
+  right: calc(50% - 20px);
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--red);
 }
 
 /* Mobile overrides */
@@ -1951,6 +2034,13 @@ button, a, input, textarea, select,
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.search-highlight {
+  background: var(--yellow-bg);
+  color: var(--yellow);
+  border-radius: 2px;
+  padding: 0 1px;
 }
 
 .search-toggles {
@@ -3073,6 +3163,113 @@ button, a, input, textarea, select,
   margin-top: 12px;
   font-size: 12px;
   color: var(--text-muted);
+}
+
+/* Editor Tab Context Menu */
+.editor-tab-menu {
+  position: fixed;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 0;
+  min-width: 140px;
+  box-shadow: 0 4px 12px var(--shadow);
+  z-index: 1000;
+}
+
+.editor-tab-menu-item {
+  padding: 6px 14px;
+  font-size: 12px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.editor-tab-menu-item:hover {
+  background: var(--bg-active);
+}
+
+.editor-tab-menu-sep {
+  height: 1px;
+  background: var(--border);
+  margin: 4px 0;
+}
+
+/* Markdown Preview */
+.editor-content.with-preview {
+  display: flex;
+}
+
+.editor-content.with-preview > * {
+  flex: 1;
+  min-width: 0;
+}
+
+.editor-md-preview {
+  padding: 16px 24px;
+  overflow-y: auto;
+  background: var(--bg-primary);
+  border-left: 1px solid var(--border);
+  color: var(--text-primary);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.editor-md-preview h1,
+.editor-md-preview h2,
+.editor-md-preview h3 {
+  color: var(--text-primary);
+  margin-top: 1.2em;
+  margin-bottom: 0.4em;
+}
+
+.editor-md-preview h1 { font-size: 1.6em; border-bottom: 1px solid var(--border); padding-bottom: 0.3em; }
+.editor-md-preview h2 { font-size: 1.3em; border-bottom: 1px solid var(--border); padding-bottom: 0.3em; }
+.editor-md-preview h3 { font-size: 1.1em; }
+
+.editor-md-preview code {
+  background: var(--bg-surface);
+  padding: 2px 5px;
+  border-radius: 3px;
+  font-size: 0.9em;
+}
+
+.editor-md-preview pre {
+  background: var(--bg-surface);
+  padding: 12px;
+  border-radius: 6px;
+  overflow-x: auto;
+}
+
+.editor-md-preview pre code {
+  background: transparent;
+  padding: 0;
+}
+
+.editor-md-preview a {
+  color: var(--accent);
+}
+
+.editor-md-preview blockquote {
+  border-left: 3px solid var(--border);
+  margin-left: 0;
+  padding-left: 16px;
+  color: var(--text-muted);
+}
+
+.editor-md-preview table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.editor-md-preview th,
+.editor-md-preview td {
+  border: 1px solid var(--border);
+  padding: 6px 12px;
+  text-align: left;
+}
+
+.editor-md-preview th {
+  background: var(--bg-surface);
 }
 
 /* Git Inline Diff */

@@ -1,5 +1,7 @@
 import { useEffect, useState, useRef, useCallback } from 'react';
 import MonacoEditor from '@monaco-editor/react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { useFiles } from '../hooks/useFiles';
 
 const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'ico', 'bmp', 'avif']);
@@ -50,6 +52,8 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [wordWrap, setWordWrap] = useState(true);
+  const [tabMenu, setTabMenu] = useState<{ x: number; y: number; tab: string } | null>(null);
+  const [mdPreview, setMdPreview] = useState(false);
   const contentRef = useRef<string>('');
   const savedContentRef = useRef<string>('');
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout>>();
@@ -130,6 +134,26 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
     }
   }, [openFiles, onOpenFilesChange, onFileSelect, filePath]);
 
+  const closeOtherTabs = useCallback((path: string) => {
+    if (!onOpenFilesChange) return;
+    onOpenFilesChange([path]);
+    onFileSelect?.(path);
+  }, [onOpenFilesChange, onFileSelect]);
+
+  const closeAllTabs = useCallback(() => {
+    if (!onOpenFilesChange) return;
+    onOpenFilesChange([]);
+    onFileSelect?.('');
+  }, [onOpenFilesChange, onFileSelect]);
+
+  // Close tab context menu on click outside
+  useEffect(() => {
+    if (!tabMenu) return;
+    const handler = () => setTabMenu(null);
+    window.addEventListener('click', handler);
+    return () => window.removeEventListener('click', handler);
+  }, [tabMenu]);
+
   const monacoTheme = theme === 'github-light' ? 'vs' : 'vs-dark';
 
   if (!filePath) {
@@ -194,6 +218,7 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
               key={tab}
               className={`editor-tab ${isActive ? 'active' : ''}`}
               onClick={() => onFileSelect?.(tab)}
+              onContextMenu={(e) => { e.preventDefault(); setTabMenu({ x: e.clientX, y: e.clientY, tab }); }}
             >
               {name}
               {isActive && dirty && <span className="editor-dirty-dot" />}
@@ -210,6 +235,15 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
         })}
         {saving && <span className="editor-saving">Saving...</span>}
         <div className="editor-toolbar-right">
+          {filePath.endsWith('.md') && (
+            <button
+              className={`editor-wrap-btn ${mdPreview ? 'active' : ''}`}
+              onClick={() => setMdPreview((v) => !v)}
+              title={mdPreview ? 'Hide preview' : 'Show preview'}
+            >
+              Preview
+            </button>
+          )}
           <button
             className={`editor-wrap-btn ${wordWrap ? 'active' : ''}`}
             onClick={() => setWordWrap((v) => !v)}
@@ -227,25 +261,41 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
           </span>
         ))}
       </div>
-      <div className="editor-content">
-        <MonacoEditor
-          language={getLanguage(filePath)}
-          value={content}
-          theme={monacoTheme}
-          onChange={handleChange}
-          onMount={handleEditorMount}
-          options={{
-            minimap: { enabled: false },
-            fontSize: 14,
-            fontFamily: "'SF Mono', 'Monaco', 'Menlo', monospace",
-            lineNumbers: 'on',
-            scrollBeyondLastLine: false,
-            wordWrap: wordWrap ? 'on' : 'off',
-            tabSize: 2,
-            automaticLayout: true,
-          }}
-        />
+      <div className={`editor-content ${mdPreview ? 'with-preview' : ''}`}>
+        {(!mdPreview || !filePath.endsWith('.md')) && (
+          <MonacoEditor
+            language={getLanguage(filePath)}
+            value={content}
+            theme={monacoTheme}
+            onChange={handleChange}
+            onMount={handleEditorMount}
+            options={{
+              minimap: { enabled: false },
+              fontSize: 14,
+              fontFamily: "'SF Mono', 'Monaco', 'Menlo', monospace",
+              lineNumbers: 'on',
+              scrollBeyondLastLine: false,
+              wordWrap: wordWrap ? 'on' : 'off',
+              tabSize: 2,
+              automaticLayout: true,
+            }}
+          />
+        )}
+        {mdPreview && filePath.endsWith('.md') && (
+          <div className="editor-md-preview markdown-body">
+            <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown>
+          </div>
+        )}
       </div>
+      {tabMenu && (
+        <div className="editor-tab-menu" style={{ top: tabMenu.y, left: tabMenu.x }}>
+          <div className="editor-tab-menu-item" onClick={() => { closeTab(tabMenu.tab); setTabMenu(null); }}>Close</div>
+          <div className="editor-tab-menu-item" onClick={() => { closeOtherTabs(tabMenu.tab); setTabMenu(null); }}>Close Others</div>
+          <div className="editor-tab-menu-item" onClick={() => { closeAllTabs(); setTabMenu(null); }}>Close All</div>
+          <div className="editor-tab-menu-sep" />
+          <div className="editor-tab-menu-item" onClick={() => { navigator.clipboard.writeText(tabMenu.tab); setTabMenu(null); }}>Copy Path</div>
+        </div>
+      )}
     </div>
   );
 }

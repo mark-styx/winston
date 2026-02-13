@@ -55,6 +55,7 @@ function AppInner() {
   const [terminalFullscreen, setTerminalFullscreen] = useState(false);
   const [gitBranch, setGitBranch] = useState('');
   const [cursorPos, setCursorPos] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
+  const [chatBadge, setChatBadge] = useState(false);
   const isMobile = useIsMobile();
   const { toast } = useToast();
 
@@ -185,6 +186,11 @@ function AppInner() {
       setTerminalFullscreen(false);
     }
   }, [activeTab, terminalFullscreen]);
+
+  // Clear chat badge when viewing chat
+  useEffect(() => {
+    if (activeTab === 'chat') setChatBadge(false);
+  }, [activeTab]);
 
   // Restore full UI state from server whenever project changes
   useEffect(() => {
@@ -422,6 +428,7 @@ function AppInner() {
               initialInput={sharedText}
               onUiSync={handleUiSync}
               sendUiSyncRef={sendUiSyncRef}
+              onNewMessage={() => { if (activeTab !== 'chat') setChatBadge(true); }}
             />
           </div>
         </div>
@@ -429,7 +436,9 @@ function AppInner() {
           <button className={`mobile-tab ${activeTab === 'files' ? 'active' : ''}`} onClick={() => setActiveTab('files')}>Files</button>
           <button className={`mobile-tab ${activeTab === 'editor' ? 'active' : ''}`} onClick={() => setActiveTab('editor')}>Editor</button>
           <button className={`mobile-tab ${activeTab === 'terminal' ? 'active' : ''}`} onClick={() => setActiveTab('terminal')}>Terminal</button>
-          <button className={`mobile-tab ${activeTab === 'chat' ? 'active' : ''}`} onClick={() => setActiveTab('chat')}>Chat</button>
+          <button className={`mobile-tab ${activeTab === 'chat' ? 'active' : ''}`} onClick={() => setActiveTab('chat')}>
+            Chat{chatBadge && <span className="mobile-tab-badge" />}
+          </button>
         </div>}
         <Settings open={settingsOpen} onClose={handleSettingsClose} onProjectDirChange={fetchProjectDir} isMobile theme={theme} onThemeChange={setTheme} />
         <QuickOpen open={quickOpenOpen} onClose={() => setQuickOpenOpen(false)} onSelect={handleFileSelect} projectDir={projectDir} isMobile />

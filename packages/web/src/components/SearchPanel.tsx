@@ -1,4 +1,20 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, type ReactNode } from 'react';
+
+function highlightMatch(text: string, query: string, isRegex: boolean, isCaseSensitive: boolean): ReactNode {
+  if (!query) return text;
+  try {
+    const flags = isCaseSensitive ? 'g' : 'gi';
+    const pattern = isRegex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(${pattern})`, flags);
+    const parts = text.split(re);
+    if (parts.length <= 1) return text;
+    return parts.map((part, i) =>
+      re.test(part) ? <mark key={i} className="search-highlight">{part}</mark> : part
+    );
+  } catch {
+    return text;
+  }
+}
 
 interface SearchResult {
   file: string;
@@ -186,7 +202,7 @@ export default function SearchPanel({ projectDir, onFileSelect }: SearchPanelPro
                   onClick={() => onFileSelect(result.file)}
                 >
                   <span className="search-line-num">{match.line}</span>
-                  <span className="search-line-content">{match.content}</span>
+                  <span className="search-line-content">{highlightMatch(match.content, query, useRegex, caseSensitive)}</span>
                 </div>
               ))}
             </div>
