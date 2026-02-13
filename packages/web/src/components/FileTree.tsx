@@ -126,6 +126,19 @@ export default function FileTree({ rootPath, onFileSelect, selectedFile, isMobil
     refresh();
   }, [refresh]);
 
+  // Auto-refresh root listing every 5 seconds + on visibility change
+  useEffect(() => {
+    const interval = setInterval(refresh, 5000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [refresh]);
+
   const { refreshing } = usePullToRefresh(contentRef, refresh);
 
   // Focus input when shown

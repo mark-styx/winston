@@ -1,54 +1,366 @@
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useRef, useEffect } from 'react';
 import Terminal, { type TerminalHandle } from './Terminal';
 
 interface TerminalTabsProps {
   projectDir?: string;
   isMobile?: boolean;
+  activeTerminalTab?: string;
+  onActiveTabChange?: (id: string) => void;
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
 }
 
 interface TabInfo {
   id: string;
   name: string;
+  alive?: boolean;
 }
 
-let nextTabId = 1;
+type ModifierMode = 'off' | 'once' | 'locked';
 
-export default function TerminalTabs({ projectDir, isMobile }: TerminalTabsProps) {
-  const [tabs, setTabs] = useState<TabInfo[]>([{ id: 'default', name: 'Terminal 1' }]);
-  const [activeTab, setActiveTab] = useState('default');
+const FONT_SIZE_KEY = 'winston-terminal-font-size';
+const FONT_SIZE_MIN = 9;
+const FONT_SIZE_MAX = 20;
+
+export default function TerminalTabs({ projectDir, isMobile, activeTerminalTab: controlledTab, onActiveTabChange, isFullscreen, onToggleFullscreen }: TerminalTabsProps) {
+  const [tabs, setTabs] = useState<TabInfo[]>([]);
+  const [activeTab, setActiveTab] = useState('');
+  const [error, setError] = useState('');
   const termRefs = useRef<Record<string, TerminalHandle | null>>({});
+  const loadedRef = useRef(false);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout>>();
 
-  const addTab = useCallback(() => {
-    const id = `term-${nextTabId++}`;
-    const name = `Terminal ${tabs.length + 1}`;
-    setTabs((prev) => [...prev, { id, name }]);
+  // Modifier key state
+  const [ctrlMode, setCtrlMode] = useState<ModifierMode>('off');
+  const [altMode, setAltMode] = useState<ModifierMode>('off');
+  const lastCtrlTapRef = useRef(0);
+  const lastAltTapRef = useRef(0);
+
+  // Font size state
+  const [fontSize, setFontSize] = useState(() => {
+    const saved = localStorage.getItem(FONT_SIZE_KEY);
+    if (saved) {
+      const n = Number(saved);
+      if (n >= FONT_SIZE_MIN && n <= FONT_SIZE_MAX) return n;
+    }
+    return 13; // mobile default
+  });
+
+  // Swipe zone ref
+  const swipeZoneRef = useRef<HTMLDivElement>(null);
+
+  // Sync controlled active tab from parent (cross-device sync)
+  useEffect(() => {
+    if (controlledTab && controlledTab !== activeTab && tabs.some((t) => t.id === controlledTab)) {
+      setActiveTab(controlledTab);
+    }
+  }, [controlledTab, tabs]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Notify parent when active tab changes
+  const setActiveTabAndSync = useCallback((id: string) => {
     setActiveTab(id);
-  }, [tabs.length]);
+    onActiveTabChange?.(id);
+  }, [onActiveTabChange]);
 
-  const closeTab = useCallback((id: string) => {
+  // Fetch existing sessions on mount and when project changes
+  useEffect(() => {
+    loadedRef.current = false;
+    setError('');
+
+    let cancelled = false;
+
+    async function loadTerminals(retryCount = 0) {
+      if (cancelled) return;
+      try {
+        const r = await fetch('/api/terminals');
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        let sessions: TabInfo[] = await r.json();
+
+        if (sessions.length === 0) {
+          const resp = await fetch('/api/terminals', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({}),
+          });
+          if (resp.ok) {
+            const newTab = await resp.json();
+            sessions = [newTab];
+          }
+        }
+
+        if (!cancelled) {
+          setTabs(sessions);
+          const restoreId = controlledTab && sessions.some((s: TabInfo) => s.id === controlledTab) ? controlledTab : (sessions.length > 0 ? sessions[0].id : '');
+          setActiveTabAndSync(restoreId);
+          setError('');
+          loadedRef.current = true;
+        }
+      } catch (err: any) {
+        if (cancelled) return;
+        if (retryCount < 3) {
+          retryTimerRef.current = setTimeout(() => loadTerminals(retryCount + 1), 2000);
+        } else {
+          setError('Failed to load terminals');
+        }
+      }
+    }
+
+    loadTerminals();
+
+    return () => {
+      cancelled = true;
+      clearTimeout(retryTimerRef.current);
+    };
+  }, [projectDir]);
+
+  const addTab = useCallback(async () => {
+    try {
+      const resp = await fetch('/api/terminals', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      if (resp.ok) {
+        const newTab: TabInfo = await resp.json();
+        setTabs((prev) => [...prev, newTab]);
+        setActiveTabAndSync(newTab.id);
+      }
+    } catch {
+      // ignore
+    }
+  }, [setActiveTabAndSync]);
+
+  const closeTab = useCallback(async (id: string) => {
+    try {
+      await fetch(`/api/terminals/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    } catch {
+      // ignore
+    }
+    delete termRefs.current[id];
+
     setTabs((prev) => {
       const filtered = prev.filter((t) => t.id !== id);
-      if (filtered.length === 0) {
-        return [{ id: 'default', name: 'Terminal 1' }];
-      }
       return filtered;
     });
-    delete termRefs.current[id];
-    if (activeTab === id) {
-      setActiveTab((prev) => {
-        const remaining = tabs.filter((t) => t.id !== id);
-        return remaining.length > 0 ? remaining[0].id : 'default';
-      });
-    }
-  }, [activeTab, tabs]);
 
+    setActiveTab((prev) => {
+      if (prev === id) {
+        const remaining = tabs.filter((t) => t.id !== id);
+        const next = remaining.length > 0 ? remaining[0].id : '';
+        onActiveTabChange?.(next);
+        return next;
+      }
+      return prev;
+    });
+  }, [tabs, onActiveTabChange]);
+
+  // Restart a dead terminal — destroy old, create new with same slot
+  const restartTab = useCallback(async (id: string) => {
+    const tab = tabs.find((t) => t.id === id);
+    const tabName = tab?.name || 'Terminal';
+
+    try {
+      await fetch(`/api/terminals/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    } catch { /* ignore */ }
+
+    try {
+      const resp = await fetch('/api/terminals', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: tabName }),
+      });
+      if (resp.ok) {
+        const newTab: TabInfo = await resp.json();
+        setTabs((prev) => prev.map((t) => t.id === id ? newTab : t));
+        if (activeTab === id) setActiveTabAndSync(newTab.id);
+      }
+    } catch { /* ignore */ }
+  }, [tabs, activeTab, setActiveTabAndSync]);
+
+  // If all tabs were closed, create a fresh one
+  useEffect(() => {
+    if (loadedRef.current && tabs.length === 0) {
+      fetch('/api/terminals', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((newTab) => {
+          if (newTab) {
+            setTabs([newTab]);
+            setActiveTabAndSync(newTab.id);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [tabs.length, setActiveTabAndSync]);
+
+  // Handle terminal death callback
+  const handleTerminalDied = useCallback((sessionId: string) => {
+    setTabs((prev) => prev.map((t) => t.id === sessionId ? { ...t, alive: false } : t));
+  }, []);
+
+  // Haptic feedback helper
+  const haptic = useCallback((ms = 10) => {
+    try { navigator.vibrate?.(ms); } catch { /* no-op on iOS */ }
+  }, []);
+
+  // Send key with modifier handling
   const sendKey = useCallback((data: string) => {
-    termRefs.current[activeTab]?.writeInput(data);
-  }, [activeTab]);
+    let finalData = data;
+
+    if (ctrlMode !== 'off') {
+      // Convert printable char to ctrl code
+      if (data.length === 1) {
+        const code = data.toLowerCase().charCodeAt(0);
+        if (code >= 97 && code <= 122) {
+          // a-z -> ctrl codes 1-26
+          finalData = String.fromCharCode(code - 96);
+        }
+      }
+      if (ctrlMode === 'once') setCtrlMode('off');
+    }
+
+    if (altMode !== 'off') {
+      finalData = '\x1b' + finalData;
+      if (altMode === 'once') setAltMode('off');
+    }
+
+    haptic();
+    termRefs.current[activeTab]?.writeInput(finalData);
+  }, [activeTab, ctrlMode, altMode, haptic]);
 
   const clearTerminal = useCallback(() => {
+    haptic();
     termRefs.current[activeTab]?.clear();
+  }, [activeTab, haptic]);
+
+  // Modifier tap handlers with double-tap detection
+  const handleCtrlTap = useCallback(() => {
+    haptic();
+    const now = Date.now();
+    if (ctrlMode === 'locked') {
+      setCtrlMode('off');
+      return;
+    }
+    if (ctrlMode === 'once' && now - lastCtrlTapRef.current < 300) {
+      setCtrlMode('locked');
+      return;
+    }
+    setCtrlMode('once');
+    lastCtrlTapRef.current = now;
+  }, [ctrlMode, haptic]);
+
+  const handleAltTap = useCallback(() => {
+    haptic();
+    const now = Date.now();
+    if (altMode === 'locked') {
+      setAltMode('off');
+      return;
+    }
+    if (altMode === 'once' && now - lastAltTapRef.current < 300) {
+      setAltMode('locked');
+      return;
+    }
+    setAltMode('once');
+    lastAltTapRef.current = now;
+  }, [altMode, haptic]);
+
+  // Paste handler with iOS fallback
+  const pasteInputRef = useRef<HTMLInputElement>(null);
+
+  const handlePaste = useCallback(async () => {
+    haptic();
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text) termRefs.current[activeTab]?.writeInput(text);
+    } catch {
+      // iOS Safari fallback: focus hidden input to trigger paste
+      pasteInputRef.current?.focus();
+    }
+  }, [activeTab, haptic]);
+
+  const handlePasteInput = useCallback((e: React.ClipboardEvent<HTMLInputElement>) => {
+    const text = e.clipboardData.getData('text');
+    if (text) termRefs.current[activeTab]?.writeInput(text);
+    e.preventDefault();
+    // Clear and blur
+    if (pasteInputRef.current) {
+      pasteInputRef.current.value = '';
+      pasteInputRef.current.blur();
+    }
   }, [activeTab]);
+
+  // Font size handlers
+  const changeFontSize = useCallback((delta: number) => {
+    haptic();
+    setFontSize((prev) => {
+      const next = Math.min(FONT_SIZE_MAX, Math.max(FONT_SIZE_MIN, prev + delta));
+      localStorage.setItem(FONT_SIZE_KEY, String(next));
+      return next;
+    });
+  }, [haptic]);
+
+  const handleFontSizeChange = useCallback((size: number) => {
+    const clamped = Math.min(FONT_SIZE_MAX, Math.max(FONT_SIZE_MIN, size));
+    setFontSize(clamped);
+    localStorage.setItem(FONT_SIZE_KEY, String(clamped));
+  }, []);
+
+  // Fullscreen toggle
+  const handleFullscreen = useCallback(() => {
+    haptic();
+    onToggleFullscreen?.();
+  }, [onToggleFullscreen, haptic]);
+
+  // Swipe zone: horizontal swipe sends arrow keys
+  useEffect(() => {
+    const el = swipeZoneRef.current;
+    if (!el || !isMobile) return;
+
+    let startX = 0;
+    let lastSentX = 0;
+    let tracking = false;
+    const SWIPE_STEP = 20;
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      startX = e.touches[0].clientX;
+      lastSentX = startX;
+      tracking = true;
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (!tracking || e.touches.length !== 1) return;
+      const currentX = e.touches[0].clientX;
+      const delta = currentX - lastSentX;
+
+      if (Math.abs(delta) >= SWIPE_STEP) {
+        const steps = Math.floor(Math.abs(delta) / SWIPE_STEP);
+        const arrow = delta > 0 ? '\x1b[C' : '\x1b[D';
+        for (let i = 0; i < steps; i++) {
+          termRefs.current[activeTab]?.writeInput(arrow);
+        }
+        lastSentX += steps * SWIPE_STEP * (delta > 0 ? 1 : -1);
+        try { navigator.vibrate?.(5); } catch { /* */ }
+      }
+    };
+
+    const onTouchEnd = () => {
+      tracking = false;
+    };
+
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: true });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+    };
+  }, [activeTab, isMobile]);
 
   return (
     <div className="terminal-tabs-container">
@@ -56,10 +368,13 @@ export default function TerminalTabs({ projectDir, isMobile }: TerminalTabsProps
         {tabs.map((tab) => (
           <div
             key={tab.id}
-            className={`terminal-tab ${activeTab === tab.id ? 'active' : ''}`}
-            onClick={() => setActiveTab(tab.id)}
+            className={`terminal-tab ${activeTab === tab.id ? 'active' : ''} ${tab.alive === false ? 'dead' : ''}`}
+            onClick={() => setActiveTabAndSync(tab.id)}
           >
             <span className="terminal-tab-name">{tab.name}</span>
+            {tab.alive === false && (
+              <span className="terminal-tab-dead-dot" title="Terminal exited" />
+            )}
             {tabs.length > 1 && (
               <button
                 className="terminal-tab-close"
@@ -73,12 +388,84 @@ export default function TerminalTabs({ projectDir, isMobile }: TerminalTabsProps
         <button className="terminal-tab-add" onClick={addTab} title="New terminal">+</button>
       </div>
       {isMobile && (
-        <div className="terminal-action-bar">
-          <button onClick={() => sendKey('\t')}>Tab</button>
-          <button onClick={() => sendKey('\x03')}>Ctrl+C</button>
-          <button onClick={() => sendKey('\x04')}>Ctrl+D</button>
-          <button onClick={() => sendKey('\x1b[A')}>&#8593;</button>
-          <button onClick={clearTerminal}>Clear</button>
+        <>
+          <div className="terminal-action-bar">
+            {/* Escape & Tab */}
+            <button onClick={() => sendKey('\x1b')}>Esc</button>
+            <button onClick={() => sendKey('\t')}>Tab</button>
+
+            <div className="action-bar-separator" />
+
+            {/* Modifier keys */}
+            <button
+              className={`action-bar-modifier ${ctrlMode === 'once' ? 'active' : ''} ${ctrlMode === 'locked' ? 'locked' : ''}`}
+              onClick={handleCtrlTap}
+            >
+              Ctrl
+            </button>
+            <button
+              className={`action-bar-modifier ${altMode === 'once' ? 'active' : ''} ${altMode === 'locked' ? 'locked' : ''}`}
+              onClick={handleAltTap}
+            >
+              Alt
+            </button>
+
+            <div className="action-bar-separator" />
+
+            {/* Arrow keys */}
+            <button onClick={() => sendKey('\x1b[D')}>&#9664;</button>
+            <button onClick={() => sendKey('\x1b[C')}>&#9654;</button>
+            <button onClick={() => sendKey('\x1b[A')}>&#9650;</button>
+            <button onClick={() => sendKey('\x1b[B')}>&#9660;</button>
+
+            <div className="action-bar-separator" />
+
+            {/* Special characters */}
+            <button onClick={() => sendKey('~')}>~</button>
+            <button onClick={() => sendKey('-')}>-</button>
+            <button onClick={() => sendKey('/')}>/</button>
+            <button onClick={() => sendKey('_')}>_</button>
+            <button onClick={() => sendKey('|')}>|</button>
+
+            <div className="action-bar-separator" />
+
+            {/* Paste */}
+            <button onClick={handlePaste}>Paste</button>
+
+            {/* Font size */}
+            <button onClick={() => changeFontSize(-1)}>A-</button>
+            <button onClick={() => changeFontSize(1)}>A+</button>
+
+            <div className="action-bar-separator" />
+
+            {/* Fullscreen */}
+            <button onClick={handleFullscreen} className={isFullscreen ? 'action-bar-active' : ''}>
+              {isFullscreen ? '\u2716' : '\u26F6'}
+            </button>
+
+            {/* Clear */}
+            <button onClick={clearTerminal}>Clear</button>
+          </div>
+
+          {/* Cursor swipe zone */}
+          <div className="terminal-swipe-zone" ref={swipeZoneRef}>
+            <span className="swipe-indicator">&#8592; swipe to move cursor &#8594;</span>
+          </div>
+
+          {/* Hidden paste input for iOS fallback */}
+          <input
+            ref={pasteInputRef}
+            className="terminal-paste-input"
+            onPaste={handlePasteInput}
+            aria-hidden="true"
+            tabIndex={-1}
+          />
+        </>
+      )}
+      {error && (
+        <div className="terminal-error-bar">
+          {error}
+          <button onClick={() => window.location.reload()}>Retry</button>
         </div>
       )}
       <div className="terminal-tab-content">
@@ -88,11 +475,27 @@ export default function TerminalTabs({ projectDir, isMobile }: TerminalTabsProps
             className="terminal-tab-pane"
             style={{ display: activeTab === tab.id ? 'block' : 'none', height: '100%' }}
           >
-            <Terminal
-              ref={(handle) => { termRefs.current[tab.id] = handle; }}
-              sessionId={tab.id}
-              projectDir={projectDir}
-            />
+            {tab.alive === false ? (
+              <div className="terminal-dead-overlay">
+                <div className="terminal-dead-message">Terminal process has exited</div>
+                <button className="terminal-restart-btn" onClick={() => restartTab(tab.id)}>
+                  Restart Terminal
+                </button>
+                <button className="terminal-close-dead-btn" onClick={() => closeTab(tab.id)}>
+                  Close Tab
+                </button>
+              </div>
+            ) : (
+              <Terminal
+                ref={(handle) => { termRefs.current[tab.id] = handle; }}
+                sessionId={tab.id}
+                projectDir={projectDir}
+                isMobile={isMobile}
+                fontSize={isMobile ? fontSize : undefined}
+                onDied={() => handleTerminalDied(tab.id)}
+                onFontSizeChange={isMobile ? handleFontSizeChange : undefined}
+              />
+            )}
           </div>
         ))}
       </div>

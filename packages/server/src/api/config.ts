@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import type { FastifyInstance } from 'fastify';
 import { type WinstonConfig, saveConfig } from '../config.js';
 import { getCLIAgentIds, getCLIAgentConfig } from '../llm/cli.js';
-import { loadState, saveState, listRecentProjects } from '../state.js';
+import { loadState, saveState, listRecentProjects, removeProject } from '../state.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -123,15 +123,24 @@ export function registerConfigApi(app: FastifyInstance, config: WinstonConfig) {
       selectedAgent: state.selectedAgent,
       selectedFile: state.selectedFile,
       agentMode: state.agentMode,
+      openFiles: state.openFiles,
+      sidebarTab: state.sidebarTab,
+      activeTab: state.activeTab,
+      activeTerminalTab: state.activeTerminalTab,
+      chatInputDraft: state.chatInputDraft,
+      theme: state.theme,
     };
   });
 
-  app.put<{ Body: { selectedFile?: string | null } }>(
+  app.put<{ Body: Record<string, any> }>(
     '/api/state',
     async (req) => {
+      const allowed = ['selectedFile', 'openFiles', 'sidebarTab', 'activeTab', 'activeTerminalTab', 'chatInputDraft', 'theme'];
       const updates: Record<string, any> = {};
-      if (req.body.selectedFile !== undefined) {
-        updates.selectedFile = req.body.selectedFile;
+      for (const key of allowed) {
+        if (req.body[key] !== undefined) {
+          updates[key] = req.body[key];
+        }
       }
       saveState(config.project.directory, updates);
       return { success: true };
@@ -141,4 +150,14 @@ export function registerConfigApi(app: FastifyInstance, config: WinstonConfig) {
   app.get('/api/projects/recent', async () => {
     return listRecentProjects();
   });
+
+  app.delete<{ Body: { directory: string } }>(
+    '/api/projects/recent',
+    async (req) => {
+      const { directory } = req.body;
+      if (!directory) return { success: false, error: 'Missing directory' };
+      const ok = removeProject(directory);
+      return { success: ok };
+    },
+  );
 }

@@ -7,15 +7,21 @@ import '@xterm/xterm/css/xterm.css';
 interface TerminalProps {
   sessionId?: string;
   projectDir?: string;
+  isMobile?: boolean;
+  fontSize?: number;
+  onDied?: () => void;
+  onFontSizeChange?: (size: number) => void;
 }
 
 export interface TerminalHandle {
   writeInput: (data: string) => void;
   clear: () => void;
+  getSelection: () => string;
+  focus: () => void;
 }
 
 const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
-  { sessionId = 'default', projectDir },
+  { sessionId = 'default', projectDir, isMobile, fontSize, onDied, onFontSizeChange },
   ref
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -23,6 +29,8 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
   const wsRef = useRef<WebSocket | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout>>();
+  const reconnectDelayRef = useRef(1000);
+  const consecutiveFailsRef = useRef(0);
 
   useImperativeHandle(ref, () => ({
     writeInput(data: string) {
@@ -33,14 +41,22 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
     clear() {
       termRef.current?.clear();
     },
+    getSelection() {
+      return termRef.current?.getSelection() || '';
+    },
+    focus() {
+      termRef.current?.focus();
+    },
   }));
 
   useEffect(() => {
     if (!containerRef.current) return;
 
+    const initialFontSize = fontSize ?? (isMobile ? 13 : 14);
+
     const term = new XTerm({
       cursorBlink: true,
-      fontSize: 14,
+      fontSize: initialFontSize,
       fontFamily: "'SF Mono', 'Monaco', 'Menlo', 'Courier New', monospace",
       theme: {
         background: '#1a1b26',
@@ -74,12 +90,15 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
 
     termRef.current = term;
     fitAddonRef.current = fitAddon;
+    reconnectDelayRef.current = 1000;
+    consecutiveFailsRef.current = 0;
 
     requestAnimationFrame(() => {
       fitAddon.fit();
     });
 
     let disposed = false;
+    let receivedData = false;
 
     // Terminal input handler — always active regardless of WS state
     const onData = term.onData((data) => {
@@ -103,18 +122,42 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
       wsRef.current = ws;
 
       ws.onopen = () => {
+        consecutiveFailsRef.current = 0;
+        reconnectDelayRef.current = 1000;
         term.focus();
       };
 
       ws.onmessage = (event) => {
-        term.write(event.data);
+        receivedData = true;
+        const data = event.data as string;
+        // Detect server-sent exit message
+        if (data.includes('[Process exited with code')) {
+          term.write(data);
+          // Terminal process died — notify parent
+          if (!disposed && onDied) {
+            onDied();
+          }
+          return;
+        }
+        term.write(data);
       };
 
       ws.onclose = () => {
-        if (!disposed) {
-          term.write('\r\n\x1b[33m[Reconnecting...]\x1b[0m\r\n');
-          reconnectTimerRef.current = setTimeout(connect, 2000);
+        if (disposed) return;
+
+        consecutiveFailsRef.current++;
+
+        // If we've failed too many times without ever getting data, the terminal is probably dead
+        if (consecutiveFailsRef.current >= 5 && !receivedData) {
+          term.write('\r\n\x1b[31m[Terminal connection failed — terminal may have exited]\x1b[0m\r\n');
+          if (onDied) onDied();
+          return;
         }
+
+        term.write('\r\n\x1b[33m[Reconnecting...]\x1b[0m\r\n');
+        const delay = reconnectDelayRef.current;
+        reconnectTimerRef.current = setTimeout(connect, delay);
+        reconnectDelayRef.current = Math.min(delay * 1.5, 15000);
       };
 
       ws.onerror = () => {
@@ -130,34 +173,118 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
         const ws = wsRef.current;
         if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
           clearTimeout(reconnectTimerRef.current);
+          reconnectDelayRef.current = 1000;
+          consecutiveFailsRef.current = 0;
           connect();
         }
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
 
-    const resizeObserver = new ResizeObserver(() => {
-      fitAddon.fit();
+    const resizeObserver = new ResizeObserver((entries) => {
+      const { width, height } = entries[0].contentRect;
+      if (width > 0 && height > 0) {
+        fitAddon.fit();
+      }
     });
     resizeObserver.observe(containerRef.current);
 
     const handleWindowResize = () => {
-      fitAddon.fit();
+      const el = containerRef.current;
+      if (el && el.offsetWidth > 0 && el.offsetHeight > 0) {
+        fitAddon.fit();
+      }
     };
     window.addEventListener('resize', handleWindowResize);
+
+    // Handle virtual keyboard resize on mobile (visualViewport API)
+    let vpHandler: (() => void) | null = null;
+    if (isMobile && window.visualViewport) {
+      vpHandler = () => {
+        const el = containerRef.current;
+        if (el && el.offsetWidth > 0 && el.offsetHeight > 0) {
+          fitAddon.fit();
+        }
+      };
+      window.visualViewport.addEventListener('resize', vpHandler);
+    }
+
+    // Pinch-to-zoom gesture handler (mobile only)
+    let pinchCleanup: (() => void) | null = null;
+    if (isMobile && containerRef.current) {
+      let pinchInitialDistance = 0;
+      let pinchStartFontSize = term.options.fontSize ?? 13;
+      let pinchCurrentFontSize = pinchStartFontSize;
+
+      const getDistance = (t1: Touch, t2: Touch) => {
+        const dx = t1.clientX - t2.clientX;
+        const dy = t1.clientY - t2.clientY;
+        return Math.sqrt(dx * dx + dy * dy);
+      };
+
+      const onPinchStart = (e: TouchEvent) => {
+        if (e.touches.length === 2) {
+          pinchInitialDistance = getDistance(e.touches[0], e.touches[1]);
+          pinchStartFontSize = term.options.fontSize ?? 13;
+          pinchCurrentFontSize = pinchStartFontSize;
+        }
+      };
+
+      const onPinchMove = (e: TouchEvent) => {
+        if (e.touches.length !== 2) return;
+        e.preventDefault();
+        const currentDistance = getDistance(e.touches[0], e.touches[1]);
+        const scale = currentDistance / pinchInitialDistance;
+        const newSize = Math.round(Math.min(Math.max(pinchStartFontSize * scale, 9), 20));
+        if (newSize !== pinchCurrentFontSize) {
+          pinchCurrentFontSize = newSize;
+          term.options.fontSize = newSize;
+          fitAddon.fit();
+        }
+      };
+
+      const onPinchEnd = (e: TouchEvent) => {
+        if (e.touches.length < 2 && pinchCurrentFontSize !== pinchStartFontSize) {
+          onFontSizeChange?.(pinchCurrentFontSize);
+        }
+      };
+
+      const container = containerRef.current;
+      container.addEventListener('touchstart', onPinchStart, { passive: true });
+      container.addEventListener('touchmove', onPinchMove, { passive: false });
+      container.addEventListener('touchend', onPinchEnd, { passive: true });
+
+      pinchCleanup = () => {
+        container.removeEventListener('touchstart', onPinchStart);
+        container.removeEventListener('touchmove', onPinchMove);
+        container.removeEventListener('touchend', onPinchEnd);
+      };
+    }
 
     return () => {
       disposed = true;
       clearTimeout(reconnectTimerRef.current);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('resize', handleWindowResize);
+      if (vpHandler && window.visualViewport) {
+        window.visualViewport.removeEventListener('resize', vpHandler);
+      }
+      pinchCleanup?.();
       resizeObserver.disconnect();
       onData.dispose();
       onResize.dispose();
       wsRef.current?.close();
       term.dispose();
     };
-  }, [sessionId, projectDir]);
+  }, [sessionId, projectDir, isMobile, onDied]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Sync fontSize prop changes to the live terminal instance
+  useEffect(() => {
+    if (fontSize && termRef.current && fitAddonRef.current) {
+      termRef.current.options.fontSize = fontSize;
+      fitAddonRef.current.fit();
+    }
+  }, [fontSize]);
 
   return <div ref={containerRef} className="terminal-container" />;
 });

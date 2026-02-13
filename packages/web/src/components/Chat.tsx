@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import ChatMessage from './ChatMessage';
 
 interface TextMessage {
@@ -30,6 +30,8 @@ interface ChatProps {
   chatInputRef?: React.RefObject<HTMLTextAreaElement | null>;
   onConnectionChange?: (connected: boolean) => void;
   initialInput?: string;
+  onUiSync?: (data: Record<string, any>) => void;
+  sendUiSyncRef?: React.MutableRefObject<((data: Record<string, any>) => void) | null>;
 }
 
 interface PendingMessage {
@@ -38,7 +40,7 @@ interface PendingMessage {
   timestamp: number;
 }
 
-export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputRef, onConnectionChange, initialInput }: ChatProps) {
+export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputRef, onConnectionChange, initialInput, onUiSync, sendUiSyncRef }: ChatProps) {
   const [items, setItems] = useState<ChatItem[]>([]);
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
@@ -49,6 +51,10 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
   const [includeFile, setIncludeFile] = useState(false);
   const [pendingQueue, setPendingQueue] = useState<PendingMessage[]>([]);
   const [hasContext, setHasContext] = useState(false);
+  const [fileSuggestions, setFileSuggestions] = useState<string[]>([]);
+  const [suggestionIdx, setSuggestionIdx] = useState(0);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const [historyIdx, setHistoryIdx] = useState(-1);
   const wsRef = useRef<WebSocket | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const streamingContentRef = useRef('');
@@ -58,6 +64,9 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
   const reconnectDelayRef = useRef(1000);
   const pendingQueueRef = useRef<PendingMessage[]>([]);
   const notificationPermAsked = useRef(false);
+  const messageHistory = useRef<string[]>([]);
+  const fileListCache = useRef<string[]>([]);
+  const inputDraft = useRef('');
 
   // Keep refs in sync
   useEffect(() => { selectedAgentRef.current = selectedAgent; }, [selectedAgent]);
@@ -65,6 +74,42 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
   useEffect(() => { pendingQueueRef.current = pendingQueue; }, [pendingQueue]);
   useEffect(() => { onConnectionChange?.(connected); }, [connected, onConnectionChange]);
   useEffect(() => { if (initialInput) setInput(initialInput); }, [initialInput]);
+
+  // Expose sendUiSync so App can push state changes through the chat WS
+  useEffect(() => {
+    if (sendUiSyncRef) {
+      sendUiSyncRef.current = (data: Record<string, any>) => {
+        if (wsRef.current?.readyState === 1) {
+          wsRef.current.send(JSON.stringify({ type: 'sync_ui', ...data }));
+        }
+      };
+    }
+    return () => { if (sendUiSyncRef) sendUiSyncRef.current = null; };
+  }, [sendUiSyncRef]);
+
+  // Auto-resize textarea
+  const autoResize = useCallback((el: HTMLTextAreaElement | null) => {
+    if (!el) return;
+    el.style.height = 'auto';
+    const maxH = 8 * 22; // ~8 lines
+    el.style.height = Math.min(el.scrollHeight, maxH) + 'px';
+  }, []);
+
+  // Fetch file list for @ mentions (cached per project)
+  useEffect(() => {
+    fileListCache.current = [];
+    if (!projectDir) return;
+    fetch(`/api/files/list?path=${encodeURIComponent(projectDir)}`)
+      .then((r) => r.ok ? r.json() : { files: [] })
+      .then((data) => { fileListCache.current = data.files || []; })
+      .catch(() => {});
+  }, [projectDir]);
+
+  // Extract user message history for recall
+  const userMessages = useMemo(() => {
+    return items.filter((m) => m.kind === 'text' && m.role === 'user').map((m) => (m as TextMessage).content);
+  }, [items]);
+  useEffect(() => { messageHistory.current = userMessages; }, [userMessages]);
 
   const scrollToBottom = useCallback(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -228,6 +273,12 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
           setAgentMode(msg.enabled);
         }
 
+        if (msg.type === 'ui_sync') {
+          // Cross-device state sync from another client
+          if (onUiSync) onUiSync(msg);
+          return;
+        }
+
         if (msg.type === 'display_cleared') {
           setItems([]);
         }
@@ -260,15 +311,18 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
       document.removeEventListener('visibilitychange', onVisibility);
       const ws = wsRef.current;
       if (ws) {
-        // Save current state before disconnecting
+        // Save current state before disconnecting — delay close to ensure send completes
         if (ws.readyState === 1) {
           ws.send(JSON.stringify({
             type: 'save_state',
             items: itemsRef.current,
             selectedAgent: selectedAgentRef.current,
           }));
+          // Give the browser time to flush the send buffer before closing
+          setTimeout(() => ws.close(), 100);
+        } else {
+          ws.close();
         }
-        ws.close();
       }
     };
   }, [projectDir, sendSaveState]);
@@ -278,8 +332,16 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
   const send = useCallback(async () => {
     if (!input.trim() || streaming) return;
     let content = input.trim();
+
+    // Slash command shortcuts
+    if (content === '/clear') { clearDisplay(); setInput(''); setHistoryIdx(-1); return; }
+    if (content === '/reset') { clearAll(); setInput(''); setHistoryIdx(-1); return; }
+    if (content === '/agent') { toggleAgent(); setInput(''); setHistoryIdx(-1); return; }
+
     const displayContent = content;
     setInput('');
+    setHistoryIdx(-1);
+    setShowSuggestions(false);
 
     // Request notification permission on first user message
     if (!notificationPermAsked.current && 'Notification' in window && Notification.permission === 'default') {
@@ -355,12 +417,108 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
     }, 0);
   }, []);
 
-  const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
+  const handleInputChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const val = e.target.value;
+    setInput(val);
+    setHistoryIdx(-1);
+    inputDraft.current = val;
+    autoResize(e.target);
+
+    // @ mention detection — find @ at start of word
+    const cursor = e.target.selectionStart || 0;
+    const before = val.slice(0, cursor);
+    const atMatch = before.match(/@([\w./\-]*)$/);
+    if (atMatch) {
+      const query = atMatch[1].toLowerCase();
+      const matches = fileListCache.current
+        .map((f) => f.replace(/.*\//, '')) // basename
+        .filter((f) => f.toLowerCase().includes(query))
+        .slice(0, 8);
+      // dedupe
+      const unique = [...new Set(matches)];
+      setFileSuggestions(unique);
+      setSuggestionIdx(0);
+      setShowSuggestions(unique.length > 0);
+    } else {
+      setShowSuggestions(false);
+    }
+  }, [autoResize]);
+
+  const applySuggestion = useCallback((filename: string) => {
+    const el = chatInputRef?.current;
+    const cursor = el?.selectionStart || input.length;
+    const before = input.slice(0, cursor);
+    const after = input.slice(cursor);
+    const atMatch = before.match(/@([\w./\-]*)$/);
+    if (atMatch) {
+      const newBefore = before.slice(0, before.length - atMatch[0].length) + '@' + filename + ' ';
+      setInput(newBefore + after);
+      inputDraft.current = newBefore + after;
+    }
+    setShowSuggestions(false);
+    el?.focus();
+  }, [input, chatInputRef]);
+
+  const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // Suggestion navigation
+    if (showSuggestions) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSuggestionIdx((i) => Math.min(i + 1, fileSuggestions.length - 1));
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSuggestionIdx((i) => Math.max(i - 1, 0));
+        return;
+      }
+      if (e.key === 'Tab' || e.key === 'Enter') {
+        if (fileSuggestions[suggestionIdx]) {
+          e.preventDefault();
+          applySuggestion(fileSuggestions[suggestionIdx]);
+          return;
+        }
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setShowSuggestions(false);
+        return;
+      }
+    }
+
+    // Send on Enter (no shift)
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       send();
+      // Reset height after send
+      requestAnimationFrame(() => autoResize(e.currentTarget));
+      return;
     }
-  }, [send]);
+
+    // Message history with ArrowUp/Down when input is empty or already browsing
+    const ta = e.currentTarget;
+    const history = messageHistory.current;
+    if (e.key === 'ArrowUp' && ta.selectionStart === 0 && ta.selectionEnd === 0 && history.length > 0) {
+      e.preventDefault();
+      const newIdx = historyIdx < 0 ? history.length - 1 : Math.max(historyIdx - 1, 0);
+      if (historyIdx < 0) inputDraft.current = input;
+      setHistoryIdx(newIdx);
+      setInput(history[newIdx]);
+      return;
+    }
+    if (e.key === 'ArrowDown' && historyIdx >= 0) {
+      e.preventDefault();
+      if (historyIdx >= history.length - 1) {
+        setHistoryIdx(-1);
+        setInput(inputDraft.current);
+      } else {
+        const newIdx = historyIdx + 1;
+        setHistoryIdx(newIdx);
+        setInput(history[newIdx]);
+      }
+      return;
+    }
+  }, [send, showSuggestions, fileSuggestions, suggestionIdx, applySuggestion, historyIdx, input, autoResize]);
 
   const selectedAgentName = agents.find((a) => a.id === selectedAgent)?.name || 'AI';
   const fileName = selectedFile?.split('/').pop();
@@ -457,35 +615,57 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
         <div ref={messagesEndRef} />
       </div>
       <div className="chat-input-area">
-        {selectedFile && (
-          <button
-            className={`file-context-btn ${includeFile ? 'active' : ''}`}
-            onClick={() => setIncludeFile((v) => !v)}
-            title={includeFile ? `Sending ${fileName} as context` : `Attach ${fileName}`}
-          >
-            {includeFile ? `@ ${fileName}` : `@ ${fileName}`}
-          </button>
-        )}
         {pendingQueue.length > 0 && (
           <div className="offline-banner">Offline — messages will send when reconnected</div>
         )}
-        <textarea
-          ref={chatInputRef}
-          className="chat-input"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={handleKeyDown}
-          placeholder={streaming ? `${selectedAgentName} is working...` : agentMode && !isCLIAgent ? 'Ask the agent...' : `Message ${selectedAgentName}...`}
-          disabled={streaming}
-          rows={2}
-        />
-        <button
-          className="chat-send"
-          onClick={send}
-          disabled={!input.trim() || streaming}
-        >
-          Send
-        </button>
+        <div className="chat-input-toolbar">
+          {selectedFile && (
+            <button
+              className={`file-context-btn ${includeFile ? 'active' : ''}`}
+              onClick={() => setIncludeFile((v) => !v)}
+              title={includeFile ? `Sending ${fileName} as context` : `Attach ${fileName}`}
+            >
+              {includeFile ? `@ ${fileName}` : `@ ${fileName}`}
+            </button>
+          )}
+          <span className="chat-input-hint">
+            {streaming ? '' : 'Enter to send, Shift+Enter for newline, @ to mention file'}
+          </span>
+        </div>
+        <div className="chat-input-row">
+          <div className="chat-input-wrapper">
+            {showSuggestions && (
+              <div className="chat-suggestions">
+                {fileSuggestions.map((f, i) => (
+                  <div
+                    key={f}
+                    className={`chat-suggestion-item ${i === suggestionIdx ? 'selected' : ''}`}
+                    onMouseDown={(e) => { e.preventDefault(); applySuggestion(f); }}
+                  >
+                    {f}
+                  </div>
+                ))}
+              </div>
+            )}
+            <textarea
+              ref={chatInputRef}
+              className="chat-input"
+              value={input}
+              onChange={handleInputChange}
+              onKeyDown={handleKeyDown}
+              placeholder={streaming ? `${selectedAgentName} is working...` : agentMode && !isCLIAgent ? 'Ask the agent...' : `Message ${selectedAgentName}...`}
+              disabled={streaming}
+              rows={1}
+            />
+          </div>
+          <button
+            className="chat-send"
+            onClick={send}
+            disabled={!input.trim() || streaming}
+          >
+            Send
+          </button>
+        </div>
       </div>
     </div>
   );

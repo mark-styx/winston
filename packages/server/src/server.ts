@@ -11,6 +11,7 @@ import { registerFilesApi } from './api/files.js';
 import { registerChatWs } from './ws/chat.js';
 import { registerConfigApi } from './api/config.js';
 import { registerGitApi } from './api/git.js';
+import { registerTerminalsApi } from './api/terminals.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -40,6 +41,7 @@ export async function createServer(config: WinstonConfig) {
   registerFilesApi(app);
   registerConfigApi(app, config);
   registerGitApi(app, config);
+  registerTerminalsApi(app, ptyManager, config);
 
   // Health check
   app.get('/api/health', async () => ({ status: 'ok' }));

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import FolderPicker from './FolderPicker';
 
 interface ProjectSwitcherProps {
   currentDir?: string;
@@ -13,6 +14,7 @@ interface RecentProject {
 export default function ProjectSwitcher({ currentDir, onSwitch }: ProjectSwitcherProps) {
   const [open, setOpen] = useState(false);
   const [projects, setProjects] = useState<RecentProject[]>([]);
+  const [showPicker, setShowPicker] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -29,6 +31,7 @@ export default function ProjectSwitcher({ currentDir, onSwitch }: ProjectSwitche
     const handler = (e: MouseEvent) => {
       if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
         setOpen(false);
+        setShowPicker(false);
       }
     };
     document.addEventListener('mousedown', handler);
@@ -39,8 +42,8 @@ export default function ProjectSwitcher({ currentDir, onSwitch }: ProjectSwitche
 
   const handleSelect = useCallback((dir: string) => {
     setOpen(false);
+    setShowPicker(false);
     if (dir !== currentDir) {
-      // Update project on server, then notify parent
       fetch('/api/config/project', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -54,6 +57,37 @@ export default function ProjectSwitcher({ currentDir, onSwitch }: ProjectSwitche
     }
   }, [currentDir, onSwitch]);
 
+  const handleRemove = useCallback(async (e: React.MouseEvent, dir: string) => {
+    e.stopPropagation();
+    try {
+      const resp = await fetch('/api/projects/recent', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ directory: dir }),
+      });
+      const data = await resp.json();
+      if (data.success) {
+        setProjects((prev) => prev.filter((p) => p.directory !== dir));
+      }
+    } catch { /* ignore */ }
+  }, []);
+
+  const handleFolderSelect = useCallback(async (dir: string) => {
+    try {
+      const resp = await fetch('/api/config/project', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ directory: dir }),
+      });
+      const data = await resp.json();
+      if (data.success) {
+        setOpen(false);
+        setShowPicker(false);
+        onSwitch(data.project.directory);
+      }
+    } catch { /* ignore */ }
+  }, [onSwitch]);
+
   return (
     <div className="project-switcher" ref={dropdownRef}>
       <button className="project-switcher-btn" onClick={() => setOpen((v) => !v)}>
@@ -62,23 +96,47 @@ export default function ProjectSwitcher({ currentDir, onSwitch }: ProjectSwitche
       </button>
       {open && (
         <div className="project-switcher-dropdown">
-          {projects.length === 0 && (
-            <div className="project-switcher-empty">No recent projects</div>
-          )}
-          {projects.map((p) => {
-            const name = p.directory.split('/').pop();
-            const isActive = p.directory === currentDir;
-            return (
-              <div
-                key={p.directory}
-                className={`project-switcher-item ${isActive ? 'active' : ''}`}
-                onClick={() => handleSelect(p.directory)}
-              >
-                <span className="project-switcher-item-name">{name}</span>
-                <span className="project-switcher-item-path">{p.directory}</span>
+          {showPicker ? (
+            <FolderPicker
+              onSelect={handleFolderSelect}
+              onCancel={() => setShowPicker(false)}
+            />
+          ) : (
+            <>
+              {projects.length === 0 && (
+                <div className="project-switcher-empty">No recent projects</div>
+              )}
+              {projects.map((p) => {
+                const name = p.directory.split('/').pop();
+                const isActive = p.directory === currentDir;
+                return (
+                  <div
+                    key={p.directory}
+                    className={`project-switcher-item ${isActive ? 'active' : ''}`}
+                    onClick={() => handleSelect(p.directory)}
+                  >
+                    <div className="project-switcher-item-row">
+                      <span className="project-switcher-item-name">{name}</span>
+                      {!isActive && (
+                        <button
+                          className="project-switcher-remove"
+                          onClick={(e) => handleRemove(e, p.directory)}
+                          title="Remove from list"
+                        >
+                          &times;
+                        </button>
+                      )}
+                    </div>
+                    <span className="project-switcher-item-path">{p.directory}</span>
+                  </div>
+                );
+              })}
+              <div className="project-switcher-separator" />
+              <div className="project-switcher-item project-switcher-open-folder" onClick={() => setShowPicker(true)}>
+                <span className="project-switcher-item-name">Open Folder...</span>
               </div>
-            );
-          })}
+            </>
+          )}
         </div>
       )}
     </div>

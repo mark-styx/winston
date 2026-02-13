@@ -10,6 +10,14 @@ export interface ProjectState {
   agentMode: boolean;
   selectedAgent: string;
   selectedFile: string | null;
+  terminalTabs: { id: string; name: string }[];
+  // UI state for cross-device sync
+  openFiles: string[];
+  sidebarTab: string;
+  activeTab: string;
+  activeTerminalTab: string;
+  chatInputDraft: string;
+  theme: string;
 }
 
 const WINSTON_DIR = path.join(os.homedir(), '.winston');
@@ -32,6 +40,13 @@ function defaultState(projectDir: string): ProjectState {
     agentMode: false,
     selectedAgent: '',
     selectedFile: null,
+    terminalTabs: [],
+    openFiles: [],
+    sidebarTab: 'files',
+    activeTab: 'terminal',
+    activeTerminalTab: '',
+    chatInputDraft: '',
+    theme: '',
   };
 }
 
@@ -58,6 +73,18 @@ export function listRecentProjects(): Array<{ directory: string; lastAccessed: n
     return projects;
   } catch {
     return [];
+  }
+}
+
+export function removeProject(projectDir: string): boolean {
+  const dir = path.join(PROJECTS_DIR, projectKey(projectDir));
+  try {
+    if (fs.existsSync(dir)) {
+      fs.rmSync(dir, { recursive: true });
+    }
+    return true;
+  } catch {
+    return false;
   }
 }
 

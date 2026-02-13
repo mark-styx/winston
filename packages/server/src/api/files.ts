@@ -14,6 +14,28 @@ interface FileEntry {
 }
 
 export function registerFilesApi(app: FastifyInstance) {
+  // List directories only (for folder picker)
+  app.get<{ Querystring: { path?: string; showHidden?: string } }>('/api/files/dirs', async (req) => {
+    const homedir = process.env.HOME || process.env.USERPROFILE || '/';
+    const dirPath = req.query.path || homedir;
+    const resolved = path.resolve(dirPath);
+    const showHidden = req.query.showHidden === '1';
+
+    const SKIP = new Set(['.git', 'node_modules', '.next', 'dist', '__pycache__', '.cache', '.Trash']);
+    const entries = await fs.readdir(resolved, { withFileTypes: true });
+    const dirs: { name: string; path: string }[] = [];
+
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      if (SKIP.has(entry.name)) continue;
+      if (!showHidden && entry.name.startsWith('.')) continue;
+      dirs.push({ name: entry.name, path: path.join(resolved, entry.name) });
+    }
+
+    dirs.sort((a, b) => a.name.localeCompare(b.name));
+    return { path: resolved, dirs, home: homedir };
+  });
+
   // List directory contents
   app.get<{ Querystring: { path?: string } }>('/api/files', async (req) => {
     const dirPath = req.query.path || process.cwd();

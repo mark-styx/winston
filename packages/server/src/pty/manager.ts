@@ -4,6 +4,8 @@ import type { WinstonConfig } from '../config.js';
 
 export interface PtySession {
   id: string;
+  name: string;
+  projectDir: string;
   process: IPty;
 }
 
@@ -14,6 +16,7 @@ export class PtyManager {
   private dataHandlers = new Map<string, Set<(data: string) => void>>();
   private exitHandlers = new Map<string, Set<(exitCode: number) => void>>();
   private config: WinstonConfig;
+  private nextId = 1;
 
   private static MAX_BUFFER = 100_000; // ~100KB scrollback per session
 
@@ -21,13 +24,29 @@ export class PtyManager {
     this.config = config;
   }
 
-  create(sessionId: string, cols = 80, rows = 24): PtySession {
+  /** List active sessions for a given project directory. */
+  listSessions(projectDir: string): { id: string; name: string }[] {
+    const result: { id: string; name: string }[] = [];
+    for (const session of this.sessions.values()) {
+      if (session.projectDir === projectDir) {
+        result.push({ id: session.id, name: session.name });
+      }
+    }
+    return result;
+  }
+
+  /** Generate a unique session ID. */
+  generateId(): string {
+    return `term-${this.nextId++}`;
+  }
+
+  create(sessionId: string, cols = 80, rows = 24, opts?: { name?: string; projectDir?: string }): PtySession {
     if (this.sessions.has(sessionId)) {
       return this.sessions.get(sessionId)!;
     }
 
     const shell = this.config.terminal.shell;
-    const cwd = this.config.project.directory || this.config.terminal.cwd;
+    const cwd = opts?.projectDir || this.config.project.directory || this.config.terminal.cwd;
 
     const proc = pty.spawn(shell, [], {
       name: 'xterm-256color',
@@ -41,7 +60,9 @@ export class PtyManager {
       },
     });
 
-    const session: PtySession = { id: sessionId, process: proc };
+    const sessionName = opts?.name || sessionId;
+    const projectDir = opts?.projectDir || this.config.project.directory || this.config.terminal.cwd;
+    const session: PtySession = { id: sessionId, name: sessionName, projectDir, process: proc };
     this.sessions.set(sessionId, session);
     this.buffers.set(sessionId, '');
     this.dataHandlers.set(sessionId, new Set());
@@ -75,6 +96,11 @@ export class PtyManager {
 
   get(sessionId: string): PtySession | undefined {
     return this.sessions.get(sessionId);
+  }
+
+  /** Check if a session exists and its PTY process is alive. */
+  isAlive(sessionId: string): boolean {
+    return this.sessions.has(sessionId);
   }
 
   /** Attach a WS to this PTY. Returns buffered output to replay into the client. */

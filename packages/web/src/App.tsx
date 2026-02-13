@@ -48,8 +48,52 @@ function AppInner() {
   const [chatConnected, setChatConnected] = useState(false);
   const [sharedText, setSharedText] = useState('');
   const [theme, setTheme] = useState(() => localStorage.getItem('winston-theme') || 'tokyo-night');
+  const [activeTerminalTab, setActiveTerminalTab] = useState('');
+  const [terminalFullscreen, setTerminalFullscreen] = useState(false);
   const isMobile = useIsMobile();
   const { toast } = useToast();
+
+  // Ref for sending UI state through the chat WS
+  const sendUiSyncRef = useRef<((data: Record<string, any>) => void) | null>(null);
+  const isRemoteUpdate = useRef(false); // prevents echo loops
+  const syncTimer = useRef<ReturnType<typeof setTimeout>>();
+
+  // Debounced UI state sync — sends changes through chat WS to other devices
+  const syncUiState = useCallback((updates: Record<string, any>) => {
+    if (isRemoteUpdate.current) return; // don't echo back remote changes
+    clearTimeout(syncTimer.current);
+    syncTimer.current = setTimeout(() => {
+      sendUiSyncRef.current?.(updates);
+    }, 300);
+  }, []);
+
+  // Handle incoming UI sync from another device
+  const handleUiSync = useCallback((data: Record<string, any>) => {
+    isRemoteUpdate.current = true;
+    if (data.selectedFile !== undefined) {
+      setSelectedFile(data.selectedFile);
+      if (data.selectedFile) {
+        setOpenFiles((prev) => prev.includes(data.selectedFile) ? prev : [...prev, data.selectedFile]);
+      }
+    }
+    if (data.openFiles !== undefined) setOpenFiles(data.openFiles);
+    if (data.sidebarTab !== undefined) setSidebarTab(data.sidebarTab as SidebarTab);
+    if (data.activeTab !== undefined) setActiveTab(data.activeTab as MobileTab);
+    if (data.activeTerminalTab !== undefined) setActiveTerminalTab(data.activeTerminalTab);
+    if (data.theme !== undefined) {
+      setTheme(data.theme);
+      localStorage.setItem('winston-theme', data.theme);
+    }
+    // Restore chat input draft if provided
+    if (data.chatInputDraft !== undefined && chatInputRef.current) {
+      chatInputRef.current.value = data.chatInputDraft;
+      // Trigger React's onChange
+      const nativeInputValueSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+      nativeInputValueSetter?.call(chatInputRef.current, data.chatInputDraft);
+      chatInputRef.current.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    requestAnimationFrame(() => { isRemoteUpdate.current = false; });
+  }, []);
 
   // Apply theme to document
   useEffect(() => {
@@ -101,34 +145,62 @@ function AppInner() {
     }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Restore selectedFile from persisted state whenever project changes
+  // Auto-exit terminal fullscreen when switching away from terminal tab
+  useEffect(() => {
+    if (activeTab !== 'terminal' && terminalFullscreen) {
+      setTerminalFullscreen(false);
+    }
+  }, [activeTab, terminalFullscreen]);
+
+  // Restore full UI state from server whenever project changes
   useEffect(() => {
     if (!projectDir) return;
     fetch('/api/state')
       .then((r) => r.ok ? r.json() : null)
       .then((data) => {
-        if (data?.selectedFile) {
+        if (!data) return;
+        if (data.selectedFile) {
           setSelectedFile(data.selectedFile);
+        }
+        if (data.openFiles?.length > 0) {
+          setOpenFiles(data.openFiles);
+        } else if (data.selectedFile) {
           setOpenFiles((prev) => prev.includes(data.selectedFile) ? prev : [...prev, data.selectedFile]);
+        }
+        if (data.sidebarTab) setSidebarTab(data.sidebarTab as SidebarTab);
+        if (data.activeTab) setActiveTab(data.activeTab as MobileTab);
+        if (data.activeTerminalTab) setActiveTerminalTab(data.activeTerminalTab);
+        if (data.theme) {
+          setTheme(data.theme);
+          localStorage.setItem('winston-theme', data.theme);
         }
       })
       .catch(() => {});
   }, [projectDir]);
 
+  // Sync UI state to other devices on change
+  useEffect(() => { syncUiState({ sidebarTab }); }, [sidebarTab, syncUiState]);
+  useEffect(() => { syncUiState({ activeTab }); }, [activeTab, syncUiState]);
+  useEffect(() => { syncUiState({ theme }); }, [theme, syncUiState]);
+  useEffect(() => { syncUiState({ activeTerminalTab }); }, [activeTerminalTab, syncUiState]);
+  useEffect(() => { syncUiState({ openFiles }); }, [openFiles, syncUiState]);
+
   const handleFileSelect = useCallback((path: string) => {
     if (!path) {
       setSelectedFile(null);
+      syncUiState({ selectedFile: null });
       return;
     }
     setSelectedFile(path);
     setOpenFiles((prev) => prev.includes(path) ? prev : [...prev, path]);
     if (isMobile) setActiveTab('editor');
+    syncUiState({ selectedFile: path });
     fetch('/api/state', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ selectedFile: path }),
     }).catch(() => {});
-  }, [isMobile]);
+  }, [isMobile, syncUiState]);
 
   const handleProjectSwitch = useCallback((dir: string) => {
     setProjectDir(dir);
@@ -249,8 +321,8 @@ function AppInner() {
 
   if (isMobile) {
     return (
-      <div className="app mobile">
-        <div className="mobile-header">
+      <div className={`app mobile ${terminalFullscreen ? 'terminal-fullscreen' : ''}`}>
+        {!terminalFullscreen && <div className="mobile-header">
           <ProjectSwitcher currentDir={projectDir} onSwitch={handleProjectSwitch} />
           <div className="mobile-header-right">
             <span className={`connection-dot ${chatConnected ? 'connected' : ''}`} title={chatConnected ? 'Connected' : 'Disconnected'} />
@@ -271,7 +343,7 @@ function AppInner() {
             </div>
             <button className="settings-btn" onClick={() => setSettingsOpen(true)}>Settings</button>
           </div>
-        </div>
+        </div>}
         <div className="mobile-content" ref={mobileContentRef}>
           <div className="mobile-tab-pane" style={{ display: activeTab === 'files' ? 'flex' : 'none' }}>
             <FileTree rootPath={projectDir} onFileSelect={handleFileSelect} selectedFile={selectedFile ?? undefined} isMobile onUploadComplete={() => toast('File uploaded', 'success')} />
@@ -285,7 +357,7 @@ function AppInner() {
             />
           </div>
           <div className="mobile-tab-pane" style={{ display: activeTab === 'terminal' ? 'flex' : 'none' }}>
-            <TerminalTabs projectDir={projectDir} isMobile />
+            <TerminalTabs projectDir={projectDir} isMobile activeTerminalTab={activeTerminalTab} onActiveTabChange={setActiveTerminalTab} isFullscreen={terminalFullscreen} onToggleFullscreen={() => setTerminalFullscreen(f => !f)} />
           </div>
           <div className="mobile-tab-pane" style={{ display: activeTab === 'chat' ? 'flex' : 'none' }}>
             <Chat
@@ -295,15 +367,17 @@ function AppInner() {
               chatInputRef={chatInputRef}
               onConnectionChange={setChatConnected}
               initialInput={sharedText}
+              onUiSync={handleUiSync}
+              sendUiSyncRef={sendUiSyncRef}
             />
           </div>
         </div>
-        <div className="mobile-tabs">
+        {!terminalFullscreen && <div className="mobile-tabs">
           <button className={`mobile-tab ${activeTab === 'files' ? 'active' : ''}`} onClick={() => setActiveTab('files')}>Files</button>
           <button className={`mobile-tab ${activeTab === 'editor' ? 'active' : ''}`} onClick={() => setActiveTab('editor')}>Editor</button>
           <button className={`mobile-tab ${activeTab === 'terminal' ? 'active' : ''}`} onClick={() => setActiveTab('terminal')}>Terminal</button>
           <button className={`mobile-tab ${activeTab === 'chat' ? 'active' : ''}`} onClick={() => setActiveTab('chat')}>Chat</button>
-        </div>
+        </div>}
         <Settings open={settingsOpen} onClose={handleSettingsClose} onProjectDirChange={fetchProjectDir} isMobile theme={theme} onThemeChange={setTheme} />
         <QuickOpen open={quickOpenOpen} onClose={() => setQuickOpenOpen(false)} onSelect={handleFileSelect} projectDir={projectDir} isMobile />
         <CommandPalette open={commandPaletteOpen} onClose={() => setCommandPaletteOpen(false)} commands={commands} />
@@ -380,7 +454,7 @@ function AppInner() {
                 />
               </Allotment.Pane>
               <Allotment.Pane preferredSize="40%">
-                <TerminalTabs projectDir={projectDir} />
+                <TerminalTabs projectDir={projectDir} activeTerminalTab={activeTerminalTab} onActiveTabChange={setActiveTerminalTab} />
               </Allotment.Pane>
             </Allotment>
           </Allotment.Pane>
@@ -392,6 +466,8 @@ function AppInner() {
               chatInputRef={chatInputRef}
               onConnectionChange={setChatConnected}
               initialInput={sharedText}
+              onUiSync={handleUiSync}
+              sendUiSyncRef={sendUiSyncRef}
             />
           </Allotment.Pane>
         </Allotment>

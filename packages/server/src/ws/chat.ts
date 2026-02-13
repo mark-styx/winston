@@ -281,6 +281,26 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
           }
         }
 
+        if (msg.type === 'sync_ui') {
+          // Cross-device UI state sync — save and broadcast to OTHER clients
+          const uiFields = ['selectedFile', 'openFiles', 'sidebarTab', 'activeTab', 'activeTerminalTab', 'chatInputDraft', 'theme'];
+          const updates: Record<string, any> = {};
+          for (const key of uiFields) {
+            if (msg[key] !== undefined) updates[key] = msg[key];
+          }
+          if (Object.keys(updates).length > 0) {
+            saveState(projectDir, updates);
+            // Broadcast to all OTHER sockets
+            const broadcast = JSON.stringify({ type: 'ui_sync', ...updates });
+            for (const sock of session!.sockets) {
+              if (sock !== socket && sock.readyState === 1) {
+                sock.send(broadcast);
+              }
+            }
+          }
+          return;
+        }
+
         if (msg.type === 'clear') {
           session!.messages.length = 0;
           if (config.llm.systemPrompt) {
