@@ -59,6 +59,11 @@ function getLanguage(filePath: string): string {
   return langMap[ext || ''] || 'plaintext';
 }
 
+export interface Bookmark {
+  file: string;
+  line: number;
+}
+
 export default function Editor({ filePath, openFiles = [], onOpenFilesChange, onFileSelect, onCursorChange, onSelectionChange, theme, fontSize = 14, editorInstanceRef, onSplit, pinnedTabs = [], onPinnedTabsChange }: EditorProps) {
   const [content, setContent] = useState<string>('');
   const [dirty, setDirty] = useState(false);
@@ -67,6 +72,8 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
   const [tabMenu, setTabMenu] = useState<{ x: number; y: number; tab: string } | null>(null);
   const [mdPreview, setMdPreview] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [blameVisible, setBlameVisible] = useState(false);
+  const [dragOverTab, setDragOverTab] = useState<string | null>(null);
   const [editorSettings, setEditorSettings] = useState(() => {
     const saved = localStorage.getItem('winston-editor-settings');
     return saved ? JSON.parse(saved) : {
@@ -107,6 +114,139 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
     setTimeout(() => window.addEventListener('click', handler), 0);
     return () => window.removeEventListener('click', handler);
   }, [settingsOpen]);
+
+  const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
+  const blameDecorationsRef = useRef<any>(null);
+  const gitChangeDecorationsRef = useRef<any>(null);
+  const bookmarkDecorationsRef = useRef<any>(null);
+
+  // Fetch and render git blame decorations
+  useEffect(() => {
+    if (!blameVisible || !filePath || !editorRef.current) {
+      if (blameDecorationsRef.current) {
+        blameDecorationsRef.current.clear();
+        blameDecorationsRef.current = null;
+      }
+      return;
+    }
+    const editor = editorRef.current;
+    fetch(`/api/git/blame?path=${encodeURIComponent(filePath)}`)
+      .then((r) => r.ok ? r.json() : { lines: [] })
+      .then((data) => {
+        if (!data.lines || data.lines.length === 0) return;
+        const monaco = (window as any).monaco;
+        if (!monaco) return;
+        const decorations = data.lines.map((b: any) => ({
+          range: new monaco.Range(b.line, 1, b.line, 1),
+          options: {
+            after: {
+              content: `  ${b.author} \u2022 ${b.date}  `,
+              inlineClassName: 'blame-decoration',
+            },
+          },
+        }));
+        if (blameDecorationsRef.current) blameDecorationsRef.current.clear();
+        blameDecorationsRef.current = editor.createDecorationsCollection(decorations);
+      })
+      .catch(() => {});
+  }, [blameVisible, filePath]);
+
+  // Fetch and render git change indicators in gutter
+  useEffect(() => {
+    if (!filePath || !editorRef.current) return;
+    const editor = editorRef.current;
+    fetch(`/api/git/diff?path=${encodeURIComponent(filePath)}`)
+      .then((r) => r.ok ? r.json() : { diff: '' })
+      .then((data) => {
+        if (!data.diff) {
+          if (gitChangeDecorationsRef.current) gitChangeDecorationsRef.current.clear();
+          return;
+        }
+        const monaco = (window as any).monaco;
+        if (!monaco) return;
+        const decorations: any[] = [];
+        const lines = data.diff.split('\n');
+        let currentLine = 0;
+        for (const line of lines) {
+          const hunkMatch = line.match(/^@@\s+-\d+(?:,\d+)?\s+\+(\d+)/);
+          if (hunkMatch) {
+            currentLine = parseInt(hunkMatch[1], 10);
+            continue;
+          }
+          if (currentLine === 0) continue;
+          if (line.startsWith('+') && !line.startsWith('+++')) {
+            decorations.push({
+              range: new monaco.Range(currentLine, 1, currentLine, 1),
+              options: { linesDecorationsClassName: 'git-gutter-add' },
+            });
+            currentLine++;
+          } else if (line.startsWith('-') && !line.startsWith('---')) {
+            // Deleted line — mark at the line before
+            decorations.push({
+              range: new monaco.Range(Math.max(1, currentLine), 1, Math.max(1, currentLine), 1),
+              options: { linesDecorationsClassName: 'git-gutter-delete' },
+            });
+          } else {
+            currentLine++;
+          }
+        }
+        if (gitChangeDecorationsRef.current) gitChangeDecorationsRef.current.clear();
+        gitChangeDecorationsRef.current = editor.createDecorationsCollection(decorations);
+      })
+      .catch(() => {});
+  }, [filePath, content]);
+
+  // Render bookmark decorations
+  useEffect(() => {
+    if (!editorRef.current || !filePath) return;
+    const editor = editorRef.current;
+    const monaco = (window as any).monaco;
+    if (!monaco) return;
+    const fileBookmarks = bookmarks.filter((b) => b.file === filePath);
+    const decorations = fileBookmarks.map((b) => ({
+      range: new monaco.Range(b.line, 1, b.line, 1),
+      options: { linesDecorationsClassName: 'bookmark-gutter', isWholeLine: true, className: 'bookmark-line' },
+    }));
+    if (bookmarkDecorationsRef.current) bookmarkDecorationsRef.current.clear();
+    bookmarkDecorationsRef.current = editor.createDecorationsCollection(decorations);
+  }, [bookmarks, filePath]);
+
+  const toggleBookmark = useCallback(() => {
+    if (!filePath || !editorRef.current) return;
+    const line = editorRef.current.getPosition()?.lineNumber;
+    if (!line) return;
+    setBookmarks((prev) => {
+      const exists = prev.find((b) => b.file === filePath && b.line === line);
+      if (exists) return prev.filter((b) => !(b.file === filePath && b.line === line));
+      return [...prev, { file: filePath, line }];
+    });
+  }, [filePath]);
+
+  const nextBookmark = useCallback(() => {
+    if (!filePath || !editorRef.current || bookmarks.length === 0) return;
+    const curLine = editorRef.current.getPosition()?.lineNumber || 1;
+    const fileBookmarks = bookmarks.filter((b) => b.file === filePath).sort((a, b) => a.line - b.line);
+    if (fileBookmarks.length === 0) return;
+    const next = fileBookmarks.find((b) => b.line > curLine) || fileBookmarks[0];
+    editorRef.current.revealLineInCenter(next.line);
+    editorRef.current.setPosition({ lineNumber: next.line, column: 1 });
+  }, [filePath, bookmarks]);
+
+  // Bookmark keyboard shortcuts
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'F2' && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        nextBookmark();
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key === 'F2') {
+        e.preventDefault();
+        toggleBookmark();
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [toggleBookmark, nextBookmark]);
 
   // Load file content when path changes
   useEffect(() => {
@@ -322,9 +462,28 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
           return (
             <div
               key={tab}
-              className={`editor-tab ${isActive ? 'active' : ''} ${pinned ? 'pinned' : ''}`}
+              className={`editor-tab ${isActive ? 'active' : ''} ${pinned ? 'pinned' : ''} ${dragOverTab === tab ? 'drag-over' : ''}`}
               onClick={() => onFileSelect?.(tab)}
               onContextMenu={(e) => { e.preventDefault(); setTabMenu({ x: e.clientX, y: e.clientY, tab }); }}
+              draggable
+              onDragStart={(e) => { e.dataTransfer.setData('text/plain', tab); e.dataTransfer.effectAllowed = 'move'; }}
+              onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setDragOverTab(tab); }}
+              onDragLeave={() => setDragOverTab(null)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragOverTab(null);
+                const fromTab = e.dataTransfer.getData('text/plain');
+                if (fromTab && fromTab !== tab && onOpenFilesChange) {
+                  const newFiles = [...openFiles];
+                  const fromIdx = newFiles.indexOf(fromTab);
+                  const toIdx = newFiles.indexOf(tab);
+                  if (fromIdx >= 0 && toIdx >= 0) {
+                    newFiles.splice(fromIdx, 1);
+                    newFiles.splice(toIdx, 0, fromTab);
+                    onOpenFilesChange(newFiles);
+                  }
+                }
+              }}
             >
               {pinned && <span className="editor-tab-pin">*</span>}
               {name}
@@ -357,6 +516,20 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
             title={wordWrap ? 'Word wrap ON' : 'Word wrap OFF'}
           >
             Wrap
+          </button>
+          <button
+            className={`editor-wrap-btn ${blameVisible ? 'active' : ''}`}
+            onClick={() => setBlameVisible((v) => !v)}
+            title={blameVisible ? 'Hide blame' : 'Show blame'}
+          >
+            Blame
+          </button>
+          <button
+            className="editor-wrap-btn"
+            onClick={toggleBookmark}
+            title="Toggle bookmark (Cmd+F2)"
+          >
+            Bookmark
           </button>
           {onSplit && (
             <button className="editor-wrap-btn" onClick={onSplit} title="Split editor right">

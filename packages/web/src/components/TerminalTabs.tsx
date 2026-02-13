@@ -8,6 +8,7 @@ interface TerminalTabsProps {
   onActiveTabChange?: (id: string) => void;
   isFullscreen?: boolean;
   onToggleFullscreen?: () => void;
+  onSendToChat?: (text: string) => void;
 }
 
 interface TabInfo {
@@ -22,7 +23,7 @@ const FONT_SIZE_KEY = 'winston-terminal-font-size';
 const FONT_SIZE_MIN = 9;
 const FONT_SIZE_MAX = 20;
 
-export default function TerminalTabs({ projectDir, isMobile, activeTerminalTab: controlledTab, onActiveTabChange, isFullscreen, onToggleFullscreen }: TerminalTabsProps) {
+export default function TerminalTabs({ projectDir, isMobile, activeTerminalTab: controlledTab, onActiveTabChange, isFullscreen, onToggleFullscreen, onSendToChat }: TerminalTabsProps) {
   const [tabs, setTabs] = useState<TabInfo[]>([]);
   const [activeTab, setActiveTab] = useState('');
   const [error, setError] = useState('');
@@ -386,6 +387,18 @@ export default function TerminalTabs({ projectDir, isMobile, activeTerminalTab: 
           </div>
         ))}
         <button className="terminal-tab-add" onClick={addTab} title="New terminal">+</button>
+        {onSendToChat && (
+          <button
+            className="terminal-send-to-chat"
+            onClick={() => {
+              const content = termRefs.current[activeTab]?.getBufferContent(50);
+              if (content) onSendToChat(`\`\`\`\n${content}\n\`\`\``);
+            }}
+            title="Send terminal output to chat"
+          >
+            &rarr; Chat
+          </button>
+        )}
       </div>
       {isMobile && (
         <>

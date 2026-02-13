@@ -517,7 +517,15 @@ function AppInner() {
             />
           </div>
           <div className="mobile-tab-pane" style={{ display: activeTab === 'terminal' ? 'flex' : 'none' }}>
-            <TerminalTabs projectDir={projectDir} isMobile activeTerminalTab={activeTerminalTab} onActiveTabChange={setActiveTerminalTab} isFullscreen={terminalFullscreen} onToggleFullscreen={() => setTerminalFullscreen(f => !f)} />
+            <TerminalTabs projectDir={projectDir} isMobile activeTerminalTab={activeTerminalTab} onActiveTabChange={setActiveTerminalTab} isFullscreen={terminalFullscreen} onToggleFullscreen={() => setTerminalFullscreen(f => !f)} onSendToChat={(text) => {
+              if (chatInputRef.current) {
+                const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+                nativeSetter?.call(chatInputRef.current, text);
+                chatInputRef.current.dispatchEvent(new Event('input', { bubbles: true }));
+                chatInputRef.current.focus();
+              }
+              setActiveTab('chat');
+            }} />
           </div>
           <div className="mobile-tab-pane" style={{ display: activeTab === 'chat' ? 'flex' : 'none' }}>
             <Chat
@@ -694,7 +702,14 @@ function AppInner() {
                 )}
               </Allotment.Pane>
               <Allotment.Pane preferredSize="40%">
-                <TerminalTabs projectDir={projectDir} activeTerminalTab={activeTerminalTab} onActiveTabChange={setActiveTerminalTab} />
+                <TerminalTabs projectDir={projectDir} activeTerminalTab={activeTerminalTab} onActiveTabChange={setActiveTerminalTab} onSendToChat={(text) => {
+                  if (chatInputRef.current) {
+                    const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+                    nativeSetter?.call(chatInputRef.current, text);
+                    chatInputRef.current.dispatchEvent(new Event('input', { bubbles: true }));
+                    chatInputRef.current.focus();
+                  }
+                }} />
               </Allotment.Pane>
             </Allotment>
           </Allotment.Pane>

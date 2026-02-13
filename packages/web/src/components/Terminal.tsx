@@ -18,6 +18,7 @@ export interface TerminalHandle {
   clear: () => void;
   getSelection: () => string;
   focus: () => void;
+  getBufferContent: (lines?: number) => string;
 }
 
 const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
@@ -46,6 +47,21 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
     },
     focus() {
       termRef.current?.focus();
+    },
+    getBufferContent(lines = 50) {
+      const term = termRef.current;
+      if (!term) return '';
+      const buf = term.buffer.active;
+      const totalLines = buf.length;
+      const start = Math.max(0, totalLines - lines);
+      const result: string[] = [];
+      for (let i = start; i < totalLines; i++) {
+        const line = buf.getLine(i);
+        if (line) result.push(line.translateToString(true));
+      }
+      // Trim trailing empty lines
+      while (result.length > 0 && result[result.length - 1].trim() === '') result.pop();
+      return result.join('\n');
     },
   }));
 

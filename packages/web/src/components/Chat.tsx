@@ -81,6 +81,7 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
   const [chatSearch, setChatSearch] = useState('');
   const [showChatSearch, setShowChatSearch] = useState(false);
   const [autoScroll, setAutoScroll] = useState(true);
+  const [pinnedMessages, setPinnedMessages] = useState<number[]>([]);
   const chatMessagesRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -741,6 +742,22 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
             {!isCLIAgent && ' Toggle Agent mode or prefix with /agent for tool-calling.'}
           </div>
         )}
+        {/* Pinned messages section */}
+        {pinnedMessages.length > 0 && (
+          <div className="chat-pinned-section">
+            <div className="chat-pinned-header">Pinned Messages</div>
+            {pinnedMessages.map((idx) => {
+              const item = items[idx];
+              if (!item || item.kind !== 'text') return null;
+              return (
+                <div key={`pin-${idx}`} className="chat-pinned-item">
+                  <div className="chat-pinned-content">{item.content.slice(0, 120)}{item.content.length > 120 ? '...' : ''}</div>
+                  <button className="chat-pin-btn pinned" onClick={() => setPinnedMessages((p) => p.filter((pi) => pi !== idx))} title="Unpin">&#9733;</button>
+                </div>
+              );
+            })}
+          </div>
+        )}
         {items.map((item, i) => {
           // Filter by chat search
           if (chatSearch && item.kind === 'text' && !item.content.toLowerCase().includes(chatSearch.toLowerCase())) {
@@ -748,13 +765,21 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
           }
           if (item.kind === 'text') {
             return (
-              <ChatMessage
-                key={i}
-                content={item.content}
-                role={item.role}
-                roleName={selectedAgentName}
-                onApplyCode={item.role === 'assistant' ? onApplyCode : undefined}
-              />
+              <div key={i} className="chat-message-wrapper">
+                <ChatMessage
+                  content={item.content}
+                  role={item.role}
+                  roleName={selectedAgentName}
+                  onApplyCode={item.role === 'assistant' ? onApplyCode : undefined}
+                />
+                <button
+                  className={`chat-pin-btn ${pinnedMessages.includes(i) ? 'pinned' : ''}`}
+                  onClick={() => setPinnedMessages((p) => p.includes(i) ? p.filter((pi) => pi !== i) : [...p, i])}
+                  title={pinnedMessages.includes(i) ? 'Unpin message' : 'Pin message'}
+                >
+                  {pinnedMessages.includes(i) ? '\u2605' : '\u2606'}
+                </button>
+              </div>
             );
           }
           if (item.kind === 'tool_call') {
