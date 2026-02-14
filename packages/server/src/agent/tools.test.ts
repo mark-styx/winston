@@ -97,3 +97,63 @@ describe('executeTool – command allowlist enforcement', () => {
     expect(out).toBe("Error: command 'rm' is not in the allowed commands list");
   });
 });
+
+describe('executeTool – search_files', () => {
+  // --- content search (grep) ---
+  it('returns "No matches found" when grep finds no matches', () => {
+    // Use src/ws to avoid matching this test file's own content
+    const out = executeTool('search_files', {
+      pattern: 'xQ9zW4kL7mN2pR5',
+      searchContent: true,
+      directory: 'src/ws',
+    });
+    expect(out).toBe('No matches found');
+  });
+
+  it('returns matching files for a content search', () => {
+    // Search for a string we know exists in this test file
+    const out = executeTool('search_files', {
+      pattern: 'executeTool',
+      searchContent: true,
+      directory: 'src/agent',
+    });
+    expect(out).toContain('tools.test');
+  });
+
+  it('returns an error when grep targets a non-existent directory', () => {
+    const out = executeTool('search_files', {
+      pattern: 'anything',
+      searchContent: true,
+      directory: '/non_existent_dir_xyz',
+    });
+    expect(out).toMatch(/^Error searching file contents:/);
+  });
+
+  // --- filename search (find) ---
+  it('returns matching filenames for a name search', () => {
+    const out = executeTool('search_files', {
+      pattern: 'tools.test.ts',
+      searchContent: false,
+      directory: 'src',
+    });
+    expect(out).toContain('tools.test.ts');
+  });
+
+  it('returns "No matches found" when find matches nothing', () => {
+    const out = executeTool('search_files', {
+      pattern: 'zzz_no_such_file_zzz.xyz',
+      searchContent: false,
+      directory: 'src',
+    });
+    expect(out).toBe('No matches found');
+  });
+
+  it('returns an error when find targets a non-existent directory', () => {
+    const out = executeTool('search_files', {
+      pattern: '*.ts',
+      searchContent: false,
+      directory: '/non_existent_dir_xyz',
+    });
+    expect(out).toMatch(/^Error searching file names:/);
+  });
+});

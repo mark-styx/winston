@@ -144,24 +144,30 @@ export default function TerminalTabs({ projectDir, isMobile, activeTerminalTab: 
 
     setTabs((prev) => {
       const filtered = prev.filter((t) => t.id !== id);
+
+      // Determine next active tab from the freshest state
+      setActiveTab((prevActive) => {
+        if (prevActive === id) {
+          const next = filtered.length > 0 ? filtered[0].id : '';
+          onActiveTabChange?.(next);
+          return next;
+        }
+        return prevActive;
+      });
+
       return filtered;
     });
-
-    setActiveTab((prev) => {
-      if (prev === id) {
-        const remaining = tabs.filter((t) => t.id !== id);
-        const next = remaining.length > 0 ? remaining[0].id : '';
-        onActiveTabChange?.(next);
-        return next;
-      }
-      return prev;
-    });
-  }, [tabs, onActiveTabChange]);
+  }, [onActiveTabChange]);
 
   // Restart a dead terminal — destroy old, create new with same slot
   const restartTab = useCallback(async (id: string) => {
-    const tab = tabs.find((t) => t.id === id);
-    const tabName = tab?.name || 'Terminal';
+    // Read tab name from latest state via updater to avoid stale closure
+    let tabName = 'Terminal';
+    setTabs((prev) => {
+      const found = prev.find((t) => t.id === id);
+      if (found) tabName = found.name;
+      return prev; // no mutation, just reading
+    });
 
     try {
       await fetch(`/api/terminals/${encodeURIComponent(id)}`, { method: 'DELETE' });
@@ -176,10 +182,16 @@ export default function TerminalTabs({ projectDir, isMobile, activeTerminalTab: 
       if (resp.ok) {
         const newTab: TabInfo = await resp.json();
         setTabs((prev) => prev.map((t) => t.id === id ? newTab : t));
-        if (activeTab === id) setActiveTabAndSync(newTab.id);
+        setActiveTab((prevActive) => {
+          if (prevActive === id) {
+            onActiveTabChange?.(newTab.id);
+            return newTab.id;
+          }
+          return prevActive;
+        });
       }
     } catch { /* ignore */ }
-  }, [tabs, activeTab, setActiveTabAndSync]);
+  }, [onActiveTabChange]);
 
   // If all tabs were closed, create a fresh one
   useEffect(() => {
