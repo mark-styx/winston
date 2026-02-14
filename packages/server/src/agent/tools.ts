@@ -169,8 +169,10 @@ export function executeTool(name: string, args: Record<string, any>, allowedComm
             );
             const lines = result.trim().split('\n').filter(Boolean).slice(0, 20);
             return lines.join('\n') || 'No matches found';
-          } catch {
-            return 'No matches found';
+          } catch (err: any) {
+            // grep exits with code 1 for "no matches" — only suppress that case
+            if (err.status === 1) return 'No matches found';
+            return `Error searching file contents: ${err.message || err}`;
           }
         } else {
           // Search file names using find — use execFileSync to avoid shell injection
@@ -183,8 +185,10 @@ export function executeTool(name: string, args: Record<string, any>, allowedComm
             );
             const lines = result.trim().split('\n').filter(Boolean).slice(0, 30);
             return lines.join('\n') || 'No matches found';
-          } catch {
-            return 'No matches found';
+          } catch (err: any) {
+            // find exits with 0 even when no files match — a non-zero exit
+            // likely indicates a real error (missing binary, bad path, etc.)
+            return `Error searching file names: ${err.message || err}`;
           }
         }
       }

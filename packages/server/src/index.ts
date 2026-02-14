@@ -10,21 +10,20 @@ program
   .description('Local AI-powered development environment')
   .version('0.1.0');
 
+async function runServer() {
+  const config = loadConfig();
+  await startServer(config);
+}
+
 program
   .command('dev')
   .description('Run Winston in foreground (development mode)')
-  .action(async () => {
-    const config = loadConfig();
-    await startServer(config);
-  });
+  .action(runServer);
 
 program
   .command('serve', { hidden: true })
   .description('Run Winston server (used internally by the daemon)')
-  .action(async () => {
-    const config = loadConfig();
-    await startServer(config);
-  });
+  .action(runServer);
 
 program
   .command('start')
