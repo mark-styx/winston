@@ -6,7 +6,7 @@ import type { ChatMessage } from './llm/provider.js';
 export interface ProjectState {
   projectDir: string;
   chatMessages: ChatMessage[];
-  chatItems: any[];
+  chatItems: unknown[];
   agentMode: boolean;
   selectedAgent: string;
   selectedFile: string | null;

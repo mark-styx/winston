@@ -95,8 +95,8 @@ export function registerConfigApi(app: FastifyInstance, config: WinstonConfig) {
     }
 
     // Check CLI agents
-    for (const agentId of getCLIAgentIds()) {
-      const agentConfig = getCLIAgentConfig(agentId)!;
+    for (const agentId of getCLIAgentIds(config.cli)) {
+      const agentConfig = getCLIAgentConfig(agentId, config.cli)!;
       let available = false;
       try {
         await execFileAsync('which', [agentConfig.command]);
@@ -132,11 +132,11 @@ export function registerConfigApi(app: FastifyInstance, config: WinstonConfig) {
     };
   });
 
-  app.put<{ Body: Record<string, any> }>(
+  app.put<{ Body: Record<string, unknown> }>(
     '/api/state',
     async (req) => {
       const allowed = ['selectedFile', 'openFiles', 'sidebarTab', 'activeTab', 'activeTerminalTab', 'chatInputDraft', 'theme'];
-      const updates: Record<string, any> = {};
+      const updates: Record<string, unknown> = {};
       for (const key of allowed) {
         if (req.body[key] !== undefined) {
           updates[key] = req.body[key];

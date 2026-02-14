@@ -25,6 +25,10 @@ export interface WinstonConfig {
   project: {
     directory: string;
   };
+  cli: {
+    claudePath: string;
+    cursorPath: string;
+  };
 }
 
 const defaults: WinstonConfig = {
@@ -49,54 +53,62 @@ const defaults: WinstonConfig = {
   project: {
     directory: process.cwd(),
   },
+  cli: {
+    claudePath: '',
+    cursorPath: '',
+  },
 };
 
-function deepMerge(target: any, source: any): any {
-  const result = { ...target };
+function deepMerge(target: Record<string, unknown>, source: Record<string, unknown>): Record<string, unknown> {
+  const result: Record<string, unknown> = { ...target };
   for (const key of Object.keys(source)) {
+    const sourceVal = source[key];
+    const targetVal = target[key];
     if (
-      source[key] &&
-      typeof source[key] === 'object' &&
-      !Array.isArray(source[key]) &&
-      target[key] &&
-      typeof target[key] === 'object'
+      sourceVal &&
+      typeof sourceVal === 'object' &&
+      !Array.isArray(sourceVal) &&
+      targetVal &&
+      typeof targetVal === 'object'
     ) {
-      result[key] = deepMerge(target[key], source[key]);
-    } else if (source[key] !== undefined) {
-      result[key] = source[key];
+      result[key] = deepMerge(targetVal as Record<string, unknown>, sourceVal as Record<string, unknown>);
+    } else if (sourceVal !== undefined) {
+      result[key] = sourceVal;
     }
   }
   return result;
 }
 
 export function loadConfig(): WinstonConfig {
-  let config = { ...defaults };
+  let config: Record<string, unknown> = { ...defaults };
 
   // Try ~/.winston/config.yaml first
   const homeConfig = path.join(os.homedir(), '.winston', 'config.yaml');
   if (fs.existsSync(homeConfig)) {
-    const parsed = parseYaml(fs.readFileSync(homeConfig, 'utf-8'));
+    const parsed = parseYaml(fs.readFileSync(homeConfig, 'utf-8')) as Record<string, unknown> | null;
     if (parsed) config = deepMerge(config, parsed);
   }
 
   // Then try ./winston.config.yaml (overrides home config)
   const localConfig = path.resolve('winston.config.yaml');
   if (fs.existsSync(localConfig)) {
-    const parsed = parseYaml(fs.readFileSync(localConfig, 'utf-8'));
+    const parsed = parseYaml(fs.readFileSync(localConfig, 'utf-8')) as Record<string, unknown> | null;
     if (parsed) config = deepMerge(config, parsed);
   }
 
+  const typed = config as unknown as WinstonConfig;
+
   // Resolve leading ~ in cwd
-  if (config.terminal.cwd.startsWith('~/') || config.terminal.cwd === '~') {
-    config.terminal.cwd = os.homedir() + config.terminal.cwd.slice(1);
+  if (typed.terminal.cwd.startsWith('~/') || typed.terminal.cwd === '~') {
+    typed.terminal.cwd = os.homedir() + typed.terminal.cwd.slice(1);
   }
 
   // Resolve leading ~ in project directory
-  if (config.project.directory.startsWith('~/') || config.project.directory === '~') {
-    config.project.directory = os.homedir() + config.project.directory.slice(1);
+  if (typed.project.directory.startsWith('~/') || typed.project.directory === '~') {
+    typed.project.directory = os.homedir() + typed.project.directory.slice(1);
   }
 
-  return config;
+  return typed;
 }
 
 export function saveConfig(config: WinstonConfig): void {
@@ -107,7 +119,7 @@ export function saveConfig(config: WinstonConfig): void {
   }
 
   // Only persist user-settable fields (not defaults like terminal.shell)
-  const toSave: Record<string, any> = {
+  const toSave: Record<string, unknown> = {
     llm: {
       baseUrl: config.llm.baseUrl,
       model: config.llm.model,
@@ -117,6 +129,12 @@ export function saveConfig(config: WinstonConfig): void {
     project: {
       directory: config.project.directory,
     },
+    ...(config.cli.claudePath || config.cli.cursorPath ? {
+      cli: {
+        ...(config.cli.claudePath ? { claudePath: config.cli.claudePath } : {}),
+        ...(config.cli.cursorPath ? { cursorPath: config.cli.cursorPath } : {}),
+      },
+    } : {}),
   };
 
   const tmpPath = configPath + '.tmp';

@@ -109,12 +109,13 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
     reconnectDelayRef.current = 1000;
     consecutiveFailsRef.current = 0;
 
-    requestAnimationFrame(() => {
-      fitAddon.fit();
-    });
-
     let disposed = false;
     let receivedData = false;
+
+    // Write batching: collect WS messages and flush once per animation frame
+    // to avoid rendering jank from many rapid small writes
+    let writeBuffer = '';
+    let writeFrame: number | null = null;
 
     // Terminal input handler — always active regardless of WS state
     const onData = term.onData((data) => {
@@ -129,6 +130,14 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
       }
     });
 
+    function flushWriteBuffer() {
+      if (writeBuffer) {
+        term.write(writeBuffer);
+        writeBuffer = '';
+      }
+      writeFrame = null;
+    }
+
     function connect() {
       if (disposed) return;
 
@@ -140,6 +149,8 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
       ws.onopen = () => {
         consecutiveFailsRef.current = 0;
         reconnectDelayRef.current = 1000;
+        // Sync PTY dimensions after connect/reconnect to prevent size mismatch
+        ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
         term.focus();
       };
 
@@ -148,14 +159,22 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
         const data = event.data as string;
         // Detect server-sent exit message
         if (data.includes('[Process exited with code')) {
+          // Flush pending writes before the exit message
+          if (writeFrame !== null) {
+            cancelAnimationFrame(writeFrame);
+            flushWriteBuffer();
+          }
           term.write(data);
-          // Terminal process died — notify parent
           if (!disposed && onDied) {
             onDied();
           }
           return;
         }
-        term.write(data);
+        // Batch writes into a single animation frame for smoother rendering
+        writeBuffer += data;
+        if (writeFrame === null) {
+          writeFrame = requestAnimationFrame(flushWriteBuffer);
+        }
       };
 
       ws.onclose = () => {
@@ -181,7 +200,11 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
       };
     }
 
-    connect();
+    // Fit the terminal BEFORE connecting so the PTY gets correct dimensions
+    requestAnimationFrame(() => {
+      fitAddon.fit();
+      connect();
+    });
 
     // Reconnect immediately when app returns to foreground (iOS suspends WS)
     const onVisibility = () => {
@@ -279,6 +302,7 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
 
     return () => {
       disposed = true;
+      if (writeFrame !== null) cancelAnimationFrame(writeFrame);
       clearTimeout(reconnectTimerRef.current);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('resize', handleWindowResize);

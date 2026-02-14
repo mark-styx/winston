@@ -3,6 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ToolDefinition } from '../llm/provider.js';
 
+const COMMAND_TIMEOUT_MS = 30000;
+const COMMAND_MAX_BUFFER = 1024 * 1024;
+const SEARCH_TIMEOUT_MS = 10000;
+const SEARCH_MAX_BUFFER = 1024 * 1024;
+const SEARCH_MAX_RESULTS = 20;
+const FIND_MAX_RESULTS = 30;
+
 export const agentToolDefinitions: ToolDefinition[] = [
   {
     type: 'function',
@@ -126,8 +133,8 @@ export function executeTool(name: string, args: Record<string, any>, allowedComm
         const result = execSync(args.command, {
           cwd: args.cwd || process.cwd(),
           encoding: 'utf-8',
-          timeout: 30000,
-          maxBuffer: 1024 * 1024,
+          timeout: COMMAND_TIMEOUT_MS,
+          maxBuffer: COMMAND_MAX_BUFFER,
           stdio: ['pipe', 'pipe', 'pipe'],
         });
         return result || '(no output)';
@@ -165,9 +172,9 @@ export function executeTool(name: string, args: Record<string, any>, allowedComm
             const result = execFileSync(
               'grep',
               ['-rl', '--', args.pattern, dir],
-              { encoding: 'utf-8', timeout: 10000, maxBuffer: 1024 * 1024 }
+              { encoding: 'utf-8', timeout: SEARCH_TIMEOUT_MS, maxBuffer: SEARCH_MAX_BUFFER }
             );
-            const lines = result.trim().split('\n').filter(Boolean).slice(0, 20);
+            const lines = result.trim().split('\n').filter(Boolean).slice(0, SEARCH_MAX_RESULTS);
             return lines.join('\n') || 'No matches found';
           } catch (err: any) {
             // grep exits with code 1 for "no matches" — only suppress that case
@@ -181,9 +188,9 @@ export function executeTool(name: string, args: Record<string, any>, allowedComm
             const result = execFileSync(
               'find',
               [dir, '-name', args.pattern, '-not', '-path', '*/node_modules/*', '-not', '-path', '*/.git/*'],
-              { encoding: 'utf-8', timeout: 10000, maxBuffer: 1024 * 1024 }
+              { encoding: 'utf-8', timeout: SEARCH_TIMEOUT_MS, maxBuffer: SEARCH_MAX_BUFFER }
             );
-            const lines = result.trim().split('\n').filter(Boolean).slice(0, 30);
+            const lines = result.trim().split('\n').filter(Boolean).slice(0, FIND_MAX_RESULTS);
             return lines.join('\n') || 'No matches found';
           } catch (err: any) {
             // find exits with 0 even when no files match — a non-zero exit

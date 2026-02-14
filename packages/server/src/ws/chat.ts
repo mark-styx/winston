@@ -1,10 +1,13 @@
 import type { FastifyInstance } from 'fastify';
+import type { WebSocket } from 'ws';
 import type { WinstonConfig } from '../config.js';
 import type { ChatMessage } from '../llm/provider.js';
 import { OpenAICompatibleProvider } from '../llm/openai.js';
 import { AgentEngine } from '../agent/engine.js';
 import { CLIProvider } from '../llm/cli.js';
 import { loadState, saveState } from '../state.js';
+
+const WS_PING_INTERVAL_MS = 30000;
 
 interface ChatSession {
   messages: ChatMessage[];
@@ -13,12 +16,12 @@ interface ChatSession {
   streamBuffer: string[];
   isStreaming: boolean;
   // All connected WebSockets (multiple tabs/windows)
-  sockets: Set<any>;
+  sockets: Set<WebSocket>;
   // CLI agents persist across reconnects
   cliProviders: Map<string, CLIProvider>;
   activeCLIProvider: CLIProvider | null;
   // Display state in memory — survives WS drops, always up-to-date
-  displayItems: any[];
+  displayItems: unknown[];
   displaySelectedAgent: string;
 }
 
@@ -100,7 +103,7 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
       } else {
         clearInterval(pingInterval);
       }
-    }, 30000);
+    }, WS_PING_INTERVAL_MS);
 
     socket.on('close', () => {
       clearInterval(pingInterval);
@@ -154,7 +157,7 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
             session!.messages.push({ role: 'user', content });
 
             if (!session!.cliProviders.has(selectedAgent)) {
-              session!.cliProviders.set(selectedAgent, new CLIProvider());
+              session!.cliProviders.set(selectedAgent, new CLIProvider(config.cli));
             }
             const cliProvider = session!.cliProviders.get(selectedAgent)!;
             session!.activeCLIProvider = cliProvider;
@@ -299,7 +302,7 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
         if (msg.type === 'sync_ui') {
           // Cross-device UI state sync — save and broadcast to OTHER clients
           const uiFields = ['selectedFile', 'openFiles', 'sidebarTab', 'activeTab', 'activeTerminalTab', 'chatInputDraft', 'theme'];
-          const updates: Record<string, any> = {};
+          const updates: Record<string, unknown> = {};
           for (const key of uiFields) {
             if (msg[key] !== undefined) updates[key] = msg[key];
           }
@@ -335,8 +338,11 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
             }
           }
         }
-      } catch {
-        // Ignore invalid messages
+      } catch (err) {
+        // SyntaxError = malformed JSON, expected for binary/invalid messages
+        if (!(err instanceof SyntaxError)) {
+          console.error('Chat WS message handler error:', err);
+        }
       }
     });
   });

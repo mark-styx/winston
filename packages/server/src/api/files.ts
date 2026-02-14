@@ -6,6 +6,26 @@ import type { FastifyInstance } from 'fastify';
 
 const execFileAsync = promisify(execFile);
 
+/** Validate and normalize a file path. Rejects null bytes. */
+function validatePath(inputPath: string): string {
+  if (inputPath.includes('\0')) {
+    throw new Error('Invalid path: contains null bytes');
+  }
+  return path.resolve(inputPath);
+}
+
+/** Sanitize an uploaded filename to prevent directory traversal. */
+function sanitizeFilename(filename: string): string {
+  if (!filename || filename.includes('\0')) {
+    throw new Error('Invalid filename');
+  }
+  const sanitized = path.basename(filename);
+  if (!sanitized || sanitized === '.' || sanitized === '..') {
+    throw new Error('Invalid filename');
+  }
+  return sanitized;
+}
+
 interface FileEntry {
   name: string;
   path: string;
@@ -13,12 +33,21 @@ interface FileEntry {
   size?: number;
 }
 
+const MAX_RECURSIVE_DEPTH = 10;
+const MAX_RECURSIVE_FILES = 2000;
+const SEARCH_MAX_RESULTS_DEFAULT = 50;
+const SEARCH_TIMEOUT_MS = 10000;
+const SEARCH_MAX_BUFFER = 1024 * 1024;
+const SEARCH_LINE_MAX_BUFFER = 256 * 1024;
+const SEARCH_LINE_TIMEOUT_MS = 5000;
+const SEARCH_MAX_LINES_PER_FILE = 10;
+
 export function registerFilesApi(app: FastifyInstance) {
   // List directories only (for folder picker)
   app.get<{ Querystring: { path?: string; showHidden?: string } }>('/api/files/dirs', async (req) => {
     const homedir = process.env.HOME || process.env.USERPROFILE || '/';
     const dirPath = req.query.path || homedir;
-    const resolved = path.resolve(dirPath);
+    const resolved = validatePath(dirPath);
     const showHidden = req.query.showHidden === '1';
 
     const SKIP = new Set(['.git', 'node_modules', '.next', 'dist', '__pycache__', '.cache', '.Trash']);
@@ -39,7 +68,7 @@ export function registerFilesApi(app: FastifyInstance) {
   // List directory contents
   app.get<{ Querystring: { path?: string } }>('/api/files', async (req) => {
     const dirPath = req.query.path || process.cwd();
-    const resolved = path.resolve(dirPath);
+    const resolved = validatePath(dirPath);
 
     const entries = await fs.readdir(resolved, { withFileTypes: true });
     const files: FileEntry[] = [];
@@ -84,7 +113,7 @@ export function registerFilesApi(app: FastifyInstance) {
     if (!filePath) {
       return reply.status(400).send({ error: 'path is required' });
     }
-    const resolved = path.resolve(filePath);
+    const resolved = validatePath(filePath);
     const ext = path.extname(resolved).toLowerCase();
     const mimeMap: Record<string, string> = {
       '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
@@ -103,7 +132,7 @@ export function registerFilesApi(app: FastifyInstance) {
       return reply.status(400).send({ error: 'path is required' });
     }
 
-    const resolved = path.resolve(filePath);
+    const resolved = validatePath(filePath);
     const content = await fs.readFile(resolved, 'utf-8');
     return { path: resolved, content };
   });
@@ -115,7 +144,7 @@ export function registerFilesApi(app: FastifyInstance) {
       return reply.status(400).send({ error: 'path and content are required' });
     }
 
-    const resolved = path.resolve(filePath);
+    const resolved = validatePath(filePath);
     await fs.writeFile(resolved, content, 'utf-8');
     return { path: resolved, success: true };
   });
@@ -127,7 +156,7 @@ export function registerFilesApi(app: FastifyInstance) {
       return reply.status(400).send({ error: 'path is required' });
     }
 
-    const resolved = path.resolve(dirPath);
+    const resolved = validatePath(dirPath);
     await fs.mkdir(resolved, { recursive: true });
     return { path: resolved, success: true };
   });
@@ -139,7 +168,7 @@ export function registerFilesApi(app: FastifyInstance) {
       return reply.status(400).send({ error: 'path is required' });
     }
 
-    const resolved = path.resolve(filePath);
+    const resolved = validatePath(filePath);
     await fs.rm(resolved, { recursive: true });
     return { path: resolved, success: true };
   });
@@ -151,20 +180,20 @@ export function registerFilesApi(app: FastifyInstance) {
       return reply.status(400).send({ error: 'oldPath and newPath are required' });
     }
 
-    const resolvedOld = path.resolve(oldPath);
-    const resolvedNew = path.resolve(newPath);
+    const resolvedOld = validatePath(oldPath);
+    const resolvedNew = validatePath(newPath);
     await fs.rename(resolvedOld, resolvedNew);
     return { oldPath: resolvedOld, newPath: resolvedNew, success: true };
   });
 
   // List all files recursively (for fuzzy finder)
   app.get<{ Querystring: { path?: string } }>('/api/files/list', async (req) => {
-    const dir = path.resolve(req.query.path || process.cwd());
+    const dir = validatePath(req.query.path || process.cwd());
     const SKIP = new Set(['.git', 'node_modules', '.next', 'dist', 'build', '.DS_Store', '__pycache__', '.cache', 'target']);
     const files: string[] = [];
 
     async function walk(current: string, depth: number) {
-      if (depth > 10 || files.length > 2000) return;
+      if (depth > MAX_RECURSIVE_DEPTH || files.length > MAX_RECURSIVE_FILES) return;
       try {
         const entries = await fs.readdir(current, { withFileTypes: true });
         for (const entry of entries) {
@@ -191,14 +220,15 @@ export function registerFilesApi(app: FastifyInstance) {
 
     for await (const part of parts) {
       if (part.type === 'field' && part.fieldname === 'path') {
-        destDir = path.resolve(String(part.value));
+        destDir = validatePath(String(part.value));
       }
       if (part.type === 'file' && part.filename) {
+        const safeName = sanitizeFilename(part.filename);
         const chunks: Buffer[] = [];
         for await (const chunk of part.file) {
           chunks.push(chunk);
         }
-        bufferedFiles.push({ filename: part.filename, data: Buffer.concat(chunks) });
+        bufferedFiles.push({ filename: safeName, data: Buffer.concat(chunks) });
       }
     }
 
@@ -208,7 +238,7 @@ export function registerFilesApi(app: FastifyInstance) {
 
     let savedPath = '';
     for (const file of bufferedFiles) {
-      const dest = path.resolve(destDir, file.filename);
+      const dest = validatePath(path.join(destDir, file.filename));
       await fs.mkdir(path.dirname(dest), { recursive: true });
       await fs.writeFile(dest, file.data);
       savedPath = dest;
@@ -226,8 +256,8 @@ export function registerFilesApi(app: FastifyInstance) {
         return reply.status(400).send({ error: 'q (query) is required' });
       }
 
-      const dir = path.resolve(searchPath || process.cwd());
-      const limit = parseInt(maxResults || '50', 10);
+      const dir = validatePath(searchPath || process.cwd());
+      const limit = parseInt(maxResults || String(SEARCH_MAX_RESULTS_DEFAULT), 10);
 
       // Each --include must be a separate flag (brace expansion is a shell feature, not supported by execFile)
       const includeExts = ['ts', 'tsx', 'js', 'jsx', 'json', 'md', 'css', 'html', 'py', 'rs', 'go', 'sh', 'yaml', 'yml', 'toml', 'sql', 'txt'];
@@ -238,7 +268,7 @@ export function registerFilesApi(app: FastifyInstance) {
       try {
         const { stdout } = await execFileAsync('grep', [
           ...grepFlags, '-l', '--', q, dir,
-        ], { maxBuffer: 1024 * 1024, timeout: 10000 });
+        ], { maxBuffer: SEARCH_MAX_BUFFER, timeout: SEARCH_TIMEOUT_MS });
 
         const files = stdout.trim().split('\n').filter(Boolean).slice(0, limit);
 
@@ -253,9 +283,9 @@ export function registerFilesApi(app: FastifyInstance) {
           try {
             const { stdout: lineOutput } = await execFileAsync('grep', [
               ...lineFlags, q, file,
-            ], { maxBuffer: 256 * 1024, timeout: 5000 });
+            ], { maxBuffer: SEARCH_LINE_MAX_BUFFER, timeout: SEARCH_LINE_TIMEOUT_MS });
 
-            const matches = lineOutput.trim().split('\n').filter(Boolean).slice(0, 10).map((line) => {
+            const matches = lineOutput.trim().split('\n').filter(Boolean).slice(0, SEARCH_MAX_LINES_PER_FILE).map((line) => {
               const colonIdx = line.indexOf(':');
               return {
                 line: parseInt(line.substring(0, colonIdx), 10),
@@ -292,7 +322,7 @@ export function registerFilesApi(app: FastifyInstance) {
       const errors: string[] = [];
       for (const filePath of files) {
         try {
-          const resolved = path.resolve(filePath);
+          const resolved = validatePath(filePath);
           const content = await fs.readFile(resolved, 'utf-8');
           let updated: string;
           if (regex) {

@@ -15,12 +15,14 @@ import { registerTerminalsApi } from './api/terminals.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+const UPLOAD_MAX_FILE_SIZE = 50 * 1024 * 1024; // 50 MB
+
 export async function createServer(config: WinstonConfig) {
   const app = Fastify({ logger: true });
 
   // Register plugins
   await app.register(fastifyWebsocket);
-  await app.register(fastifyMultipart, { limits: { fileSize: 50 * 1024 * 1024 } });
+  await app.register(fastifyMultipart, { limits: { fileSize: UPLOAD_MAX_FILE_SIZE } });
 
   // Serve frontend static files
   const webDistPath = path.resolve(__dirname, '../../web/dist');

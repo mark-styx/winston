@@ -15,35 +15,47 @@ export interface CLIEvent {
   toolResult?: string;
 }
 
-const CLI_AGENTS: Record<string, CLIAgentConfig> = {
-  claude: {
-    command: '/Users/mark/.local/bin/claude',
-    args: ['-p', '--output-format', 'stream-json', '--verbose'],
-  },
-  cursor: {
-    command: '/usr/local/bin/cursor',
-    args: ['agent', '-p', '--output-format', 'stream-json'],
-  },
-};
-
-export function getCLIAgentConfig(agentId: string): CLIAgentConfig | undefined {
-  return CLI_AGENTS[agentId];
+export interface CLIPathConfig {
+  claudePath?: string;
+  cursorPath?: string;
 }
 
-export function getCLIAgentIds(): string[] {
-  return Object.keys(CLI_AGENTS);
+function buildAgentConfigs(config?: CLIPathConfig): Record<string, CLIAgentConfig> {
+  return {
+    claude: {
+      command: config?.claudePath || 'claude',
+      args: ['-p', '--output-format', 'stream-json', '--verbose'],
+    },
+    cursor: {
+      command: config?.cursorPath || 'cursor',
+      args: ['agent', '-p', '--output-format', 'stream-json'],
+    },
+  };
+}
+
+export function getCLIAgentConfig(agentId: string, config?: CLIPathConfig): CLIAgentConfig | undefined {
+  return buildAgentConfigs(config)[agentId];
+}
+
+export function getCLIAgentIds(config?: CLIPathConfig): string[] {
+  return Object.keys(buildAgentConfigs(config));
 }
 
 export class CLIProvider {
   private process: ChildProcess | null = null;
   private sessionId: string | null = null;
+  private pathConfig: CLIPathConfig;
+
+  constructor(pathConfig?: CLIPathConfig) {
+    this.pathConfig = pathConfig || {};
+  }
 
   get hasSession(): boolean {
     return this.sessionId !== null;
   }
 
   async *chat(agentId: string, message: string, cwd: string): AsyncIterable<CLIEvent> {
-    const agentConfig = CLI_AGENTS[agentId];
+    const agentConfig = buildAgentConfigs(this.pathConfig)[agentId];
     if (!agentConfig) {
       throw new Error(`Unknown CLI agent: ${agentId}`);
     }

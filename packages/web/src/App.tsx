@@ -23,6 +23,10 @@ import type { SelectionInfo } from './components/Editor';
 type MobileTab = 'files' | 'editor' | 'terminal' | 'chat';
 type SidebarTab = 'files' | 'search' | 'git' | 'outline' | 'problems';
 
+// Monaco editor instance type — loaded from CDN at runtime, no static types available
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type MonacoEditor = any;
+
 interface Workspace {
   name: string;
   files: string[];
@@ -77,7 +81,7 @@ function FileCompareOverlay({ left, right, onClose, theme, fontSize }: { left: s
     ]).then(([l, r]) => {
       setLeftContent(l.content || '');
       setRightContent(r.content || '');
-    }).catch(() => {}).finally(() => setLoading(false));
+    }).catch((err) => console.warn('File compare fetch failed:', err)).finally(() => setLoading(false));
   }, [left, right]);
 
   return (
@@ -158,7 +162,7 @@ function AppInner() {
   });
   const [compareFiles, setCompareFiles] = useState<{ left: string; right: string } | null>(null);
   const [diagnostics, setDiagnostics] = useState<Array<{ file: string; line: number; message: string; severity: string }>>([]);
-  const editorRef = useRef<any>(null);
+  const editorRef = useRef<MonacoEditor>(null);
   const isMobile = useIsMobile();
   const { toast } = useToast();
   const [mountedTabs, setMountedTabs] = useState<Set<string>>(() => new Set(['terminal']));
@@ -366,12 +370,12 @@ function AppInner() {
   // Collect Monaco diagnostics periodically
   useEffect(() => {
     const interval = setInterval(() => {
-      const monaco = (window as any).monaco;
+      const monaco = (window as unknown as Record<string, MonacoEditor>).monaco;
       if (!monaco) return;
       const markers = monaco.editor.getModelMarkers({});
       const problems = markers
-        .filter((m: any) => m.severity >= 4) // warning & error
-        .map((m: any) => ({
+        .filter((m: { severity: number }) => m.severity >= 4) // warning & error
+        .map((m: { resource?: { path: string }; startLineNumber: number; message: string; severity: number }) => ({
           file: m.resource?.path || '',
           line: m.startLineNumber,
           message: m.message,

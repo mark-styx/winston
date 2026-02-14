@@ -27,7 +27,7 @@ interface ChatProps {
   projectDir?: string;
   selectedFile?: string | null;
   onApplyCode?: (code: string, language: string) => void;
-  chatInputRef?: React.RefObject<HTMLTextAreaElement | null>;
+  chatInputRef?: React.RefObject<HTMLTextAreaElement>;
   onConnectionChange?: (connected: boolean) => void;
   initialInput?: string;
   onUiSync?: (data: Record<string, any>) => void;
@@ -182,7 +182,7 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
 
   // Fetch available agents, then restore selectedAgent from persisted state
   useEffect(() => {
-    let stateData: any = {};
+    let stateData: Record<string, unknown> = {};
     fetch('/api/state')
       .then((r) => r.ok ? r.json() : {})
       .then((data) => { stateData = data; })
@@ -192,8 +192,9 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
           .then((r) => r.json())
           .then((data: AgentInfo[]) => {
             setAgents(data);
-            if (stateData.selectedAgent && data.some((a) => a.id === stateData.selectedAgent)) {
-              setSelectedAgent(stateData.selectedAgent);
+            const savedAgent = stateData.selectedAgent as string | undefined;
+            if (savedAgent && data.some((a) => a.id === savedAgent)) {
+              setSelectedAgent(savedAgent);
             } else {
               const firstAvailable = data.find((a) => a.available);
               if (firstAvailable) setSelectedAgent(firstAvailable.id);
