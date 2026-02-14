@@ -30,7 +30,7 @@ export interface WinstonConfig {
 const defaults: WinstonConfig = {
   server: {
     port: 3000,
-    host: 'localhost',
+    host: '0.0.0.0',
   },
   llm: {
     baseUrl: 'http://localhost:11434/v1',
