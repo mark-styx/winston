@@ -2,8 +2,11 @@
   "name": "Winston",
   "short_name": "Winston",
   "description": "AI-powered coding assistant",
+  "id": "/",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
+  "orientation": "any",
   "background_color": "#1a1b26",
   "theme_color": "#16161e",
   "icons": [
