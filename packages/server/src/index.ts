@@ -5,20 +5,14 @@ import { startDaemon, stopDaemon, statusDaemon } from './daemon.js';
 
 const program = new Command();
 
-program
-  .name('winston')
-  .description('Local AI-powered development environment')
-  .version('0.1.0');
+program.name('winston').description('Local AI-powered development environment').version('0.1.0');
 
 async function runServer() {
   const config = loadConfig();
   await startServer(config);
 }
 
-program
-  .command('dev')
-  .description('Run Winston in foreground (development mode)')
-  .action(runServer);
+program.command('dev').description('Run Winston in foreground (development mode)').action(runServer);
 
 program
   .command('serve', { hidden: true })

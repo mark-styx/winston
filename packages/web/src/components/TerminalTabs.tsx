@@ -23,7 +23,15 @@ const FONT_SIZE_KEY = 'winston-terminal-font-size';
 const FONT_SIZE_MIN = 9;
 const FONT_SIZE_MAX = 20;
 
-export default function TerminalTabs({ projectDir, isMobile, activeTerminalTab: controlledTab, onActiveTabChange, isFullscreen, onToggleFullscreen, onSendToChat }: TerminalTabsProps) {
+export default function TerminalTabs({
+  projectDir,
+  isMobile,
+  activeTerminalTab: controlledTab,
+  onActiveTabChange,
+  isFullscreen,
+  onToggleFullscreen,
+  onSendToChat,
+}: TerminalTabsProps) {
   const [tabs, setTabs] = useState<TabInfo[]>([]);
   const [activeTab, setActiveTab] = useState('');
   const [error, setError] = useState('');
@@ -50,6 +58,10 @@ export default function TerminalTabs({ projectDir, isMobile, activeTerminalTab: 
   const [renamingTab, setRenamingTab] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
 
+  // Stable ref for controlled tab (used in effects without adding as dep)
+  const controlledTabRef = useRef(controlledTab);
+  controlledTabRef.current = controlledTab;
+
   // Swipe zone ref
   const swipeZoneRef = useRef<HTMLDivElement>(null);
 
@@ -58,13 +70,16 @@ export default function TerminalTabs({ projectDir, isMobile, activeTerminalTab: 
     if (controlledTab && controlledTab !== activeTab && tabs.some((t) => t.id === controlledTab)) {
       setActiveTab(controlledTab);
     }
-  }, [controlledTab, tabs]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [controlledTab, tabs, activeTab]);
 
   // Notify parent when active tab changes
-  const setActiveTabAndSync = useCallback((id: string) => {
-    setActiveTab(id);
-    onActiveTabChange?.(id);
-  }, [onActiveTabChange]);
+  const setActiveTabAndSync = useCallback(
+    (id: string) => {
+      setActiveTab(id);
+      onActiveTabChange?.(id);
+    },
+    [onActiveTabChange],
+  );
 
   // Fetch existing sessions on mount and when project changes
   useEffect(() => {
@@ -94,12 +109,17 @@ export default function TerminalTabs({ projectDir, isMobile, activeTerminalTab: 
 
         if (!cancelled) {
           setTabs(sessions);
-          const restoreId = controlledTab && sessions.some((s: TabInfo) => s.id === controlledTab) ? controlledTab : (sessions.length > 0 ? sessions[0].id : '');
+          const restoreId =
+            controlledTabRef.current && sessions.some((s: TabInfo) => s.id === controlledTabRef.current)
+              ? controlledTabRef.current
+              : sessions.length > 0
+                ? sessions[0].id
+                : '';
           setActiveTabAndSync(restoreId);
           setError('');
           loadedRef.current = true;
         }
-      } catch (err: any) {
+      } catch {
         if (cancelled) return;
         if (retryCount < 3) {
           retryTimerRef.current = setTimeout(() => loadTerminals(retryCount + 1), 2000);
@@ -134,64 +154,74 @@ export default function TerminalTabs({ projectDir, isMobile, activeTerminalTab: 
     }
   }, [setActiveTabAndSync]);
 
-  const closeTab = useCallback(async (id: string) => {
-    try {
-      await fetch(`/api/terminals/${encodeURIComponent(id)}`, { method: 'DELETE' });
-    } catch {
-      // ignore
-    }
-    delete termRefs.current[id];
+  const closeTab = useCallback(
+    async (id: string) => {
+      try {
+        await fetch(`/api/terminals/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      } catch {
+        // ignore
+      }
+      delete termRefs.current[id];
 
-    setTabs((prev) => {
-      const filtered = prev.filter((t) => t.id !== id);
+      setTabs((prev) => {
+        const filtered = prev.filter((t) => t.id !== id);
 
-      // Determine next active tab from the freshest state
-      setActiveTab((prevActive) => {
-        if (prevActive === id) {
-          const next = filtered.length > 0 ? filtered[0].id : '';
-          onActiveTabChange?.(next);
-          return next;
-        }
-        return prevActive;
-      });
-
-      return filtered;
-    });
-  }, [onActiveTabChange]);
-
-  // Restart a dead terminal — destroy old, create new with same slot
-  const restartTab = useCallback(async (id: string) => {
-    // Read tab name from latest state via updater to avoid stale closure
-    let tabName = 'Terminal';
-    setTabs((prev) => {
-      const found = prev.find((t) => t.id === id);
-      if (found) tabName = found.name;
-      return prev; // no mutation, just reading
-    });
-
-    try {
-      await fetch(`/api/terminals/${encodeURIComponent(id)}`, { method: 'DELETE' });
-    } catch { /* ignore */ }
-
-    try {
-      const resp = await fetch('/api/terminals', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: tabName }),
-      });
-      if (resp.ok) {
-        const newTab: TabInfo = await resp.json();
-        setTabs((prev) => prev.map((t) => t.id === id ? newTab : t));
+        // Determine next active tab from the freshest state
         setActiveTab((prevActive) => {
           if (prevActive === id) {
-            onActiveTabChange?.(newTab.id);
-            return newTab.id;
+            const next = filtered.length > 0 ? filtered[0].id : '';
+            onActiveTabChange?.(next);
+            return next;
           }
           return prevActive;
         });
+
+        return filtered;
+      });
+    },
+    [onActiveTabChange],
+  );
+
+  // Restart a dead terminal — destroy old, create new with same slot
+  const restartTab = useCallback(
+    async (id: string) => {
+      // Read tab name from latest state via updater to avoid stale closure
+      let tabName = 'Terminal';
+      setTabs((prev) => {
+        const found = prev.find((t) => t.id === id);
+        if (found) tabName = found.name;
+        return prev; // no mutation, just reading
+      });
+
+      try {
+        await fetch(`/api/terminals/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      } catch {
+        /* ignore */
       }
-    } catch { /* ignore */ }
-  }, [onActiveTabChange]);
+
+      try {
+        const resp = await fetch('/api/terminals', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: tabName }),
+        });
+        if (resp.ok) {
+          const newTab: TabInfo = await resp.json();
+          setTabs((prev) => prev.map((t) => (t.id === id ? newTab : t)));
+          setActiveTab((prevActive) => {
+            if (prevActive === id) {
+              onActiveTabChange?.(newTab.id);
+              return newTab.id;
+            }
+            return prevActive;
+          });
+        }
+      } catch {
+        /* ignore */
+      }
+    },
+    [onActiveTabChange],
+  );
 
   // If all tabs were closed, create a fresh one
   useEffect(() => {
@@ -212,61 +242,74 @@ export default function TerminalTabs({ projectDir, isMobile, activeTerminalTab: 
     }
   }, [tabs.length, setActiveTabAndSync]);
 
-  const startRename = useCallback((id: string) => {
-    const tab = tabs.find((t) => t.id === id);
-    if (!tab) return;
-    setRenamingTab(id);
-    setRenameValue(tab.name);
-  }, [tabs]);
+  const startRename = useCallback(
+    (id: string) => {
+      const tab = tabs.find((t) => t.id === id);
+      if (!tab) return;
+      setRenamingTab(id);
+      setRenameValue(tab.name);
+    },
+    [tabs],
+  );
 
-  const commitRename = useCallback((id: string) => {
-    const name = renameValue.trim();
-    if (name) {
-      setTabs((prev) => prev.map((t) => t.id === id ? { ...t, name } : t));
-      // Persist to server
-      fetch(`/api/terminals/${encodeURIComponent(id)}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name }),
-      }).catch(() => {});
-    }
-    setRenamingTab(null);
-  }, [renameValue]);
+  const commitRename = useCallback(
+    (id: string) => {
+      const name = renameValue.trim();
+      if (name) {
+        setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, name } : t)));
+        // Persist to server
+        fetch(`/api/terminals/${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name }),
+        }).catch(() => {});
+      }
+      setRenamingTab(null);
+    },
+    [renameValue],
+  );
 
   // Handle terminal death callback
   const handleTerminalDied = useCallback((sessionId: string) => {
-    setTabs((prev) => prev.map((t) => t.id === sessionId ? { ...t, alive: false } : t));
+    setTabs((prev) => prev.map((t) => (t.id === sessionId ? { ...t, alive: false } : t)));
   }, []);
 
   // Haptic feedback helper
   const haptic = useCallback((ms = 10) => {
-    try { navigator.vibrate?.(ms); } catch { /* no-op on iOS */ }
+    try {
+      navigator.vibrate?.(ms);
+    } catch {
+      /* no-op on iOS */
+    }
   }, []);
 
   // Send key with modifier handling
-  const sendKey = useCallback((data: string) => {
-    let finalData = data;
+  const sendKey = useCallback(
+    (data: string) => {
+      let finalData = data;
 
-    if (ctrlMode !== 'off') {
-      // Convert printable char to ctrl code
-      if (data.length === 1) {
-        const code = data.toLowerCase().charCodeAt(0);
-        if (code >= 97 && code <= 122) {
-          // a-z -> ctrl codes 1-26
-          finalData = String.fromCharCode(code - 96);
+      if (ctrlMode !== 'off') {
+        // Convert printable char to ctrl code
+        if (data.length === 1) {
+          const code = data.toLowerCase().charCodeAt(0);
+          if (code >= 97 && code <= 122) {
+            // a-z -> ctrl codes 1-26
+            finalData = String.fromCharCode(code - 96);
+          }
         }
+        if (ctrlMode === 'once') setCtrlMode('off');
       }
-      if (ctrlMode === 'once') setCtrlMode('off');
-    }
 
-    if (altMode !== 'off') {
-      finalData = '\x1b' + finalData;
-      if (altMode === 'once') setAltMode('off');
-    }
+      if (altMode !== 'off') {
+        finalData = '\x1b' + finalData;
+        if (altMode === 'once') setAltMode('off');
+      }
 
-    haptic();
-    termRefs.current[activeTab]?.writeInput(finalData);
-  }, [activeTab, ctrlMode, altMode, haptic]);
+      haptic();
+      termRefs.current[activeTab]?.writeInput(finalData);
+    },
+    [activeTab, ctrlMode, altMode, haptic],
+  );
 
   const clearTerminal = useCallback(() => {
     haptic();
@@ -318,26 +361,32 @@ export default function TerminalTabs({ projectDir, isMobile, activeTerminalTab: 
     }
   }, [activeTab, haptic]);
 
-  const handlePasteInput = useCallback((e: React.ClipboardEvent<HTMLInputElement>) => {
-    const text = e.clipboardData.getData('text');
-    if (text) termRefs.current[activeTab]?.writeInput(text);
-    e.preventDefault();
-    // Clear and blur
-    if (pasteInputRef.current) {
-      pasteInputRef.current.value = '';
-      pasteInputRef.current.blur();
-    }
-  }, [activeTab]);
+  const handlePasteInput = useCallback(
+    (e: React.ClipboardEvent<HTMLInputElement>) => {
+      const text = e.clipboardData.getData('text');
+      if (text) termRefs.current[activeTab]?.writeInput(text);
+      e.preventDefault();
+      // Clear and blur
+      if (pasteInputRef.current) {
+        pasteInputRef.current.value = '';
+        pasteInputRef.current.blur();
+      }
+    },
+    [activeTab],
+  );
 
   // Font size handlers
-  const changeFontSize = useCallback((delta: number) => {
-    haptic();
-    setFontSize((prev) => {
-      const next = Math.min(FONT_SIZE_MAX, Math.max(FONT_SIZE_MIN, prev + delta));
-      localStorage.setItem(FONT_SIZE_KEY, String(next));
-      return next;
-    });
-  }, [haptic]);
+  const changeFontSize = useCallback(
+    (delta: number) => {
+      haptic();
+      setFontSize((prev) => {
+        const next = Math.min(FONT_SIZE_MAX, Math.max(FONT_SIZE_MIN, prev + delta));
+        localStorage.setItem(FONT_SIZE_KEY, String(next));
+        return next;
+      });
+    },
+    [haptic],
+  );
 
   const handleFontSizeChange = useCallback((size: number) => {
     const clamped = Math.min(FONT_SIZE_MAX, Math.max(FONT_SIZE_MIN, size));
@@ -380,7 +429,11 @@ export default function TerminalTabs({ projectDir, isMobile, activeTerminalTab: 
           termRefs.current[activeTab]?.writeInput(arrow);
         }
         lastSentX += steps * SWIPE_STEP * (delta > 0 ? 1 : -1);
-        try { navigator.vibrate?.(5); } catch { /* */ }
+        try {
+          navigator.vibrate?.(5);
+        } catch {
+          /* */
+        }
       }
     };
 
@@ -415,27 +468,33 @@ export default function TerminalTabs({ projectDir, isMobile, activeTerminalTab: 
                 value={renameValue}
                 onChange={(e) => setRenameValue(e.target.value)}
                 onBlur={() => commitRename(tab.id)}
-                onKeyDown={(e) => { if (e.key === 'Enter') commitRename(tab.id); if (e.key === 'Escape') setRenamingTab(null); }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') commitRename(tab.id);
+                  if (e.key === 'Escape') setRenamingTab(null);
+                }}
                 onClick={(e) => e.stopPropagation()}
                 autoFocus
               />
             ) : (
               <span className="terminal-tab-name">{tab.name}</span>
             )}
-            {tab.alive === false && (
-              <span className="terminal-tab-dead-dot" title="Terminal exited" />
-            )}
+            {tab.alive === false && <span className="terminal-tab-dead-dot" title="Terminal exited" />}
             {tabs.length > 1 && (
               <button
                 className="terminal-tab-close"
-                onClick={(e) => { e.stopPropagation(); closeTab(tab.id); }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  closeTab(tab.id);
+                }}
               >
                 x
               </button>
             )}
           </div>
         ))}
-        <button className="terminal-tab-add" onClick={addTab} title="New terminal">+</button>
+        <button className="terminal-tab-add" onClick={addTab} title="New terminal">
+          +
+        </button>
         {onSendToChat && (
           <button
             className="terminal-send-to-chat"
@@ -473,8 +532,22 @@ export default function TerminalTabs({ projectDir, isMobile, activeTerminalTab: 
             </button>
 
             {/* Ctrl+C / Ctrl+D shortcuts */}
-            <button onClick={() => { haptic(); termRefs.current[activeTab]?.writeInput('\x03'); }}>^C</button>
-            <button onClick={() => { haptic(); termRefs.current[activeTab]?.writeInput('\x04'); }}>^D</button>
+            <button
+              onClick={() => {
+                haptic();
+                termRefs.current[activeTab]?.writeInput('\x03');
+              }}
+            >
+              ^C
+            </button>
+            <button
+              onClick={() => {
+                haptic();
+                termRefs.current[activeTab]?.writeInput('\x04');
+              }}
+            >
+              ^D
+            </button>
 
             <div className="action-bar-separator" />
 
@@ -553,7 +626,9 @@ export default function TerminalTabs({ projectDir, isMobile, activeTerminalTab: 
               </div>
             ) : (
               <Terminal
-                ref={(handle) => { termRefs.current[tab.id] = handle; }}
+                ref={(handle) => {
+                  termRefs.current[tab.id] = handle;
+                }}
                 sessionId={tab.id}
                 projectDir={projectDir}
                 isMobile={isMobile}

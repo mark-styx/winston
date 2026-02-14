@@ -56,9 +56,7 @@ export default function ChatMessage({ content, role, roleName, onApplyCode }: Ch
     return (
       <div className={`chat-message ${role}`}>
         <div className="chat-message-header">
-          <div className="chat-message-role">
-            {role === 'user' ? 'You' : 'Error'}
-          </div>
+          <div className="chat-message-role">{role === 'user' ? 'You' : 'Error'}</div>
         </div>
         <div className="chat-message-content">{content}</div>
       </div>
@@ -85,9 +83,7 @@ export default function ChatMessage({ content, role, roleName, onApplyCode }: Ch
                     <div className="code-block-header">
                       <span className="code-block-lang">{match[1]}</span>
                       <div className="code-block-actions">
-                        {onApplyCode && (
-                          <ApplyButton onClick={() => onApplyCode(codeString, match[1])} />
-                        )}
+                        {onApplyCode && <ApplyButton onClick={() => onApplyCode(codeString, match[1])} />}
                         <CopyButton text={codeString} />
                       </div>
                     </div>

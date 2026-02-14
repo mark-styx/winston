@@ -5,6 +5,11 @@ import type { WinstonConfig } from '../config.js';
 
 const execFileAsync = promisify(execFile);
 
+function errorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error) return err.message;
+  return fallback;
+}
+
 async function git(args: string[], cwd: string): Promise<string> {
   const { stdout } = await execFileAsync('git', args, { cwd, timeout: 10000, maxBuffer: 1024 * 1024 });
   return stdout;
@@ -12,7 +17,7 @@ async function git(args: string[], cwd: string): Promise<string> {
 
 export function registerGitApi(app: FastifyInstance, config: WinstonConfig) {
   // Check if directory is a git repo
-  app.get('/api/git/status', async (_req, reply) => {
+  app.get('/api/git/status', async () => {
     const cwd = config.project.directory;
     try {
       const statusOutput = await git(['status', '--porcelain'], cwd);
@@ -46,8 +51,8 @@ export function registerGitApi(app: FastifyInstance, config: WinstonConfig) {
     try {
       await git(['add', '--', ...files], cwd);
       return { success: true };
-    } catch (err: any) {
-      return reply.status(500).send({ error: err.message || 'git add failed' });
+    } catch (err: unknown) {
+      return reply.status(500).send({ error: errorMessage(err, 'git add failed') });
     }
   });
 
@@ -61,8 +66,8 @@ export function registerGitApi(app: FastifyInstance, config: WinstonConfig) {
     try {
       await git(['reset', 'HEAD', '--', ...files], cwd);
       return { success: true };
-    } catch (err: any) {
-      return reply.status(500).send({ error: err.message || 'git reset failed' });
+    } catch (err: unknown) {
+      return reply.status(500).send({ error: errorMessage(err, 'git reset failed') });
     }
   });
 
@@ -76,8 +81,8 @@ export function registerGitApi(app: FastifyInstance, config: WinstonConfig) {
     try {
       const output = await git(['commit', '-m', message], cwd);
       return { success: true, output: output.trim() };
-    } catch (err: any) {
-      return reply.status(500).send({ error: err.message || 'git commit failed' });
+    } catch (err: unknown) {
+      return reply.status(500).send({ error: errorMessage(err, 'git commit failed') });
     }
   });
 
@@ -102,15 +107,19 @@ export function registerGitApi(app: FastifyInstance, config: WinstonConfig) {
     try {
       const output = await git(['branch', '-a', '--format=%(refname:short)\t%(HEAD)\t%(upstream:short)'], cwd);
       const current = (await git(['branch', '--show-current'], cwd)).trim();
-      const branches = output.trim().split('\n').filter(Boolean).map((line) => {
-        const [name, head, upstream] = line.split('\t');
-        return {
-          name: name.trim(),
-          current: head.trim() === '*',
-          upstream: upstream?.trim() || null,
-          isRemote: name.startsWith('origin/'),
-        };
-      });
+      const branches = output
+        .trim()
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => {
+          const [name, head, upstream] = line.split('\t');
+          return {
+            name: name.trim(),
+            current: head.trim() === '*',
+            upstream: upstream?.trim() || null,
+            isRemote: name.startsWith('origin/'),
+          };
+        });
       return { branches, current };
     } catch {
       return { branches: [], current: '' };
@@ -125,8 +134,8 @@ export function registerGitApi(app: FastifyInstance, config: WinstonConfig) {
     try {
       await git(['checkout', branch], cwd);
       return { success: true };
-    } catch (err: any) {
-      return reply.status(500).send({ error: err.message || 'checkout failed' });
+    } catch (err: unknown) {
+      return reply.status(500).send({ error: errorMessage(err, 'checkout failed') });
     }
   });
 
@@ -140,8 +149,8 @@ export function registerGitApi(app: FastifyInstance, config: WinstonConfig) {
       if (startPoint) args.push(startPoint);
       await git(args, cwd);
       return { success: true };
-    } catch (err: any) {
-      return reply.status(500).send({ error: err.message || 'create branch failed' });
+    } catch (err: unknown) {
+      return reply.status(500).send({ error: errorMessage(err, 'create branch failed') });
     }
   });
 
@@ -153,8 +162,8 @@ export function registerGitApi(app: FastifyInstance, config: WinstonConfig) {
     try {
       await git(['branch', force ? '-D' : '-d', branch], cwd);
       return { success: true };
-    } catch (err: any) {
-      return reply.status(500).send({ error: err.message || 'delete branch failed' });
+    } catch (err: unknown) {
+      return reply.status(500).send({ error: errorMessage(err, 'delete branch failed') });
     }
   });
 
@@ -163,14 +172,15 @@ export function registerGitApi(app: FastifyInstance, config: WinstonConfig) {
     const cwd = config.project.directory;
     const limit = Math.min(parseInt(req.query.limit || '20', 10), 100);
     try {
-      const output = await git(
-        ['log', `--max-count=${limit}`, '--format=%H\t%h\t%s\t%an\t%ar'],
-        cwd,
-      );
-      const commits = output.trim().split('\n').filter(Boolean).map((line) => {
-        const [hash, short, message, author, date] = line.split('\t');
-        return { hash, short, message, author, date };
-      });
+      const output = await git(['log', `--max-count=${limit}`, '--format=%H\t%h\t%s\t%an\t%ar'], cwd);
+      const commits = output
+        .trim()
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => {
+          const [hash, short, message, author, date] = line.split('\t');
+          return { hash, short, message, author, date };
+        });
       return { commits };
     } catch {
       return { commits: [] };
@@ -185,8 +195,8 @@ export function registerGitApi(app: FastifyInstance, config: WinstonConfig) {
       if (req.body?.message) args.push('-m', req.body.message);
       await git(args, cwd);
       return { success: true };
-    } catch (err: any) {
-      return reply.status(500).send({ error: err.message || 'stash failed' });
+    } catch (err: unknown) {
+      return reply.status(500).send({ error: errorMessage(err, 'stash failed') });
     }
   });
 
@@ -196,8 +206,8 @@ export function registerGitApi(app: FastifyInstance, config: WinstonConfig) {
     try {
       await git(['stash', 'pop'], cwd);
       return { success: true };
-    } catch (err: any) {
-      return reply.status(500).send({ error: err.message || 'stash pop failed' });
+    } catch (err: unknown) {
+      return reply.status(500).send({ error: errorMessage(err, 'stash pop failed') });
     }
   });
 
@@ -239,8 +249,8 @@ export function registerGitApi(app: FastifyInstance, config: WinstonConfig) {
         i++;
       }
       return { lines };
-    } catch (err: any) {
-      return reply.status(500).send({ error: err.message || 'git blame failed' });
+    } catch (err: unknown) {
+      return reply.status(500).send({ error: errorMessage(err, 'git blame failed') });
     }
   });
 
@@ -250,8 +260,8 @@ export function registerGitApi(app: FastifyInstance, config: WinstonConfig) {
     try {
       const output = await git(['fetch', '--all', '--prune'], cwd);
       return { success: true, output: output.trim() };
-    } catch (err: any) {
-      return reply.status(500).send({ error: err.message || 'git fetch failed' });
+    } catch (err: unknown) {
+      return reply.status(500).send({ error: errorMessage(err, 'git fetch failed') });
     }
   });
 
@@ -261,8 +271,8 @@ export function registerGitApi(app: FastifyInstance, config: WinstonConfig) {
     try {
       const output = await git(['pull'], cwd);
       return { success: true, output: output.trim() };
-    } catch (err: any) {
-      return reply.status(500).send({ error: err.message || 'git pull failed' });
+    } catch (err: unknown) {
+      return reply.status(500).send({ error: errorMessage(err, 'git pull failed') });
     }
   });
 
@@ -281,8 +291,8 @@ export function registerGitApi(app: FastifyInstance, config: WinstonConfig) {
       }
       const output = await git(args, cwd);
       return { success: true, output: output.trim() };
-    } catch (err: any) {
-      return reply.status(500).send({ error: err.message || 'git push failed' });
+    } catch (err: unknown) {
+      return reply.status(500).send({ error: errorMessage(err, 'git push failed') });
     }
   });
 }

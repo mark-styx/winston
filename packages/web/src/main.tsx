@@ -6,7 +6,7 @@ import './styles/main.css';
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <App />
-  </React.StrictMode>
+  </React.StrictMode>,
 );
 
 // Register service worker for PWA support
@@ -17,8 +17,12 @@ if ('serviceWorker' in navigator) {
 }
 
 // Unlock AudioContext on first touch (iOS requires user gesture)
-document.addEventListener('touchstart', function unlock() {
-  const ctx = new AudioContext();
-  ctx.resume().then(() => ctx.close());
-  document.removeEventListener('touchstart', unlock);
-}, { once: true });
+document.addEventListener(
+  'touchstart',
+  function unlock() {
+    const ctx = new AudioContext();
+    ctx.resume().then(() => ctx.close());
+    document.removeEventListener('touchstart', unlock);
+  },
+  { once: true },
+);

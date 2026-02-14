@@ -68,7 +68,23 @@ export interface Bookmark {
   line: number;
 }
 
-export default function Editor({ filePath, openFiles = [], onOpenFilesChange, onFileSelect, onCursorChange, onSelectionChange, onSendToChat, onRevealInTree, theme, fontSize = 14, editorInstanceRef, onSplit, pinnedTabs = [], onPinnedTabsChange, isMobile }: EditorProps) {
+export default function Editor({
+  filePath,
+  openFiles = [],
+  onOpenFilesChange,
+  onFileSelect,
+  onCursorChange,
+  onSelectionChange,
+  onSendToChat,
+  onRevealInTree,
+  theme,
+  fontSize = 14,
+  editorInstanceRef,
+  onSplit,
+  pinnedTabs = [],
+  onPinnedTabsChange,
+  isMobile,
+}: EditorProps) {
   const [content, setContent] = useState<string>('');
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -80,19 +96,24 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [blameVisible, setBlameVisible] = useState(false);
   const [dragOverTab, setDragOverTab] = useState<string | null>(null);
-  const [breadcrumbDropdown, setBreadcrumbDropdown] = useState<{ segIdx: number; items: Array<{ name: string; path: string; type: string }> } | null>(null);
+  const [breadcrumbDropdown, setBreadcrumbDropdown] = useState<{
+    segIdx: number;
+    items: Array<{ name: string; path: string; type: string }>;
+  } | null>(null);
   const [tabScrollable, setTabScrollable] = useState(false);
   const [floatingToolbar, setFloatingToolbar] = useState<{ x: number; y: number; text: string } | null>(null);
   const tabBarRef = useRef<HTMLDivElement>(null);
   const [editorSettings, setEditorSettings] = useState(() => {
     const saved = localStorage.getItem('winston-editor-settings');
-    return saved ? JSON.parse(saved) : {
-      minimap: false,
-      bracketPairColorization: true,
-      renderWhitespace: 'none' as string,
-      guides: true,
-      stickyScroll: false,
-    };
+    return saved
+      ? JSON.parse(saved)
+      : {
+          minimap: false,
+          bracketPairColorization: true,
+          renderWhitespace: 'none' as string,
+          guides: true,
+          stickyScroll: false,
+        };
   });
   const contentRef = useRef<string>('');
   const savedContentRef = useRef<string>('');
@@ -141,7 +162,7 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
     }
     const editor = editorRef.current;
     fetch(`/api/git/blame?path=${encodeURIComponent(filePath)}`)
-      .then((r) => r.ok ? r.json() : { lines: [] })
+      .then((r) => (r.ok ? r.json() : { lines: [] }))
       .then((data) => {
         if (!data.lines || data.lines.length === 0) return;
         const monaco = (window as any).monaco;
@@ -166,7 +187,7 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
     if (!filePath || !editorRef.current) return;
     const editor = editorRef.current;
     fetch(`/api/git/diff?path=${encodeURIComponent(filePath)}`)
-      .then((r) => r.ok ? r.json() : { diff: '' })
+      .then((r) => (r.ok ? r.json() : { diff: '' }))
       .then((data) => {
         if (!data.diff) {
           if (gitChangeDecorationsRef.current) gitChangeDecorationsRef.current.clear();
@@ -287,10 +308,12 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
     clearTimeout(autoSaveTimerRef.current);
     autoSaveTimerRef.current = setTimeout(() => {
       if (filePath && contentRef.current !== savedContentRef.current) {
-        writeFile(filePath, contentRef.current).then(() => {
-          savedContentRef.current = contentRef.current;
-          setDirty(false);
-        }).catch(() => {});
+        writeFile(filePath, contentRef.current)
+          .then(() => {
+            savedContentRef.current = contentRef.current;
+            setDirty(false);
+          })
+          .catch(() => {});
       }
     }, 1500);
   }, [filePath, writeFile]);
@@ -312,44 +335,56 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
     return () => window.removeEventListener('keydown', handler);
   }, [save]);
 
-  const handleChange = useCallback((value: string | undefined) => {
-    contentRef.current = value || '';
-    const isDirty = contentRef.current !== savedContentRef.current;
-    setDirty(isDirty);
-    if (isDirty) scheduleAutoSave();
-  }, [scheduleAutoSave]);
+  const handleChange = useCallback(
+    (value: string | undefined) => {
+      contentRef.current = value || '';
+      const isDirty = contentRef.current !== savedContentRef.current;
+      setDirty(isDirty);
+      if (isDirty) scheduleAutoSave();
+    },
+    [scheduleAutoSave],
+  );
 
   const isPinned = useCallback((path: string) => pinnedTabs.includes(path), [pinnedTabs]);
 
-  const togglePin = useCallback((path: string) => {
-    if (!onPinnedTabsChange) return;
-    if (pinnedTabs.includes(path)) {
-      onPinnedTabsChange(pinnedTabs.filter((t) => t !== path));
-    } else {
-      onPinnedTabsChange([...pinnedTabs, path]);
-    }
-  }, [pinnedTabs, onPinnedTabsChange]);
+  const togglePin = useCallback(
+    (path: string) => {
+      if (!onPinnedTabsChange) return;
+      if (pinnedTabs.includes(path)) {
+        onPinnedTabsChange(pinnedTabs.filter((t) => t !== path));
+      } else {
+        onPinnedTabsChange([...pinnedTabs, path]);
+      }
+    },
+    [pinnedTabs, onPinnedTabsChange],
+  );
 
-  const closeTab = useCallback((path: string, e?: React.MouseEvent) => {
-    e?.stopPropagation();
-    if (!onOpenFilesChange) return;
-    if (isPinned(path)) return; // Don't close pinned tabs
-    const newFiles = openFiles.filter((f) => f !== path);
-    onOpenFilesChange(newFiles);
-    if (path === filePath && newFiles.length > 0 && onFileSelect) {
-      onFileSelect(newFiles[newFiles.length - 1]);
-    } else if (newFiles.length === 0 && onFileSelect) {
-      onFileSelect('');
-    }
-  }, [openFiles, onOpenFilesChange, onFileSelect, filePath, isPinned]);
+  const closeTab = useCallback(
+    (path: string, e?: React.MouseEvent) => {
+      e?.stopPropagation();
+      if (!onOpenFilesChange) return;
+      if (isPinned(path)) return; // Don't close pinned tabs
+      const newFiles = openFiles.filter((f) => f !== path);
+      onOpenFilesChange(newFiles);
+      if (path === filePath && newFiles.length > 0 && onFileSelect) {
+        onFileSelect(newFiles[newFiles.length - 1]);
+      } else if (newFiles.length === 0 && onFileSelect) {
+        onFileSelect('');
+      }
+    },
+    [openFiles, onOpenFilesChange, onFileSelect, filePath, isPinned],
+  );
 
-  const closeOtherTabs = useCallback((path: string) => {
-    if (!onOpenFilesChange) return;
-    // Keep pinned tabs + the specified tab
-    const keep = openFiles.filter((f) => f === path || isPinned(f));
-    onOpenFilesChange(keep);
-    onFileSelect?.(path);
-  }, [onOpenFilesChange, onFileSelect, openFiles, isPinned]);
+  const closeOtherTabs = useCallback(
+    (path: string) => {
+      if (!onOpenFilesChange) return;
+      // Keep pinned tabs + the specified tab
+      const keep = openFiles.filter((f) => f === path || isPinned(f));
+      onOpenFilesChange(keep);
+      onFileSelect?.(path);
+    },
+    [onOpenFilesChange, onFileSelect, openFiles, isPinned],
+  );
 
   const closeAllTabs = useCallback(() => {
     if (!onOpenFilesChange) return;
@@ -373,148 +408,125 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
 
   const monacoTheme = theme === 'github-light' ? 'vs' : 'vs-dark';
 
-  if (!filePath) {
-    return (
-      <div className="editor-empty">
-        <p>Select a file to edit</p>
-      </div>
-    );
-  }
-
-  // Image preview
-  if (isImageFile(filePath)) {
-    return (
-      <div className="editor-container">
-        <div className="editor-tab-bar">
-          {(openFiles.length > 0 ? openFiles : [filePath]).map((tab) => {
-            const name = tab.split('/').pop() || tab;
-            const isActive = tab === filePath;
-            return (
-              <div key={tab} className={`editor-tab ${isActive ? 'active' : ''}`} onClick={() => onFileSelect?.(tab)}>
-                {name}
-                {(openFiles.length > 0 ? openFiles : [filePath]).length > 1 && (
-                  <button className="editor-tab-close" onClick={(e) => closeTab(tab, e)}>x</button>
-                )}
-              </div>
-            );
-          })}
-        </div>
-        <div className="editor-image-preview">
-          <img src={`/api/files/raw?path=${encodeURIComponent(filePath)}`} alt={filePath.split('/').pop() || ''} />
-          <div className="editor-image-name">{filePath.split('/').pop()}</div>
-        </div>
-      </div>
-    );
-  }
-
-  const handleEditorMount = useCallback((editor: any) => {
-    editorRef.current = editor;
-    if (editorInstanceRef) editorInstanceRef.current = editor;
-    editor.onDidChangeCursorPosition((e: any) => {
-      onCursorChange?.(e.position.lineNumber, e.position.column);
-    });
-    editor.onDidChangeCursorSelection(() => {
-      const selections = editor.getSelections();
-      if (!selections || selections.length === 0) {
-        onSelectionChange?.(null);
-        return;
-      }
-      const model = editor.getModel();
-      if (!model) return;
-      let selectedChars = 0;
-      let selectedLines = 0;
-      for (const sel of selections) {
-        const text = model.getValueInRange(sel);
-        if (text.length > 0) {
-          selectedChars += text.length;
-          selectedLines += sel.endLineNumber - sel.startLineNumber + (sel.endColumn > 1 || sel.endLineNumber > sel.startLineNumber ? 1 : 0);
-        }
-      }
-      if (selectedChars === 0) {
-        onSelectionChange?.(selections.length > 1 ? { selections: selections.length, selectedChars: 0, selectedLines: 0 } : null);
-      } else {
-        onSelectionChange?.({ selections: selections.length, selectedChars, selectedLines });
-      }
-    });
-    // Floating toolbar on selection
-    editor.onMouseUp(() => {
-      const sel = editor.getSelection();
-      const model = editor.getModel();
-      if (!sel || !model || sel.isEmpty()) {
-        setFloatingToolbar(null);
-        return;
-      }
-      const text = model.getValueInRange(sel);
-      if (text.length < 2 || text.length > 5000) {
-        setFloatingToolbar(null);
-        return;
-      }
-      // Get pixel coordinates of the selection end
-      const pos = sel.getEndPosition();
-      const coords = editor.getScrolledVisiblePosition(pos);
-      const domNode = editor.getDomNode();
-      if (coords && domNode) {
-        const rect = domNode.getBoundingClientRect();
-        setFloatingToolbar({ x: rect.left + coords.left, y: rect.top + coords.top - 40, text });
-      }
-    });
-    editor.onDidChangeCursorSelection((e: any) => {
-      if (e.reason === 3) return; // explicit selection, keep toolbar
-      const sel = editor.getSelection();
-      if (!sel || sel.isEmpty()) setFloatingToolbar(null);
-    });
-
-    // Color preview decorations for CSS colors
-    const colorDecRef = { current: null as any };
-    const updateColorDecorations = () => {
-      const model = editor.getModel();
-      const monaco = (window as any).monaco;
-      if (!model || !monaco) return;
-      const text = model.getValue();
-      const colorRegex = /#([0-9a-fA-F]{3,8})\b|rgba?\(\s*\d+[\s,]+\d+[\s,]+\d+(?:[\s,/]+[\d.]+%?)?\s*\)|hsl\([^)]+\)/g;
-      const decorations: any[] = [];
-      let match;
-      while ((match = colorRegex.exec(text)) !== null) {
-        const pos = model.getPositionAt(match.index);
-        const endPos = model.getPositionAt(match.index + match[0].length);
-        decorations.push({
-          range: new monaco.Range(pos.lineNumber, pos.column, endPos.lineNumber, endPos.column),
-          options: {
-            before: {
-              content: '\u00A0\u00A0',
-              inlineClassName: 'color-preview-swatch',
-              inlineClassNameAffectsLetterSpacing: true,
-            },
-            beforeContentClassName: `color-preview-swatch-bg`,
-          },
-        });
-      }
-      if (colorDecRef.current) colorDecRef.current.clear();
-      colorDecRef.current = editor.createDecorationsCollection(decorations);
-      // Inject inline color styles via CSS custom properties on decoration elements
-      requestAnimationFrame(() => {
-        const elements = document.querySelectorAll('.color-preview-swatch');
-        const colorMatches = text.matchAll(/#([0-9a-fA-F]{3,8})\b|rgba?\(\s*\d+[\s,]+\d+[\s,]+\d+(?:[\s,/]+[\d.]+%?)?\s*\)|hsl\([^)]+\)/g);
-        const colors = [...colorMatches].map((m) => m[0]);
-        elements.forEach((el, idx) => {
-          if (colors[idx]) {
-            (el as HTMLElement).style.backgroundColor = colors[idx];
-          }
-        });
+  const handleEditorMount = useCallback(
+    (editor: any) => {
+      editorRef.current = editor;
+      if (editorInstanceRef) editorInstanceRef.current = editor;
+      editor.onDidChangeCursorPosition((e: any) => {
+        onCursorChange?.(e.position.lineNumber, e.position.column);
       });
-    };
-    editor.onDidChangeModelContent(updateColorDecorations);
-    setTimeout(updateColorDecorations, 500);
+      editor.onDidChangeCursorSelection(() => {
+        const selections = editor.getSelections();
+        if (!selections || selections.length === 0) {
+          onSelectionChange?.(null);
+          return;
+        }
+        const model = editor.getModel();
+        if (!model) return;
+        let selectedChars = 0;
+        let selectedLines = 0;
+        for (const sel of selections) {
+          const text = model.getValueInRange(sel);
+          if (text.length > 0) {
+            selectedChars += text.length;
+            selectedLines +=
+              sel.endLineNumber -
+              sel.startLineNumber +
+              (sel.endColumn > 1 || sel.endLineNumber > sel.startLineNumber ? 1 : 0);
+          }
+        }
+        if (selectedChars === 0) {
+          onSelectionChange?.(
+            selections.length > 1 ? { selections: selections.length, selectedChars: 0, selectedLines: 0 } : null,
+          );
+        } else {
+          onSelectionChange?.({ selections: selections.length, selectedChars, selectedLines });
+        }
+      });
+      // Floating toolbar on selection
+      editor.onMouseUp(() => {
+        const sel = editor.getSelection();
+        const model = editor.getModel();
+        if (!sel || !model || sel.isEmpty()) {
+          setFloatingToolbar(null);
+          return;
+        }
+        const text = model.getValueInRange(sel);
+        if (text.length < 2 || text.length > 5000) {
+          setFloatingToolbar(null);
+          return;
+        }
+        // Get pixel coordinates of the selection end
+        const pos = sel.getEndPosition();
+        const coords = editor.getScrolledVisiblePosition(pos);
+        const domNode = editor.getDomNode();
+        if (coords && domNode) {
+          const rect = domNode.getBoundingClientRect();
+          setFloatingToolbar({ x: rect.left + coords.left, y: rect.top + coords.top - 40, text });
+        }
+      });
+      editor.onDidChangeCursorSelection((e: any) => {
+        if (e.reason === 3) return; // explicit selection, keep toolbar
+        const sel = editor.getSelection();
+        if (!sel || sel.isEmpty()) setFloatingToolbar(null);
+      });
 
-    // Apply saved editor settings on mount
-    editor.updateOptions({
-      minimap: { enabled: editorSettings.minimap },
-      'bracketPairColorization.enabled': editorSettings.bracketPairColorization,
-      renderWhitespace: editorSettings.renderWhitespace,
-      guides: { indentation: editorSettings.guides, bracketPairs: editorSettings.guides },
-      stickyScroll: { enabled: editorSettings.stickyScroll },
-    });
-  }, [onCursorChange, onSelectionChange, editorInstanceRef, editorSettings]);
+      // Color preview decorations for CSS colors
+      const colorDecRef = { current: null as any };
+      const updateColorDecorations = () => {
+        const model = editor.getModel();
+        const monaco = (window as any).monaco;
+        if (!model || !monaco) return;
+        const text = model.getValue();
+        const colorRegex =
+          /#([0-9a-fA-F]{3,8})\b|rgba?\(\s*\d+[\s,]+\d+[\s,]+\d+(?:[\s,/]+[\d.]+%?)?\s*\)|hsl\([^)]+\)/g;
+        const decorations: any[] = [];
+        let match;
+        while ((match = colorRegex.exec(text)) !== null) {
+          const pos = model.getPositionAt(match.index);
+          const endPos = model.getPositionAt(match.index + match[0].length);
+          decorations.push({
+            range: new monaco.Range(pos.lineNumber, pos.column, endPos.lineNumber, endPos.column),
+            options: {
+              before: {
+                content: '\u00A0\u00A0',
+                inlineClassName: 'color-preview-swatch',
+                inlineClassNameAffectsLetterSpacing: true,
+              },
+              beforeContentClassName: `color-preview-swatch-bg`,
+            },
+          });
+        }
+        if (colorDecRef.current) colorDecRef.current.clear();
+        colorDecRef.current = editor.createDecorationsCollection(decorations);
+        // Inject inline color styles via CSS custom properties on decoration elements
+        requestAnimationFrame(() => {
+          const elements = document.querySelectorAll('.color-preview-swatch');
+          const colorMatches = text.matchAll(
+            /#([0-9a-fA-F]{3,8})\b|rgba?\(\s*\d+[\s,]+\d+[\s,]+\d+(?:[\s,/]+[\d.]+%?)?\s*\)|hsl\([^)]+\)/g,
+          );
+          const colors = [...colorMatches].map((m) => m[0]);
+          elements.forEach((el, idx) => {
+            if (colors[idx]) {
+              (el as HTMLElement).style.backgroundColor = colors[idx];
+            }
+          });
+        });
+      };
+      editor.onDidChangeModelContent(updateColorDecorations);
+      setTimeout(updateColorDecorations, 500);
+
+      // Apply saved editor settings on mount
+      editor.updateOptions({
+        minimap: { enabled: editorSettings.minimap },
+        'bracketPairColorization.enabled': editorSettings.bracketPairColorization,
+        renderWhitespace: editorSettings.renderWhitespace,
+        guides: { indentation: editorSettings.guides, bracketPairs: editorSettings.guides },
+        stickyScroll: { enabled: editorSettings.stickyScroll },
+      });
+    },
+    [onCursorChange, onSelectionChange, editorInstanceRef, editorSettings],
+  );
 
   // Update word wrap and font size in existing editor instance
   useEffect(() => {
@@ -522,7 +534,7 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
   }, [wordWrap, fontSize]);
 
   // Sort tabs: pinned first, then unpinned
-  const rawTabs = openFiles.length > 0 ? openFiles : [filePath];
+  const rawTabs = openFiles.length > 0 ? openFiles : filePath ? [filePath] : [];
   const tabs = [...rawTabs].sort((a, b) => {
     const ap = isPinned(a) ? 0 : 1;
     const bp = isPinned(b) ? 0 : 1;
@@ -545,19 +557,22 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
   }, []);
 
   // Breadcrumb click to show sibling files
-  const handleBreadcrumbClick = useCallback((segIdx: number) => {
-    if (!filePath) return;
-    const parts = filePath.split('/').filter(Boolean);
-    const dirPath = '/' + parts.slice(0, segIdx + 1).join('/');
-    // If clicking the file segment itself, do nothing
-    if (segIdx === parts.length - 1) return;
-    fetch(`/api/files?path=${encodeURIComponent(dirPath)}`)
-      .then((r) => r.ok ? r.json() : { entries: [] })
-      .then((data: { entries: Array<{ name: string; path: string; type: string }> }) => {
-        setBreadcrumbDropdown({ segIdx, items: (data.entries || []).filter((f) => f.type === 'file').slice(0, 20) });
-      })
-      .catch(() => {});
-  }, [filePath]);
+  const handleBreadcrumbClick = useCallback(
+    (segIdx: number) => {
+      if (!filePath) return;
+      const parts = filePath.split('/').filter(Boolean);
+      const dirPath = '/' + parts.slice(0, segIdx + 1).join('/');
+      // If clicking the file segment itself, do nothing
+      if (segIdx === parts.length - 1) return;
+      fetch(`/api/files?path=${encodeURIComponent(dirPath)}`)
+        .then((r) => (r.ok ? r.json() : { entries: [] }))
+        .then((data: { entries: Array<{ name: string; path: string; type: string }> }) => {
+          setBreadcrumbDropdown({ segIdx, items: (data.entries || []).filter((f) => f.type === 'file').slice(0, 20) });
+        })
+        .catch(() => {});
+    },
+    [filePath],
+  );
 
   // Close breadcrumb dropdown on outside click
   useEffect(() => {
@@ -568,163 +583,257 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
   }, [breadcrumbDropdown]);
 
   // Insert character at cursor position in mobile textarea
-  const insertAtCursor = useCallback((char: string) => {
-    const ta = mobileTextareaRef.current;
-    if (!ta) return;
-    const start = ta.selectionStart;
-    const end = ta.selectionEnd;
-    const val = contentRef.current;
-    const newContent = val.slice(0, start) + char + val.slice(end);
-    contentRef.current = newContent;
-    setContent(newContent);
-    setDirty(newContent !== savedContentRef.current);
-    if (newContent !== savedContentRef.current) scheduleAutoSave();
-    requestAnimationFrame(() => {
-      ta.selectionStart = ta.selectionEnd = start + char.length;
-    });
-  }, [scheduleAutoSave]);
+  const insertAtCursor = useCallback(
+    (char: string) => {
+      const ta = mobileTextareaRef.current;
+      if (!ta) return;
+      const start = ta.selectionStart;
+      const end = ta.selectionEnd;
+      const val = contentRef.current;
+      const newContent = val.slice(0, start) + char + val.slice(end);
+      contentRef.current = newContent;
+      setContent(newContent);
+      setDirty(newContent !== savedContentRef.current);
+      if (newContent !== savedContentRef.current) scheduleAutoSave();
+      requestAnimationFrame(() => {
+        ta.selectionStart = ta.selectionEnd = start + char.length;
+      });
+    },
+    [scheduleAutoSave],
+  );
 
   // Breadcrumb segments from file path
-  const segments = filePath.split('/').filter(Boolean);
+  const segments = filePath ? filePath.split('/').filter(Boolean) : [];
+
+  if (!filePath) {
+    return (
+      <div className="editor-empty">
+        <p>Select a file to edit</p>
+      </div>
+    );
+  }
+
+  // Image preview
+  if (isImageFile(filePath)) {
+    return (
+      <div className="editor-container">
+        <div className="editor-tab-bar">
+          {(openFiles.length > 0 ? openFiles : [filePath]).map((tab) => {
+            const name = tab.split('/').pop() || tab;
+            const isActive = tab === filePath;
+            return (
+              <div key={tab} className={`editor-tab ${isActive ? 'active' : ''}`} onClick={() => onFileSelect?.(tab)}>
+                {name}
+                {(openFiles.length > 0 ? openFiles : [filePath]).length > 1 && (
+                  <button className="editor-tab-close" onClick={(e) => closeTab(tab, e)}>
+                    x
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        <div className="editor-image-preview">
+          <img src={`/api/files/raw?path=${encodeURIComponent(filePath)}`} alt={filePath.split('/').pop() || ''} />
+          <div className="editor-image-name">{filePath.split('/').pop()}</div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="editor-container">
       <div className="editor-tab-bar-wrapper">
-        {tabScrollable && <button className="editor-tab-scroll-btn left" onClick={() => scrollTabs('left')}>&lsaquo;</button>}
-      <div className="editor-tab-bar" ref={tabBarRef}>
-        {tabs.map((tab) => {
-          const name = tab.split('/').pop() || tab;
-          const isActive = tab === filePath;
-          const pinned = isPinned(tab);
-          return (
-            <div
-              key={tab}
-              className={`editor-tab ${isActive ? 'active' : ''} ${pinned ? 'pinned' : ''} ${dragOverTab === tab ? 'drag-over' : ''}`}
-              onClick={() => onFileSelect?.(tab)}
-              onContextMenu={(e) => { e.preventDefault(); setTabMenu({ x: e.clientX, y: e.clientY, tab }); }}
-              draggable
-              onDragStart={(e) => { e.dataTransfer.setData('text/plain', tab); e.dataTransfer.effectAllowed = 'move'; }}
-              onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setDragOverTab(tab); }}
-              onDragLeave={() => setDragOverTab(null)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setDragOverTab(null);
-                const fromTab = e.dataTransfer.getData('text/plain');
-                if (fromTab && fromTab !== tab && onOpenFilesChange) {
-                  const newFiles = [...openFiles];
-                  const fromIdx = newFiles.indexOf(fromTab);
-                  const toIdx = newFiles.indexOf(tab);
-                  if (fromIdx >= 0 && toIdx >= 0) {
-                    newFiles.splice(fromIdx, 1);
-                    newFiles.splice(toIdx, 0, fromTab);
-                    onOpenFilesChange(newFiles);
+        {tabScrollable && (
+          <button className="editor-tab-scroll-btn left" onClick={() => scrollTabs('left')}>
+            &lsaquo;
+          </button>
+        )}
+        <div className="editor-tab-bar" ref={tabBarRef}>
+          {tabs.map((tab) => {
+            const name = tab.split('/').pop() || tab;
+            const isActive = tab === filePath;
+            const pinned = isPinned(tab);
+            return (
+              <div
+                key={tab}
+                className={`editor-tab ${isActive ? 'active' : ''} ${pinned ? 'pinned' : ''} ${dragOverTab === tab ? 'drag-over' : ''}`}
+                onClick={() => onFileSelect?.(tab)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setTabMenu({ x: e.clientX, y: e.clientY, tab });
+                }}
+                draggable
+                onDragStart={(e) => {
+                  e.dataTransfer.setData('text/plain', tab);
+                  e.dataTransfer.effectAllowed = 'move';
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  setDragOverTab(tab);
+                }}
+                onDragLeave={() => setDragOverTab(null)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragOverTab(null);
+                  const fromTab = e.dataTransfer.getData('text/plain');
+                  if (fromTab && fromTab !== tab && onOpenFilesChange) {
+                    const newFiles = [...openFiles];
+                    const fromIdx = newFiles.indexOf(fromTab);
+                    const toIdx = newFiles.indexOf(tab);
+                    if (fromIdx >= 0 && toIdx >= 0) {
+                      newFiles.splice(fromIdx, 1);
+                      newFiles.splice(toIdx, 0, fromTab);
+                      onOpenFilesChange(newFiles);
+                    }
                   }
-                }
-              }}
-            >
-              {pinned && <span className="editor-tab-pin">*</span>}
-              {name}
-              {isActive && dirty && <span className="editor-dirty-dot" />}
-              {!pinned && tabs.length > 1 && (
-                <button
-                  className="editor-tab-close"
-                  onClick={(e) => closeTab(tab, e)}
-                >
-                  x
-                </button>
-              )}
-            </div>
-          );
-        })}
-        {saving && <span className="editor-saving">Saving...</span>}
-        <div className="editor-toolbar-right">
-          {isMobile && dirty && (
-            <button className="editor-save-btn" onMouseDown={(e) => { e.preventDefault(); save(); }}>
-              Save
-            </button>
-          )}
-          {filePath.endsWith('.md') && (
-            <button
-              className={`editor-wrap-btn ${mdPreview ? 'active' : ''}`}
-              onClick={() => setMdPreview((v) => !v)}
-              title={mdPreview ? 'Hide preview' : 'Show preview'}
-            >
-              Preview
-            </button>
-          )}
-          {!isMobile && (
-            <button
-              className={`editor-wrap-btn ${wordWrap ? 'active' : ''}`}
-              onClick={() => setWordWrap((v) => !v)}
-              title={wordWrap ? 'Word wrap ON' : 'Word wrap OFF'}
-            >
-              Wrap
-            </button>
-          )}
-          {!isMobile && (
-            <>
-              <button
-                className={`editor-wrap-btn ${blameVisible ? 'active' : ''}`}
-                onClick={() => setBlameVisible((v) => !v)}
-                title={blameVisible ? 'Hide blame' : 'Show blame'}
+                }}
               >
-                Blame
-              </button>
-              <button
-                className="editor-wrap-btn"
-                onClick={toggleBookmark}
-                title="Toggle bookmark (Cmd+F2)"
-              >
-                Bookmark
-              </button>
-              {onSplit && (
-                <button className="editor-wrap-btn" onClick={onSplit} title="Split editor right">
-                  Split
-                </button>
-              )}
-              <div style={{ position: 'relative' }}>
-                <button
-                  className={`editor-wrap-btn ${settingsOpen ? 'active' : ''}`}
-                  onClick={(e) => { e.stopPropagation(); setSettingsOpen((v) => !v); }}
-                  title="Editor settings"
-                >
-                  Settings
-                </button>
-                {settingsOpen && (
-                  <div className="editor-settings-popover" ref={settingsRef}>
-                    <div className="editor-settings-title">Editor Settings</div>
-                    <label className="editor-settings-toggle">
-                      <input type="checkbox" checked={editorSettings.minimap} onChange={(e) => setEditorSettings((s: typeof editorSettings) => ({ ...s, minimap: e.target.checked }))} />
-                      Minimap
-                    </label>
-                    <label className="editor-settings-toggle">
-                      <input type="checkbox" checked={editorSettings.bracketPairColorization} onChange={(e) => setEditorSettings((s: typeof editorSettings) => ({ ...s, bracketPairColorization: e.target.checked }))} />
-                      Bracket Pair Colors
-                    </label>
-                    <label className="editor-settings-toggle">
-                      <input type="checkbox" checked={editorSettings.guides} onChange={(e) => setEditorSettings((s: typeof editorSettings) => ({ ...s, guides: e.target.checked }))} />
-                      Indent Guides
-                    </label>
-                    <label className="editor-settings-toggle">
-                      <input type="checkbox" checked={editorSettings.stickyScroll} onChange={(e) => setEditorSettings((s: typeof editorSettings) => ({ ...s, stickyScroll: e.target.checked }))} />
-                      Sticky Scroll
-                    </label>
-                    <label className="editor-settings-toggle">
-                      <span>Whitespace</span>
-                      <select value={editorSettings.renderWhitespace} onChange={(e) => setEditorSettings((s: typeof editorSettings) => ({ ...s, renderWhitespace: e.target.value }))}>
-                        <option value="none">None</option>
-                        <option value="boundary">Boundary</option>
-                        <option value="all">All</option>
-                      </select>
-                    </label>
-                  </div>
+                {pinned && <span className="editor-tab-pin">*</span>}
+                {name}
+                {isActive && dirty && <span className="editor-dirty-dot" />}
+                {!pinned && tabs.length > 1 && (
+                  <button className="editor-tab-close" onClick={(e) => closeTab(tab, e)}>
+                    x
+                  </button>
                 )}
               </div>
-            </>
-          )}
+            );
+          })}
+          {saving && <span className="editor-saving">Saving...</span>}
+          <div className="editor-toolbar-right">
+            {isMobile && dirty && (
+              <button
+                className="editor-save-btn"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  save();
+                }}
+              >
+                Save
+              </button>
+            )}
+            {filePath.endsWith('.md') && (
+              <button
+                className={`editor-wrap-btn ${mdPreview ? 'active' : ''}`}
+                onClick={() => setMdPreview((v) => !v)}
+                title={mdPreview ? 'Hide preview' : 'Show preview'}
+              >
+                Preview
+              </button>
+            )}
+            {!isMobile && (
+              <button
+                className={`editor-wrap-btn ${wordWrap ? 'active' : ''}`}
+                onClick={() => setWordWrap((v) => !v)}
+                title={wordWrap ? 'Word wrap ON' : 'Word wrap OFF'}
+              >
+                Wrap
+              </button>
+            )}
+            {!isMobile && (
+              <>
+                <button
+                  className={`editor-wrap-btn ${blameVisible ? 'active' : ''}`}
+                  onClick={() => setBlameVisible((v) => !v)}
+                  title={blameVisible ? 'Hide blame' : 'Show blame'}
+                >
+                  Blame
+                </button>
+                <button className="editor-wrap-btn" onClick={toggleBookmark} title="Toggle bookmark (Cmd+F2)">
+                  Bookmark
+                </button>
+                {onSplit && (
+                  <button className="editor-wrap-btn" onClick={onSplit} title="Split editor right">
+                    Split
+                  </button>
+                )}
+                <div style={{ position: 'relative' }}>
+                  <button
+                    className={`editor-wrap-btn ${settingsOpen ? 'active' : ''}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSettingsOpen((v) => !v);
+                    }}
+                    title="Editor settings"
+                  >
+                    Settings
+                  </button>
+                  {settingsOpen && (
+                    <div className="editor-settings-popover" ref={settingsRef}>
+                      <div className="editor-settings-title">Editor Settings</div>
+                      <label className="editor-settings-toggle">
+                        <input
+                          type="checkbox"
+                          checked={editorSettings.minimap}
+                          onChange={(e) =>
+                            setEditorSettings((s: typeof editorSettings) => ({ ...s, minimap: e.target.checked }))
+                          }
+                        />
+                        Minimap
+                      </label>
+                      <label className="editor-settings-toggle">
+                        <input
+                          type="checkbox"
+                          checked={editorSettings.bracketPairColorization}
+                          onChange={(e) =>
+                            setEditorSettings((s: typeof editorSettings) => ({
+                              ...s,
+                              bracketPairColorization: e.target.checked,
+                            }))
+                          }
+                        />
+                        Bracket Pair Colors
+                      </label>
+                      <label className="editor-settings-toggle">
+                        <input
+                          type="checkbox"
+                          checked={editorSettings.guides}
+                          onChange={(e) =>
+                            setEditorSettings((s: typeof editorSettings) => ({ ...s, guides: e.target.checked }))
+                          }
+                        />
+                        Indent Guides
+                      </label>
+                      <label className="editor-settings-toggle">
+                        <input
+                          type="checkbox"
+                          checked={editorSettings.stickyScroll}
+                          onChange={(e) =>
+                            setEditorSettings((s: typeof editorSettings) => ({ ...s, stickyScroll: e.target.checked }))
+                          }
+                        />
+                        Sticky Scroll
+                      </label>
+                      <label className="editor-settings-toggle">
+                        <span>Whitespace</span>
+                        <select
+                          value={editorSettings.renderWhitespace}
+                          onChange={(e) =>
+                            setEditorSettings((s: typeof editorSettings) => ({
+                              ...s,
+                              renderWhitespace: e.target.value,
+                            }))
+                          }
+                        >
+                          <option value="none">None</option>
+                          <option value="boundary">Boundary</option>
+                          <option value="all">All</option>
+                        </select>
+                      </label>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
         </div>
-      </div>
-        {tabScrollable && <button className="editor-tab-scroll-btn right" onClick={() => scrollTabs('right')}>&rsaquo;</button>}
+        {tabScrollable && (
+          <button className="editor-tab-scroll-btn right" onClick={() => scrollTabs('right')}>
+            &rsaquo;
+          </button>
+        )}
       </div>
       <div className="editor-breadcrumb">
         {segments.map((seg, i) => (
@@ -743,7 +852,10 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
                   <div
                     key={item.path}
                     className={`breadcrumb-dropdown-item ${item.path === filePath ? 'active' : ''}`}
-                    onClick={() => { onFileSelect?.(item.path); setBreadcrumbDropdown(null); }}
+                    onClick={() => {
+                      onFileSelect?.(item.path);
+                      setBreadcrumbDropdown(null);
+                    }}
                   >
                     {item.name}
                   </div>
@@ -755,25 +867,34 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
       </div>
       {isMobile && textareaFocused && (
         <div className="editor-keyboard-toolbar">
-          {['Undo', 'Tab', '{', '}', '(', ')', '[', ']', ';', ':', '=', '"', "'", '/', '<', '>'].map(char => (
-            <button key={char} onMouseDown={e => {
-              e.preventDefault();
-              if (char === 'Undo') { document.execCommand('undo'); return; }
-              insertAtCursor(char === 'Tab' ? '\t' : char);
-            }}>
+          {['Undo', 'Tab', '{', '}', '(', ')', '[', ']', ';', ':', '=', '"', "'", '/', '<', '>'].map((char) => (
+            <button
+              key={char}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                if (char === 'Undo') {
+                  document.execCommand('undo');
+                  return;
+                }
+                insertAtCursor(char === 'Tab' ? '\t' : char);
+              }}
+            >
               {char}
             </button>
           ))}
         </div>
       )}
       <div className={`editor-content ${mdPreview ? 'with-preview' : ''}`}>
-        {(!mdPreview || !filePath.endsWith('.md')) && (
-          isMobile ? (
+        {(!mdPreview || !filePath.endsWith('.md')) &&
+          (isMobile ? (
             <textarea
               ref={mobileTextareaRef}
               className="editor-mobile-textarea"
               value={content}
-              onChange={(e) => { handleChange(e.target.value); setContent(e.target.value); }}
+              onChange={(e) => {
+                handleChange(e.target.value);
+                setContent(e.target.value);
+              }}
               onFocus={() => setTextareaFocused(true)}
               onBlur={() => setTextareaFocused(false)}
               spellCheck={false}
@@ -804,8 +925,7 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
                 }}
               />
             </Suspense>
-          )
-        )}
+          ))}
         {mdPreview && filePath.endsWith('.md') && (
           <div className="editor-md-preview markdown-body">
             <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown>
@@ -815,45 +935,130 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
       {tabMenu && (
         <div className="editor-tab-menu" style={{ top: tabMenu.y, left: tabMenu.x }}>
           {onPinnedTabsChange && (
-            <div className="editor-tab-menu-item" onClick={() => { togglePin(tabMenu.tab); setTabMenu(null); }}>
+            <div
+              className="editor-tab-menu-item"
+              onClick={() => {
+                togglePin(tabMenu.tab);
+                setTabMenu(null);
+              }}
+            >
               {isPinned(tabMenu.tab) ? 'Unpin Tab' : 'Pin Tab'}
             </div>
           )}
-          <div className="editor-tab-menu-item" onClick={() => { closeTab(tabMenu.tab); setTabMenu(null); }}>Close</div>
-          <div className="editor-tab-menu-item" onClick={() => { closeOtherTabs(tabMenu.tab); setTabMenu(null); }}>Close Others</div>
-          <div className="editor-tab-menu-item" onClick={() => {
-            if (!onOpenFilesChange) return;
-            const idx = openFiles.indexOf(tabMenu.tab);
-            const keep = openFiles.filter((f, i) => i <= idx || isPinned(f));
-            onOpenFilesChange(keep);
-            setTabMenu(null);
-          }}>Close to the Right</div>
-          <div className="editor-tab-menu-item" onClick={() => { closeAllTabs(); setTabMenu(null); }}>Close All</div>
+          <div
+            className="editor-tab-menu-item"
+            onClick={() => {
+              closeTab(tabMenu.tab);
+              setTabMenu(null);
+            }}
+          >
+            Close
+          </div>
+          <div
+            className="editor-tab-menu-item"
+            onClick={() => {
+              closeOtherTabs(tabMenu.tab);
+              setTabMenu(null);
+            }}
+          >
+            Close Others
+          </div>
+          <div
+            className="editor-tab-menu-item"
+            onClick={() => {
+              if (!onOpenFilesChange) return;
+              const idx = openFiles.indexOf(tabMenu.tab);
+              const keep = openFiles.filter((f, i) => i <= idx || isPinned(f));
+              onOpenFilesChange(keep);
+              setTabMenu(null);
+            }}
+          >
+            Close to the Right
+          </div>
+          <div
+            className="editor-tab-menu-item"
+            onClick={() => {
+              closeAllTabs();
+              setTabMenu(null);
+            }}
+          >
+            Close All
+          </div>
           <div className="editor-tab-menu-sep" />
-          <div className="editor-tab-menu-item" onClick={() => { navigator.clipboard.writeText(tabMenu.tab); setTabMenu(null); }}>Copy Path</div>
+          <div
+            className="editor-tab-menu-item"
+            onClick={() => {
+              navigator.clipboard.writeText(tabMenu.tab);
+              setTabMenu(null);
+            }}
+          >
+            Copy Path
+          </div>
           {onRevealInTree && (
-            <div className="editor-tab-menu-item" onClick={() => { onRevealInTree(tabMenu.tab); setTabMenu(null); }}>Reveal in File Tree</div>
+            <div
+              className="editor-tab-menu-item"
+              onClick={() => {
+                onRevealInTree(tabMenu.tab);
+                setTabMenu(null);
+              }}
+            >
+              Reveal in File Tree
+            </div>
           )}
           {onSplit && (
-            <div className="editor-tab-menu-item" onClick={() => { onSplit(); setTabMenu(null); }}>Split Right</div>
+            <div
+              className="editor-tab-menu-item"
+              onClick={() => {
+                onSplit();
+                setTabMenu(null);
+              }}
+            >
+              Split Right
+            </div>
           )}
         </div>
       )}
       {floatingToolbar && (
         <div className="editor-floating-toolbar" style={{ top: floatingToolbar.y, left: floatingToolbar.x }}>
-          <button onClick={() => { navigator.clipboard.writeText(floatingToolbar.text); setFloatingToolbar(null); }}>Copy</button>
+          <button
+            onClick={() => {
+              navigator.clipboard.writeText(floatingToolbar.text);
+              setFloatingToolbar(null);
+            }}
+          >
+            Copy
+          </button>
           {onSendToChat && (
             <>
-              <button onClick={() => { onSendToChat(`Explain this code:\n\`\`\`\n${floatingToolbar.text}\n\`\`\``); setFloatingToolbar(null); }}>Ask AI</button>
-              <button onClick={() => { onSendToChat(`Refactor this code:\n\`\`\`\n${floatingToolbar.text}\n\`\`\``); setFloatingToolbar(null); }}>Refactor</button>
+              <button
+                onClick={() => {
+                  onSendToChat(`Explain this code:\n\`\`\`\n${floatingToolbar.text}\n\`\`\``);
+                  setFloatingToolbar(null);
+                }}
+              >
+                Ask AI
+              </button>
+              <button
+                onClick={() => {
+                  onSendToChat(`Refactor this code:\n\`\`\`\n${floatingToolbar.text}\n\`\`\``);
+                  setFloatingToolbar(null);
+                }}
+              >
+                Refactor
+              </button>
             </>
           )}
-          <button onClick={() => {
-            // Search for selected text in project
-            const query = encodeURIComponent(floatingToolbar.text.slice(0, 100));
-            window.dispatchEvent(new CustomEvent('winston-search', { detail: { query: floatingToolbar.text.slice(0, 100) } }));
-            setFloatingToolbar(null);
-          }}>Search</button>
+          <button
+            onClick={() => {
+              // Search for selected text in project
+              window.dispatchEvent(
+                new CustomEvent('winston-search', { detail: { query: floatingToolbar.text.slice(0, 100) } }),
+              );
+              setFloatingToolbar(null);
+            }}
+          >
+            Search
+          </button>
         </div>
       )}
     </div>

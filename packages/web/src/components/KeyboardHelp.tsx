@@ -21,9 +21,12 @@ const SHORTCUTS = [
 ];
 
 export default function KeyboardHelp({ open, onClose }: KeyboardHelpProps) {
-  const handleKeyDown = useCallback((e: KeyboardEvent) => {
-    if (e.key === 'Escape') onClose();
-  }, [onClose]);
+  const handleKeyDown = useCallback(
+    (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    },
+    [onClose],
+  );
 
   useEffect(() => {
     if (!open) return;

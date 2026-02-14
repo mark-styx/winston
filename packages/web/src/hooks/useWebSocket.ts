@@ -12,6 +12,7 @@ export function useWebSocket({ url, onMessage, onOpen, onClose, reconnect = true
   const wsRef = useRef<WebSocket | null>(null);
   const [connected, setConnected] = useState(false);
   const reconnectTimer = useRef<ReturnType<typeof setTimeout>>();
+  const connectRef = useRef<() => void>();
 
   const connect = useCallback(() => {
     if (wsRef.current?.readyState === WebSocket.OPEN) return;
@@ -34,7 +35,7 @@ export function useWebSocket({ url, onMessage, onOpen, onClose, reconnect = true
       wsRef.current = null;
 
       if (reconnect) {
-        reconnectTimer.current = setTimeout(connect, 2000);
+        reconnectTimer.current = setTimeout(() => connectRef.current?.(), 2000);
       }
     };
 
@@ -42,6 +43,11 @@ export function useWebSocket({ url, onMessage, onOpen, onClose, reconnect = true
       ws.close();
     };
   }, [url, onMessage, onOpen, onClose, reconnect]);
+
+  useEffect(() => {
+    // Keep ref in sync so reconnect always calls the latest connect
+    connectRef.current = connect;
+  }, [connect]);
 
   useEffect(() => {
     connect();

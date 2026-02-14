@@ -104,22 +104,14 @@ export class PtyManager {
   }
 
   /** Attach a WS to this PTY. Returns buffered output to replay into the client. */
-  attach(
-    sessionId: string,
-    onData: (data: string) => void,
-    onExit: (exitCode: number) => void,
-  ): string {
+  attach(sessionId: string, onData: (data: string) => void, onExit: (exitCode: number) => void): string {
     this.dataHandlers.get(sessionId)?.add(onData);
     this.exitHandlers.get(sessionId)?.add(onExit);
     return this.buffers.get(sessionId) || '';
   }
 
   /** Detach a specific WS handler — PTY stays alive, output keeps buffering. */
-  detach(
-    sessionId: string,
-    onData: (data: string) => void,
-    onExit: (exitCode: number) => void,
-  ): void {
+  detach(sessionId: string, onData: (data: string) => void, onExit: (exitCode: number) => void): void {
     this.dataHandlers.get(sessionId)?.delete(onData);
     this.exitHandlers.get(sessionId)?.delete(onExit);
   }

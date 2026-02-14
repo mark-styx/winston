@@ -32,46 +32,52 @@ export default function FolderPicker({ onSelect, onCancel }: FolderPickerProps) 
   const containerRef = useRef<HTMLDivElement>(null);
   const newFolderRef = useRef<HTMLInputElement>(null);
 
-  const fetchDirs = useCallback(async (dirPath?: string, hidden?: boolean) => {
-    setLoading(true);
-    setError('');
-    setHighlightIdx(-1);
-    const showH = hidden !== undefined ? hidden : showHidden;
-    try {
-      const params = new URLSearchParams();
-      if (dirPath) params.set('path', dirPath);
-      if (showH) params.set('showHidden', '1');
-      const qs = params.toString();
-      const r = await fetch(`/api/files/dirs${qs ? '?' + qs : ''}`);
-      if (!r.ok) {
-        const data = await r.json().catch(() => ({ error: 'Failed to read directory' }));
-        setError(data.error || 'Failed to read directory');
-        setLoading(false);
-        return;
+  const fetchDirs = useCallback(
+    async (dirPath?: string, hidden?: boolean) => {
+      setLoading(true);
+      setError('');
+      setHighlightIdx(-1);
+      const showH = hidden !== undefined ? hidden : showHidden;
+      try {
+        const params = new URLSearchParams();
+        if (dirPath) params.set('path', dirPath);
+        if (showH) params.set('showHidden', '1');
+        const qs = params.toString();
+        const r = await fetch(`/api/files/dirs${qs ? '?' + qs : ''}`);
+        if (!r.ok) {
+          const data = await r.json().catch(() => ({ error: 'Failed to read directory' }));
+          setError(data.error || 'Failed to read directory');
+          setLoading(false);
+          return;
+        }
+        const data = await r.json();
+        setCurrentPath(data.path);
+        setDirs(data.dirs);
+        setInputValue(data.path);
+        if (data.home) setHomedir(data.home);
+      } catch {
+        setError('Request failed');
       }
-      const data = await r.json();
-      setCurrentPath(data.path);
-      setDirs(data.dirs);
-      setInputValue(data.path);
-      if (data.home) setHomedir(data.home);
-    } catch {
-      setError('Request failed');
-    }
-    setLoading(false);
-  }, [showHidden]);
+      setLoading(false);
+    },
+    [showHidden],
+  );
 
   useEffect(() => {
     fetchDirs();
-  }, []);  // eslint-disable-line react-hooks/exhaustive-deps
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Focus container for keyboard nav
   useEffect(() => {
     containerRef.current?.focus();
   }, [loading]);
 
-  const navigateTo = useCallback((dirPath: string) => {
-    fetchDirs(dirPath);
-  }, [fetchDirs]);
+  const navigateTo = useCallback(
+    (dirPath: string) => {
+      fetchDirs(dirPath);
+    },
+    [fetchDirs],
+  );
 
   const goUp = useCallback(() => {
     if (currentPath === '/') return;
@@ -79,15 +85,18 @@ export default function FolderPicker({ onSelect, onCancel }: FolderPickerProps) 
     navigateTo(parent);
   }, [currentPath, navigateTo]);
 
-  const handleInputKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      const val = inputValue.trim();
-      if (val) fetchDirs(val);
-    } else if (e.key === 'Escape') {
-      onCancel();
-    }
-  }, [inputValue, fetchDirs, onCancel]);
+  const handleInputKeyDown = useCallback(
+    (e: React.KeyboardEvent) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const val = inputValue.trim();
+        if (val) fetchDirs(val);
+      } else if (e.key === 'Escape') {
+        onCancel();
+      }
+    },
+    [inputValue, fetchDirs, onCancel],
+  );
 
   const toggleHidden = useCallback(() => {
     const next = !showHidden;
@@ -95,29 +104,32 @@ export default function FolderPicker({ onSelect, onCancel }: FolderPickerProps) 
     fetchDirs(currentPath, next);
   }, [showHidden, fetchDirs, currentPath]);
 
-  const handleContainerKeyDown = useCallback((e: React.KeyboardEvent) => {
-    // Don't intercept if typing in an input
-    const tag = (e.target as HTMLElement).tagName;
-    if (tag === 'INPUT') return;
+  const handleContainerKeyDown = useCallback(
+    (e: React.KeyboardEvent) => {
+      // Don't intercept if typing in an input
+      const tag = (e.target as HTMLElement).tagName;
+      if (tag === 'INPUT') return;
 
-    if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      setHighlightIdx((prev) => Math.min(prev + 1, dirs.length - 1));
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      setHighlightIdx((prev) => Math.max(prev - 1, 0));
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      if (highlightIdx >= 0 && highlightIdx < dirs.length) {
-        navigateTo(dirs[highlightIdx].path);
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setHighlightIdx((prev) => Math.min(prev + 1, dirs.length - 1));
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setHighlightIdx((prev) => Math.max(prev - 1, 0));
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (highlightIdx >= 0 && highlightIdx < dirs.length) {
+          navigateTo(dirs[highlightIdx].path);
+        }
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        goUp();
+      } else if (e.key === 'Escape') {
+        onCancel();
       }
-    } else if (e.key === 'Backspace') {
-      e.preventDefault();
-      goUp();
-    } else if (e.key === 'Escape') {
-      onCancel();
-    }
-  }, [dirs, highlightIdx, navigateTo, goUp, onCancel]);
+    },
+    [dirs, highlightIdx, navigateTo, goUp, onCancel],
+  );
 
   // Scroll highlighted item into view
   useEffect(() => {
@@ -143,7 +155,9 @@ export default function FolderPicker({ onSelect, onCancel }: FolderPickerProps) 
         setNewFolderName('');
         navigateTo(fullPath);
       }
-    } catch { /* ignore */ }
+    } catch {
+      /* ignore */
+    }
   }, [newFolderName, currentPath, navigateTo]);
 
   useEffect(() => {
@@ -155,12 +169,7 @@ export default function FolderPicker({ onSelect, onCancel }: FolderPickerProps) 
   const segments = currentPath.split('/').filter(Boolean);
 
   return (
-    <div
-      className="folder-picker"
-      ref={containerRef}
-      tabIndex={-1}
-      onKeyDown={handleContainerKeyDown}
-    >
+    <div className="folder-picker" ref={containerRef} tabIndex={-1} onKeyDown={handleContainerKeyDown}>
       {/* Shortcut buttons */}
       <div className="folder-picker-shortcuts">
         {SHORTCUTS.map((s) => (
@@ -183,7 +192,9 @@ export default function FolderPicker({ onSelect, onCancel }: FolderPickerProps) 
 
       {/* Breadcrumb */}
       <div className="folder-picker-breadcrumb">
-        <span className="folder-picker-crumb" onClick={() => navigateTo('/')}>/</span>
+        <span className="folder-picker-crumb" onClick={() => navigateTo('/')}>
+          /
+        </span>
         {segments.map((seg, i) => {
           const segPath = '/' + segments.slice(0, i + 1).join('/');
           return (
@@ -195,9 +206,7 @@ export default function FolderPicker({ onSelect, onCancel }: FolderPickerProps) 
             </span>
           );
         })}
-        {!loading && dirs.length > 0 && (
-          <span className="folder-picker-count">{dirs.length}</span>
-        )}
+        {!loading && dirs.length > 0 && <span className="folder-picker-count">{dirs.length}</span>}
       </div>
 
       {/* Path input */}
@@ -227,16 +236,16 @@ export default function FolderPicker({ onSelect, onCancel }: FolderPickerProps) 
                 <span className="folder-picker-item-name folder-picker-muted">Parent directory</span>
               </div>
             )}
-            {dirs.length === 0 && (
-              <div className="folder-picker-empty">No subdirectories</div>
-            )}
+            {dirs.length === 0 && <div className="folder-picker-empty">No subdirectories</div>}
             {dirs.map((d, i) => (
               <div
                 key={d.path}
                 className={`folder-picker-item ${i === highlightIdx ? 'highlighted' : ''}`}
                 onClick={() => navigateTo(d.path)}
               >
-                <span className="folder-picker-item-icon">{d.name.startsWith('.') ? '\uD83D\uDCC2' : '\uD83D\uDCC1'}</span>
+                <span className="folder-picker-item-icon">
+                  {d.name.startsWith('.') ? '\uD83D\uDCC2' : '\uD83D\uDCC1'}
+                </span>
                 <span className="folder-picker-item-name">{d.name}</span>
               </div>
             ))}
@@ -255,25 +264,30 @@ export default function FolderPicker({ onSelect, onCancel }: FolderPickerProps) 
             onChange={(e) => setNewFolderName(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') handleNewFolder();
-              if (e.key === 'Escape') { setCreatingFolder(false); setNewFolderName(''); }
+              if (e.key === 'Escape') {
+                setCreatingFolder(false);
+                setNewFolderName('');
+              }
             }}
           />
-          <button className="folder-picker-new-folder-ok" onClick={handleNewFolder}>Create</button>
+          <button className="folder-picker-new-folder-ok" onClick={handleNewFolder}>
+            Create
+          </button>
         </div>
       )}
 
       {/* Actions */}
       <div className="folder-picker-actions">
-        <button
-          className="folder-picker-action-btn"
-          onClick={() => setCreatingFolder((v) => !v)}
-          title="New Folder"
-        >
+        <button className="folder-picker-action-btn" onClick={() => setCreatingFolder((v) => !v)} title="New Folder">
           + Folder
         </button>
         <div className="folder-picker-actions-right">
-          <button className="folder-picker-cancel" onClick={onCancel}>Cancel</button>
-          <button className="folder-picker-select" onClick={() => onSelect(currentPath)}>Select</button>
+          <button className="folder-picker-cancel" onClick={onCancel}>
+            Cancel
+          </button>
+          <button className="folder-picker-select" onClick={() => onSelect(currentPath)}>
+            Select
+          </button>
         </div>
       </div>
     </div>

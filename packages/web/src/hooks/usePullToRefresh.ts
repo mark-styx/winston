@@ -2,10 +2,7 @@ import { useState, useEffect, useCallback, type RefObject } from 'react';
 
 const PULL_THRESHOLD = 60;
 
-export function usePullToRefresh(
-  containerRef: RefObject<HTMLElement | null>,
-  onRefresh: () => Promise<void> | void
-) {
+export function usePullToRefresh(containerRef: RefObject<HTMLElement | null>, onRefresh: () => Promise<void> | void) {
   const [refreshing, setRefreshing] = useState(false);
 
   const doRefresh = useCallback(async () => {

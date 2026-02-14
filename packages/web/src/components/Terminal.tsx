@@ -23,7 +23,7 @@ export interface TerminalHandle {
 
 const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
   { sessionId = 'default', projectDir, isMobile, fontSize, onDied, onFontSizeChange },
-  ref
+  ref,
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<XTerm | null>(null);

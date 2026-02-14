@@ -15,7 +15,8 @@ export const agentToolDefinitions: ToolDefinition[] = [
     type: 'function',
     function: {
       name: 'execute_command',
-      description: 'Execute a shell command and return stdout/stderr. Use for running scripts, installing packages, running tests, etc.',
+      description:
+        'Execute a shell command and return stdout/stderr. Use for running scripts, installing packages, running tests, etc.',
       parameters: {
         type: 'object',
         properties: {
@@ -77,7 +78,10 @@ export const agentToolDefinitions: ToolDefinition[] = [
       parameters: {
         type: 'object',
         properties: {
-          pattern: { type: 'string', description: 'Glob pattern for file names (e.g., "**/*.ts") or text to search for' },
+          pattern: {
+            type: 'string',
+            description: 'Glob pattern for file names (e.g., "**/*.ts") or text to search for',
+          },
           searchContent: { type: 'boolean', description: 'If true, search file contents instead of names' },
           directory: { type: 'string', description: 'Directory to search in (defaults to current directory)' },
         },
@@ -87,6 +91,7 @@ export const agentToolDefinitions: ToolDefinition[] = [
   },
 ];
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- args are parsed from JSON with dynamic shape
 export function executeTool(name: string, args: Record<string, any>, allowedCommands: string[] = ['*']): string {
   try {
     switch (name) {
@@ -169,17 +174,17 @@ export function executeTool(name: string, args: Record<string, any>, allowedComm
           // Search file contents using grep — use execFileSync to avoid shell injection
           try {
             const dir = args.directory || '.';
-            const result = execFileSync(
-              'grep',
-              ['-rl', '--', args.pattern, dir],
-              { encoding: 'utf-8', timeout: SEARCH_TIMEOUT_MS, maxBuffer: SEARCH_MAX_BUFFER }
-            );
+            const result = execFileSync('grep', ['-rl', '--', args.pattern, dir], {
+              encoding: 'utf-8',
+              timeout: SEARCH_TIMEOUT_MS,
+              maxBuffer: SEARCH_MAX_BUFFER,
+            });
             const lines = result.trim().split('\n').filter(Boolean).slice(0, SEARCH_MAX_RESULTS);
             return lines.join('\n') || 'No matches found';
-          } catch (err: any) {
+          } catch (err: unknown) {
             // grep exits with code 1 for "no matches" — only suppress that case
-            if (err.status === 1) return 'No matches found';
-            return `Error searching file contents: ${err.message || err}`;
+            if (err && typeof err === 'object' && 'status' in err && err.status === 1) return 'No matches found';
+            return `Error searching file contents: ${err instanceof Error ? err.message : String(err)}`;
           }
         } else {
           // Search file names using find — use execFileSync to avoid shell injection
@@ -188,14 +193,14 @@ export function executeTool(name: string, args: Record<string, any>, allowedComm
             const result = execFileSync(
               'find',
               [dir, '-name', args.pattern, '-not', '-path', '*/node_modules/*', '-not', '-path', '*/.git/*'],
-              { encoding: 'utf-8', timeout: SEARCH_TIMEOUT_MS, maxBuffer: SEARCH_MAX_BUFFER }
+              { encoding: 'utf-8', timeout: SEARCH_TIMEOUT_MS, maxBuffer: SEARCH_MAX_BUFFER },
             );
             const lines = result.trim().split('\n').filter(Boolean).slice(0, FIND_MAX_RESULTS);
             return lines.join('\n') || 'No matches found';
-          } catch (err: any) {
+          } catch (err: unknown) {
             // find exits with 0 even when no files match — a non-zero exit
             // likely indicates a real error (missing binary, bad path, etc.)
-            return `Error searching file names: ${err.message || err}`;
+            return `Error searching file names: ${err instanceof Error ? err.message : String(err)}`;
           }
         }
       }
@@ -203,7 +208,7 @@ export function executeTool(name: string, args: Record<string, any>, allowedComm
       default:
         return `Unknown tool: ${name}`;
     }
-  } catch (err: any) {
-    return `Error: ${err.message || err}`;
+  } catch (err: unknown) {
+    return `Error: ${err instanceof Error ? err.message : String(err)}`;
   }
 }

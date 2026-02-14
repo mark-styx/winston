@@ -26,16 +26,6 @@ interface GitPanelProps {
 
 type GitTab = 'changes' | 'branches' | 'log';
 
-const STATUS_LABELS: Record<string, string> = {
-  'M': 'Modified',
-  'A': 'Added',
-  'D': 'Deleted',
-  'R': 'Renamed',
-  '??': 'Untracked',
-  'MM': 'Modified',
-  'AM': 'Added+Modified',
-};
-
 export default function GitPanel({ projectDir }: GitPanelProps) {
   const [branch, setBranch] = useState('');
   const [files, setFiles] = useState<GitFile[]>([]);
@@ -59,7 +49,7 @@ export default function GitPanel({ projectDir }: GitPanelProps) {
 
   const refresh = useCallback(() => {
     fetch('/api/git/status')
-      .then((r) => r.ok ? r.json() : { isRepo: false })
+      .then((r) => (r.ok ? r.json() : { isRepo: false }))
       .then((data) => {
         setIsRepo(data.isRepo);
         setBranch(data.branch || '');
@@ -70,14 +60,14 @@ export default function GitPanel({ projectDir }: GitPanelProps) {
 
   const refreshBranches = useCallback(() => {
     fetch('/api/git/branches')
-      .then((r) => r.ok ? r.json() : { branches: [] })
+      .then((r) => (r.ok ? r.json() : { branches: [] }))
       .then((data) => setBranches(data.branches || []))
       .catch(() => {});
   }, []);
 
   const refreshLog = useCallback(() => {
     fetch('/api/git/log?limit=30')
-      .then((r) => r.ok ? r.json() : { commits: [] })
+      .then((r) => (r.ok ? r.json() : { commits: [] }))
       .then((data) => setCommits(data.commits || []))
       .catch(() => {});
   }, []);
@@ -91,28 +81,41 @@ export default function GitPanel({ projectDir }: GitPanelProps) {
     if (tab === 'log') refreshLog();
   }, [tab, refreshBranches, refreshLog]);
 
-  const viewDiff = useCallback(async (path: string) => {
-    if (diffFile === path) { setDiffFile(null); setDiffContent(''); return; }
-    try {
-      const resp = await fetch(`/api/git/diff?path=${encodeURIComponent(path)}`);
-      const data = await resp.json();
-      setDiffFile(path);
-      setDiffContent(data.diff || '(no diff available — file may be untracked)');
-    } catch {
-      setDiffFile(path);
-      setDiffContent('Failed to load diff');
-    }
-  }, [diffFile]);
+  const viewDiff = useCallback(
+    async (path: string) => {
+      if (diffFile === path) {
+        setDiffFile(null);
+        setDiffContent('');
+        return;
+      }
+      try {
+        const resp = await fetch(`/api/git/diff?path=${encodeURIComponent(path)}`);
+        const data = await resp.json();
+        setDiffFile(path);
+        setDiffContent(data.diff || '(no diff available — file may be untracked)');
+      } catch {
+        setDiffFile(path);
+        setDiffContent('Failed to load diff');
+      }
+    },
+    [diffFile],
+  );
 
-  const stageFile = useCallback(async (path: string) => {
-    const resp = await fetch('/api/git/stage', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ files: [path] }),
-    });
-    if (!resp.ok) { const d = await resp.json().catch(() => ({})); showError(d.error || 'Stage failed'); }
-    refresh();
-  }, [refresh, showError]);
+  const stageFile = useCallback(
+    async (path: string) => {
+      const resp = await fetch('/api/git/stage', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ files: [path] }),
+      });
+      if (!resp.ok) {
+        const d = await resp.json().catch(() => ({}));
+        showError(d.error || 'Stage failed');
+      }
+      refresh();
+    },
+    [refresh, showError],
+  );
 
   const stageAll = useCallback(async () => {
     const paths = files.map((f) => f.path);
@@ -121,7 +124,10 @@ export default function GitPanel({ projectDir }: GitPanelProps) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ files: paths }),
     });
-    if (!resp.ok) { const d = await resp.json().catch(() => ({})); showError(d.error || 'Stage failed'); }
+    if (!resp.ok) {
+      const d = await resp.json().catch(() => ({}));
+      showError(d.error || 'Stage failed');
+    }
     refresh();
   }, [files, refresh, showError]);
 
@@ -149,24 +155,27 @@ export default function GitPanel({ projectDir }: GitPanelProps) {
     }
   }, [commitMsg, refresh, showError]);
 
-  const checkoutBranch = useCallback(async (branchName: string) => {
-    try {
-      const resp = await fetch('/api/git/checkout', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ branch: branchName }),
-      });
-      const data = await resp.json();
-      if (!resp.ok) {
-        showError(data.error || 'Checkout failed');
-        return;
+  const checkoutBranch = useCallback(
+    async (branchName: string) => {
+      try {
+        const resp = await fetch('/api/git/checkout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ branch: branchName }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          showError(data.error || 'Checkout failed');
+          return;
+        }
+        refresh();
+        refreshBranches();
+      } catch {
+        showError('Checkout failed');
       }
-      refresh();
-      refreshBranches();
-    } catch {
-      showError('Checkout failed');
-    }
-  }, [refresh, refreshBranches, showError]);
+    },
+    [refresh, refreshBranches, showError],
+  );
 
   const createBranch = useCallback(async () => {
     const name = newBranchName.trim();
@@ -191,24 +200,27 @@ export default function GitPanel({ projectDir }: GitPanelProps) {
     }
   }, [newBranchName, refresh, refreshBranches, showError]);
 
-  const deleteBranch = useCallback(async (branchName: string) => {
-    if (!window.confirm(`Delete branch "${branchName}"?`)) return;
-    try {
-      const resp = await fetch('/api/git/branch', {
-        method: 'DELETE',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ branch: branchName }),
-      });
-      const data = await resp.json();
-      if (!resp.ok) {
-        showError(data.error || 'Delete branch failed');
-        return;
+  const deleteBranch = useCallback(
+    async (branchName: string) => {
+      if (!window.confirm(`Delete branch "${branchName}"?`)) return;
+      try {
+        const resp = await fetch('/api/git/branch', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ branch: branchName }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          showError(data.error || 'Delete branch failed');
+          return;
+        }
+        refreshBranches();
+      } catch {
+        showError('Delete branch failed');
       }
-      refreshBranches();
-    } catch {
-      showError('Delete branch failed');
-    }
-  }, [refreshBranches, showError]);
+    },
+    [refreshBranches, showError],
+  );
 
   const stash = useCallback(async () => {
     try {
@@ -217,7 +229,11 @@ export default function GitPanel({ projectDir }: GitPanelProps) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({}),
       });
-      if (!resp.ok) { const d = await resp.json().catch(() => ({})); showError(d.error || 'Stash failed'); return; }
+      if (!resp.ok) {
+        const d = await resp.json().catch(() => ({}));
+        showError(d.error || 'Stash failed');
+        return;
+      }
       refresh();
     } catch {
       showError('Stash failed');
@@ -227,7 +243,11 @@ export default function GitPanel({ projectDir }: GitPanelProps) {
   const stashPop = useCallback(async () => {
     try {
       const resp = await fetch('/api/git/stash/pop', { method: 'POST' });
-      if (!resp.ok) { const d = await resp.json().catch(() => ({})); showError(d.error || 'Stash pop failed'); return; }
+      if (!resp.ok) {
+        const d = await resp.json().catch(() => ({}));
+        showError(d.error || 'Stash pop failed');
+        return;
+      }
       refresh();
     } catch {
       showError('Stash pop failed');
@@ -240,23 +260,37 @@ export default function GitPanel({ projectDir }: GitPanelProps) {
     setSyncing('fetch');
     try {
       const resp = await fetch('/api/git/fetch', { method: 'POST' });
-      if (!resp.ok) { const d = await resp.json().catch(() => ({})); showError(d.error || 'Fetch failed'); return; }
+      if (!resp.ok) {
+        const d = await resp.json().catch(() => ({}));
+        showError(d.error || 'Fetch failed');
+        return;
+      }
       refresh();
       if (tab === 'branches') refreshBranches();
       if (tab === 'log') refreshLog();
-    } catch { showError('Fetch failed'); }
-    finally { setSyncing(''); }
+    } catch {
+      showError('Fetch failed');
+    } finally {
+      setSyncing('');
+    }
   }, [refresh, refreshBranches, refreshLog, tab, showError]);
 
   const gitPull = useCallback(async () => {
     setSyncing('pull');
     try {
       const resp = await fetch('/api/git/pull', { method: 'POST' });
-      if (!resp.ok) { const d = await resp.json().catch(() => ({})); showError(d.error || 'Pull failed'); return; }
+      if (!resp.ok) {
+        const d = await resp.json().catch(() => ({}));
+        showError(d.error || 'Pull failed');
+        return;
+      }
       refresh();
       if (tab === 'log') refreshLog();
-    } catch { showError('Pull failed'); }
-    finally { setSyncing(''); }
+    } catch {
+      showError('Pull failed');
+    } finally {
+      setSyncing('');
+    }
   }, [refresh, refreshLog, tab, showError]);
 
   const gitPush = useCallback(async () => {
@@ -267,10 +301,17 @@ export default function GitPanel({ projectDir }: GitPanelProps) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({}),
       });
-      if (!resp.ok) { const d = await resp.json().catch(() => ({})); showError(d.error || 'Push failed'); return; }
+      if (!resp.ok) {
+        const d = await resp.json().catch(() => ({}));
+        showError(d.error || 'Push failed');
+        return;
+      }
       refresh();
-    } catch { showError('Push failed'); }
-    finally { setSyncing(''); }
+    } catch {
+      showError('Push failed');
+    } finally {
+      setSyncing('');
+    }
   }, [refresh, showError]);
 
   if (!isRepo) {
@@ -298,7 +339,15 @@ export default function GitPanel({ projectDir }: GitPanelProps) {
           <button className="git-sync-btn" onClick={gitPush} disabled={!!syncing} title="Push">
             {syncing === 'push' ? '...' : 'Push'}
           </button>
-          <button className="git-refresh-btn" onClick={() => { refresh(); if (tab === 'branches') refreshBranches(); if (tab === 'log') refreshLog(); }} title="Refresh">
+          <button
+            className="git-refresh-btn"
+            onClick={() => {
+              refresh();
+              if (tab === 'branches') refreshBranches();
+              if (tab === 'log') refreshLog();
+            }}
+            title="Refresh"
+          >
             Refresh
           </button>
         </div>
@@ -321,22 +370,25 @@ export default function GitPanel({ projectDir }: GitPanelProps) {
       {tab === 'changes' && (
         <>
           <div className="git-files">
-            {files.length === 0 && (
-              <div className="git-empty">No changes</div>
-            )}
+            {files.length === 0 && <div className="git-empty">No changes</div>}
             {files.map((f) => (
               <div key={f.path}>
                 <div className={`git-file ${diffFile === f.path ? 'expanded' : ''}`}>
-                  <span className={`git-file-status git-status-${f.status.replace(/\?/g, 'q')}`}>
-                    {f.status}
+                  <span className={`git-file-status git-status-${f.status.replace(/\?/g, 'q')}`}>{f.status}</span>
+                  <span className="git-file-path" onClick={() => viewDiff(f.path)}>
+                    {f.path}
                   </span>
-                  <span className="git-file-path" onClick={() => viewDiff(f.path)}>{f.path}</span>
-                  <button className="git-file-stage-btn" onClick={() => stageFile(f.path)} title="Stage">+</button>
+                  <button className="git-file-stage-btn" onClick={() => stageFile(f.path)} title="Stage">
+                    +
+                  </button>
                 </div>
                 {diffFile === f.path && (
                   <div className="git-diff-inline">
                     {diffContent.split('\n').map((line, i) => (
-                      <div key={i} className={`git-diff-line ${line.startsWith('+') && !line.startsWith('+++') ? 'add' : line.startsWith('-') && !line.startsWith('---') ? 'remove' : line.startsWith('@@') ? 'hunk' : ''}`}>
+                      <div
+                        key={i}
+                        className={`git-diff-line ${line.startsWith('+') && !line.startsWith('+++') ? 'add' : line.startsWith('-') && !line.startsWith('---') ? 'remove' : line.startsWith('@@') ? 'hunk' : ''}`}
+                      >
                         {line}
                       </div>
                     ))}
@@ -348,11 +400,17 @@ export default function GitPanel({ projectDir }: GitPanelProps) {
           <div className="git-actions">
             {files.length > 0 && (
               <>
-                <button className="git-stage-all" onClick={stageAll}>Stage All</button>
-                <button className="git-stash-btn" onClick={stash} title="Stash changes">Stash</button>
+                <button className="git-stage-all" onClick={stageAll}>
+                  Stage All
+                </button>
+                <button className="git-stash-btn" onClick={stash} title="Stash changes">
+                  Stash
+                </button>
               </>
             )}
-            <button className="git-stash-btn" onClick={stashPop} title="Pop stash">Pop</button>
+            <button className="git-stash-btn" onClick={stashPop} title="Pop stash">
+              Pop
+            </button>
           </div>
           {files.length > 0 && (
             <div className="git-commit-area">
@@ -361,7 +419,9 @@ export default function GitPanel({ projectDir }: GitPanelProps) {
                 value={commitMsg}
                 onChange={(e) => setCommitMsg(e.target.value)}
                 placeholder="Commit message..."
-                onKeyDown={(e) => { if (e.key === 'Enter') commit(); }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') commit();
+                }}
               />
               <button className="git-commit-btn" onClick={commit} disabled={loading || !commitMsg.trim()}>
                 {loading ? '...' : 'Commit'}
@@ -377,7 +437,9 @@ export default function GitPanel({ projectDir }: GitPanelProps) {
           <div className="git-branch-section">
             <div className="git-branch-section-header">
               <span>Local</span>
-              <button className="git-new-branch-btn" onClick={() => setShowNewBranch((v) => !v)}>+ New</button>
+              <button className="git-new-branch-btn" onClick={() => setShowNewBranch((v) => !v)}>
+                + New
+              </button>
             </div>
             {showNewBranch && (
               <div className="git-new-branch-row">
@@ -386,27 +448,39 @@ export default function GitPanel({ projectDir }: GitPanelProps) {
                   value={newBranchName}
                   onChange={(e) => setNewBranchName(e.target.value)}
                   placeholder="branch-name"
-                  onKeyDown={(e) => { if (e.key === 'Enter') createBranch(); if (e.key === 'Escape') setShowNewBranch(false); }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') createBranch();
+                    if (e.key === 'Escape') setShowNewBranch(false);
+                  }}
                   autoFocus
                 />
-                <button className="git-new-branch-ok" onClick={createBranch}>Create</button>
+                <button className="git-new-branch-ok" onClick={createBranch}>
+                  Create
+                </button>
               </div>
             )}
             {localBranches.map((b) => (
               <div key={b.name} className={`git-branch-item ${b.name === branch ? 'current' : ''}`}>
-                <span className="git-branch-name" onClick={() => b.name !== branch ? checkoutBranch(b.name) : undefined}>
+                <span
+                  className="git-branch-name"
+                  onClick={() => (b.name !== branch ? checkoutBranch(b.name) : undefined)}
+                >
                   {b.name === branch && <span className="git-branch-indicator">*</span>}
                   {b.name}
                 </span>
                 {b.name !== branch && (
-                  <button className="git-branch-delete" onClick={() => deleteBranch(b.name)} title="Delete">x</button>
+                  <button className="git-branch-delete" onClick={() => deleteBranch(b.name)} title="Delete">
+                    x
+                  </button>
                 )}
               </div>
             ))}
           </div>
           {remoteBranches.length > 0 && (
             <div className="git-branch-section">
-              <div className="git-branch-section-header"><span>Remote</span></div>
+              <div className="git-branch-section-header">
+                <span>Remote</span>
+              </div>
               {remoteBranches.map((b) => (
                 <div key={b.name} className="git-branch-item remote">
                   <span className="git-branch-name" onClick={() => checkoutBranch(b.name.replace(/^origin\//, ''))}>

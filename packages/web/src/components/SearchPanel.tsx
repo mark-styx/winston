@@ -9,7 +9,13 @@ function highlightMatch(text: string, query: string, isRegex: boolean, isCaseSen
     const parts = text.split(re);
     if (parts.length <= 1) return text;
     return parts.map((part, i) =>
-      re.test(part) ? <mark key={i} className="search-highlight">{part}</mark> : part
+      re.test(part) ? (
+        <mark key={i} className="search-highlight">
+          {part}
+        </mark>
+      ) : (
+        part
+      ),
     );
   } catch {
     return text;
@@ -68,7 +74,13 @@ export default function SearchPanel({ projectDir, onFileSelect }: SearchPanelPro
       const resp = await fetch('/api/files/replace', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ search: query, replace: replaceText, files, regex: useRegex, ignoreCase: !caseSensitive }),
+        body: JSON.stringify({
+          search: query,
+          replace: replaceText,
+          files,
+          regex: useRegex,
+          ignoreCase: !caseSensitive,
+        }),
       });
       const data = await resp.json();
       if (data.replaced > 0) {
@@ -85,19 +97,30 @@ export default function SearchPanel({ projectDir, onFileSelect }: SearchPanelPro
     }
   }, [query, replaceText, results, search, useRegex, caseSensitive]);
 
-  const replaceInFile = useCallback(async (filePath: string) => {
-    try {
-      const resp = await fetch('/api/files/replace', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ search: query, replace: replaceText, files: [filePath], regex: useRegex, ignoreCase: !caseSensitive }),
-      });
-      const data = await resp.json();
-      if (data.replaced > 0) {
-        setResults((prev) => prev.filter((r) => r.file !== filePath));
+  const replaceInFile = useCallback(
+    async (filePath: string) => {
+      try {
+        const resp = await fetch('/api/files/replace', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            search: query,
+            replace: replaceText,
+            files: [filePath],
+            regex: useRegex,
+            ignoreCase: !caseSensitive,
+          }),
+        });
+        const data = await resp.json();
+        if (data.replaced > 0) {
+          setResults((prev) => prev.filter((r) => r.file !== filePath));
+        }
+      } catch {
+        /* ignore */
       }
-    } catch { /* ignore */ }
-  }, [query, replaceText, useRegex, caseSensitive]);
+    },
+    [query, replaceText, useRegex, caseSensitive],
+  );
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter') {
@@ -145,7 +168,9 @@ export default function SearchPanel({ projectDir, onFileSelect }: SearchPanelPro
           .*
         </button>
         {searched && results.length > 0 && (
-          <span className="search-count">{totalMatches} matches in {results.length} files</span>
+          <span className="search-count">
+            {totalMatches} matches in {results.length} files
+          </span>
         )}
       </div>
       {showReplace && (
@@ -155,7 +180,9 @@ export default function SearchPanel({ projectDir, onFileSelect }: SearchPanelPro
             value={replaceText}
             onChange={(e) => setReplaceText(e.target.value)}
             placeholder="Replace with..."
-            onKeyDown={(e) => { if (e.key === 'Enter') replaceAll(); }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') replaceAll();
+            }}
           />
           <button
             className="search-btn search-replace-btn"
@@ -169,20 +196,13 @@ export default function SearchPanel({ projectDir, onFileSelect }: SearchPanelPro
       )}
       {replaceStatus && <div className="search-replace-status">{replaceStatus}</div>}
       <div className="search-results">
-        {searched && results.length === 0 && !searching && (
-          <div className="search-empty">No results found</div>
-        )}
+        {searched && results.length === 0 && !searching && <div className="search-empty">No results found</div>}
         {results.map((result) => {
-          const shortPath = projectDir
-            ? result.file.replace(projectDir + '/', '')
-            : result.file;
+          const shortPath = projectDir ? result.file.replace(projectDir + '/', '') : result.file;
           return (
             <div key={result.file} className="search-result-file">
               <div className="search-result-header">
-                <div
-                  className="search-result-path"
-                  onClick={() => onFileSelect(result.file)}
-                >
+                <div className="search-result-path" onClick={() => onFileSelect(result.file)}>
                   {shortPath}
                 </div>
                 {showReplace && (
@@ -196,13 +216,11 @@ export default function SearchPanel({ projectDir, onFileSelect }: SearchPanelPro
                 )}
               </div>
               {result.matches.map((match, i) => (
-                <div
-                  key={i}
-                  className="search-result-line"
-                  onClick={() => onFileSelect(result.file)}
-                >
+                <div key={i} className="search-result-line" onClick={() => onFileSelect(result.file)}>
                   <span className="search-line-num">{match.line}</span>
-                  <span className="search-line-content">{highlightMatch(match.content, query, useRegex, caseSensitive)}</span>
+                  <span className="search-line-content">
+                    {highlightMatch(match.content, query, useRegex, caseSensitive)}
+                  </span>
                 </div>
               ))}
             </div>

@@ -30,8 +30,8 @@ interface ChatProps {
   chatInputRef?: React.RefObject<HTMLTextAreaElement>;
   onConnectionChange?: (connected: boolean) => void;
   initialInput?: string;
-  onUiSync?: (data: Record<string, any>) => void;
-  sendUiSyncRef?: React.MutableRefObject<((data: Record<string, any>) => void) | null>;
+  onUiSync?: (data: Record<string, unknown>) => void;
+  sendUiSyncRef?: React.MutableRefObject<((data: Record<string, unknown>) => void) | null>;
   onNewMessage?: () => void;
 }
 
@@ -58,7 +58,17 @@ const SLASH_COMMANDS: SlashCommand[] = [
   { name: '/status', description: 'Show git status', action: 'send' },
 ];
 
-export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputRef, onConnectionChange, initialInput, onUiSync, sendUiSyncRef, onNewMessage }: ChatProps) {
+export default function Chat({
+  projectDir,
+  selectedFile,
+  onApplyCode,
+  chatInputRef,
+  onConnectionChange,
+  initialInput,
+  onUiSync,
+  sendUiSyncRef,
+  onNewMessage,
+}: ChatProps) {
   const [items, setItems] = useState<ChatItem[]>([]);
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
@@ -96,34 +106,53 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
   const fileListCache = useRef<string[]>([]);
   const inputDraft = useRef('');
 
-  // Keep refs in sync
-  useEffect(() => { selectedAgentRef.current = selectedAgent; }, [selectedAgent]);
+  // Keep refs in sync so WS handler always sees latest callbacks
+  const onNewMessageRef = useRef(onNewMessage);
+  onNewMessageRef.current = onNewMessage;
+  const onUiSyncRef = useRef(onUiSync);
+  onUiSyncRef.current = onUiSync;
+  useEffect(() => {
+    selectedAgentRef.current = selectedAgent;
+  }, [selectedAgent]);
 
   // Streaming elapsed timer
   useEffect(() => {
     if (streaming && !streamStart) setStreamStart(Date.now());
-    if (!streaming) { setStreamStart(null); setElapsed(0); }
+    if (!streaming) {
+      setStreamStart(null);
+      setElapsed(0);
+    }
   }, [streaming, streamStart]);
   useEffect(() => {
     if (!streamStart) return;
     const interval = setInterval(() => setElapsed(Math.floor((Date.now() - streamStart) / 1000)), 1000);
     return () => clearInterval(interval);
   }, [streamStart]);
-  useEffect(() => { itemsRef.current = items; }, [items]);
-  useEffect(() => { pendingQueueRef.current = pendingQueue; }, [pendingQueue]);
-  useEffect(() => { onConnectionChange?.(connected); }, [connected, onConnectionChange]);
-  useEffect(() => { if (initialInput) setInput(initialInput); }, [initialInput]);
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
+  useEffect(() => {
+    pendingQueueRef.current = pendingQueue;
+  }, [pendingQueue]);
+  useEffect(() => {
+    onConnectionChange?.(connected);
+  }, [connected, onConnectionChange]);
+  useEffect(() => {
+    if (initialInput) setInput(initialInput);
+  }, [initialInput]);
 
   // Expose sendUiSync so App can push state changes through the chat WS
   useEffect(() => {
     if (sendUiSyncRef) {
-      sendUiSyncRef.current = (data: Record<string, any>) => {
+      sendUiSyncRef.current = (data: Record<string, unknown>) => {
         if (wsRef.current?.readyState === 1) {
           wsRef.current.send(JSON.stringify({ type: 'sync_ui', ...data }));
         }
       };
     }
-    return () => { if (sendUiSyncRef) sendUiSyncRef.current = null; };
+    return () => {
+      if (sendUiSyncRef) sendUiSyncRef.current = null;
+    };
   }, [sendUiSyncRef]);
 
   // Auto-resize textarea
@@ -139,8 +168,10 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
     fileListCache.current = [];
     if (!projectDir) return;
     fetch(`/api/files/list?path=${encodeURIComponent(projectDir)}`)
-      .then((r) => r.ok ? r.json() : { files: [] })
-      .then((data) => { fileListCache.current = data.files || []; })
+      .then((r) => (r.ok ? r.json() : { files: [] }))
+      .then((data) => {
+        fileListCache.current = data.files || [];
+      })
       .catch(() => {});
   }, [projectDir]);
 
@@ -148,7 +179,9 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
   const userMessages = useMemo(() => {
     return items.filter((m) => m.kind === 'text' && m.role === 'user').map((m) => (m as TextMessage).content);
   }, [items]);
-  useEffect(() => { messageHistory.current = userMessages; }, [userMessages]);
+  useEffect(() => {
+    messageHistory.current = userMessages;
+  }, [userMessages]);
 
   const scrollToBottom = useCallback(() => {
     if (autoScroll) {
@@ -184,8 +217,10 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
   useEffect(() => {
     let stateData: Record<string, unknown> = {};
     fetch('/api/state')
-      .then((r) => r.ok ? r.json() : {})
-      .then((data) => { stateData = data; })
+      .then((r) => (r.ok ? r.json() : {}))
+      .then((data) => {
+        stateData = data;
+      })
       .catch(() => {})
       .finally(() => {
         fetch('/api/agents')
@@ -206,11 +241,13 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
 
   const sendSaveState = useCallback(() => {
     if (wsRef.current && wsRef.current.readyState === 1) {
-      wsRef.current.send(JSON.stringify({
-        type: 'save_state',
-        items: itemsRef.current,
-        selectedAgent: selectedAgentRef.current,
-      }));
+      wsRef.current.send(
+        JSON.stringify({
+          type: 'save_state',
+          items: itemsRef.current,
+          selectedAgent: selectedAgentRef.current,
+        }),
+      );
     }
   }, []);
 
@@ -305,7 +342,9 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
 
         if (msg.type === 'tool_result') {
           setItems((prev) => {
-            const idx = prev.findLastIndex((item) => item.kind === 'tool_call' && item.name === msg.name && !item.result);
+            const idx = prev.findLastIndex(
+              (item) => item.kind === 'tool_call' && item.name === msg.name && !item.result,
+            );
             if (idx >= 0) {
               const updated = [...prev];
               updated[idx] = { ...updated[idx], result: msg.result } as ToolCallMessage;
@@ -319,7 +358,7 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
           setStreaming(false);
           streamingContentRef.current = '';
           setTimeout(() => sendSaveState(), 0);
-          onNewMessage?.();
+          onNewMessageRef.current?.();
           // Push notification when user is away
           if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
             new Notification('Winston', { body: 'Agent finished', icon: '/icon.svg' });
@@ -338,7 +377,7 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
 
         if (msg.type === 'ui_sync') {
           // Cross-device state sync from another client
-          if (onUiSync) onUiSync(msg);
+          onUiSyncRef.current?.(msg);
           return;
         }
 
@@ -376,11 +415,13 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
       if (ws) {
         // Save current state before disconnecting — delay close to ensure send completes
         if (ws.readyState === 1) {
-          ws.send(JSON.stringify({
-            type: 'save_state',
-            items: itemsRef.current,
-            selectedAgent: selectedAgentRef.current,
-          }));
+          ws.send(
+            JSON.stringify({
+              type: 'save_state',
+              items: itemsRef.current,
+              selectedAgent: selectedAgentRef.current,
+            }),
+          );
           // Give the browser time to flush the send buffer before closing
           setTimeout(() => ws.close(), 100);
         } else {
@@ -397,22 +438,47 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
     let content = input.trim();
 
     // Slash command shortcuts
-    if (content === '/clear') { clearDisplay(); setInput(''); setHistoryIdx(-1); return; }
-    if (content === '/reset') { clearAll(); setInput(''); setHistoryIdx(-1); return; }
-    if (content === '/agent') { toggleAgent(); setInput(''); setHistoryIdx(-1); return; }
+    if (content === '/clear') {
+      clearDisplay();
+      setInput('');
+      setHistoryIdx(-1);
+      return;
+    }
+    if (content === '/reset') {
+      clearAll();
+      setInput('');
+      setHistoryIdx(-1);
+      return;
+    }
+    if (content === '/agent') {
+      toggleAgent();
+      setInput('');
+      setHistoryIdx(-1);
+      return;
+    }
     if (content === '/help') {
-      setInput(''); setHistoryIdx(-1);
+      setInput('');
+      setHistoryIdx(-1);
       const helpText = SLASH_COMMANDS.map((c) => `**${c.name}** — ${c.description}`).join('\n');
       const userMsg: TextMessage = { kind: 'text', role: 'user', content };
-      const helpMsg: TextMessage = { kind: 'text', role: 'assistant', content: `Available commands:\n\n${helpText}\n\nUse **@filename** to attach file context. Arrow up/down to browse message history.` };
+      const helpMsg: TextMessage = {
+        kind: 'text',
+        role: 'assistant',
+        content: `Available commands:\n\n${helpText}\n\nUse **@filename** to attach file context. Arrow up/down to browse message history.`,
+      };
       setItems((prev) => [...prev, userMsg, helpMsg]);
       return;
     }
     if (content === '/model') {
-      setInput(''); setHistoryIdx(-1);
+      setInput('');
+      setHistoryIdx(-1);
       const agentInfo = agents.find((a) => a.id === selectedAgent);
       const userMsg: TextMessage = { kind: 'text', role: 'user', content };
-      const infoMsg: TextMessage = { kind: 'text', role: 'assistant', content: `Current agent: **${agentInfo?.name || selectedAgent}** (${agentInfo?.type || 'unknown'})\nAgent mode: ${agentMode ? 'ON' : 'OFF'}` };
+      const infoMsg: TextMessage = {
+        kind: 'text',
+        role: 'assistant',
+        content: `Current agent: **${agentInfo?.name || selectedAgent}** (${agentInfo?.type || 'unknown'})\nAgent mode: ${agentMode ? 'ON' : 'OFF'}`,
+      };
       setItems((prev) => [...prev, userMsg, infoMsg]);
       return;
     }
@@ -447,11 +513,13 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
       const newItems = [...prev, userItem];
       // Save immediately so the user message is on disk before streaming starts
       if (wsRef.current?.readyState === 1) {
-        wsRef.current.send(JSON.stringify({
-          type: 'save_state',
-          items: newItems,
-          selectedAgent: selectedAgentRef.current,
-        }));
+        wsRef.current.send(
+          JSON.stringify({
+            type: 'save_state',
+            items: newItems,
+            selectedAgent: selectedAgentRef.current,
+          }),
+        );
       }
       return newItems;
     });
@@ -466,7 +534,7 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
     setStreaming(true);
     streamingContentRef.current = '';
     wsRef.current.send(JSON.stringify({ type: 'message', content, agent: selectedAgent }));
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [input, streaming, selectedAgent, includeFile, selectedFile, agents, agentMode]);
 
   const toggleAgent = useCallback(() => {
@@ -514,156 +582,179 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
     setSelectedAgent(newAgent);
     setTimeout(() => {
       if (wsRef.current && wsRef.current.readyState === 1) {
-        wsRef.current.send(JSON.stringify({
-          type: 'save_state',
-          items: itemsRef.current,
-          selectedAgent: newAgent,
-        }));
+        wsRef.current.send(
+          JSON.stringify({
+            type: 'save_state',
+            items: itemsRef.current,
+            selectedAgent: newAgent,
+          }),
+        );
       }
     }, 0);
   }, []);
 
-  const handleInputChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    const val = e.target.value;
-    setInput(val);
-    setHistoryIdx(-1);
-    inputDraft.current = val;
-    autoResize(e.target);
+  const handleInputChange = useCallback(
+    (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+      const val = e.target.value;
+      setInput(val);
+      setHistoryIdx(-1);
+      inputDraft.current = val;
+      autoResize(e.target);
 
-    // Slash command detection — when input starts with /
-    if (val.startsWith('/') && !val.includes(' ')) {
-      const query = val.toLowerCase();
-      const matches = SLASH_COMMANDS.filter((c) => c.name.startsWith(query));
-      setSlashMatches(matches);
-      setSlashIdx(0);
-      setShowSlash(matches.length > 0);
-    } else {
-      setShowSlash(false);
-    }
+      // Slash command detection — when input starts with /
+      if (val.startsWith('/') && !val.includes(' ')) {
+        const query = val.toLowerCase();
+        const matches = SLASH_COMMANDS.filter((c) => c.name.startsWith(query));
+        setSlashMatches(matches);
+        setSlashIdx(0);
+        setShowSlash(matches.length > 0);
+      } else {
+        setShowSlash(false);
+      }
 
-    // @ mention detection — find @ at start of word
-    const cursor = e.target.selectionStart || 0;
-    const before = val.slice(0, cursor);
-    const atMatch = before.match(/@([\w./\-]*)$/);
-    if (atMatch) {
-      const query = atMatch[1].toLowerCase();
-      const matches = fileListCache.current
-        .filter((f) => {
-          const lower = f.toLowerCase();
-          const basename = lower.split('/').pop() || '';
-          return basename.includes(query) || lower.includes(query);
-        })
-        .slice(0, 10);
-      setFileSuggestions(matches);
-      setSuggestionIdx(0);
-      setShowSuggestions(matches.length > 0);
-    } else {
+      // @ mention detection — find @ at start of word
+      const cursor = e.target.selectionStart || 0;
+      const before = val.slice(0, cursor);
+      const atMatch = before.match(/@([\w./\-]*)$/);
+      if (atMatch) {
+        const query = atMatch[1].toLowerCase();
+        const matches = fileListCache.current
+          .filter((f) => {
+            const lower = f.toLowerCase();
+            const basename = lower.split('/').pop() || '';
+            return basename.includes(query) || lower.includes(query);
+          })
+          .slice(0, 10);
+        setFileSuggestions(matches);
+        setSuggestionIdx(0);
+        setShowSuggestions(matches.length > 0);
+      } else {
+        setShowSuggestions(false);
+      }
+    },
+    [autoResize],
+  );
+
+  const applySuggestion = useCallback(
+    (filename: string) => {
+      const el = chatInputRef?.current;
+      const cursor = el?.selectionStart || input.length;
+      const before = input.slice(0, cursor);
+      const after = input.slice(cursor);
+      const atMatch = before.match(/@([\w./\-]*)$/);
+      if (atMatch) {
+        const newBefore = before.slice(0, before.length - atMatch[0].length) + '@' + filename + ' ';
+        setInput(newBefore + after);
+        inputDraft.current = newBefore + after;
+      }
       setShowSuggestions(false);
-    }
-  }, [autoResize]);
+      el?.focus();
+    },
+    [input, chatInputRef],
+  );
 
-  const applySuggestion = useCallback((filename: string) => {
-    const el = chatInputRef?.current;
-    const cursor = el?.selectionStart || input.length;
-    const before = input.slice(0, cursor);
-    const after = input.slice(cursor);
-    const atMatch = before.match(/@([\w./\-]*)$/);
-    if (atMatch) {
-      const newBefore = before.slice(0, before.length - atMatch[0].length) + '@' + filename + ' ';
-      setInput(newBefore + after);
-      inputDraft.current = newBefore + after;
-    }
-    setShowSuggestions(false);
-    el?.focus();
-  }, [input, chatInputRef]);
-
-  const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    // Slash command navigation
-    if (showSlash) {
-      if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        setSlashIdx((i) => Math.min(i + 1, slashMatches.length - 1));
-        return;
-      }
-      if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        setSlashIdx((i) => Math.max(i - 1, 0));
-        return;
-      }
-      if (e.key === 'Tab' || e.key === 'Enter') {
-        if (slashMatches[slashIdx]) {
+  const handleKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+      // Slash command navigation
+      if (showSlash) {
+        if (e.key === 'ArrowDown') {
           e.preventDefault();
-          setInput(slashMatches[slashIdx].name);
+          setSlashIdx((i) => Math.min(i + 1, slashMatches.length - 1));
+          return;
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          setSlashIdx((i) => Math.max(i - 1, 0));
+          return;
+        }
+        if (e.key === 'Tab' || e.key === 'Enter') {
+          if (slashMatches[slashIdx]) {
+            e.preventDefault();
+            setInput(slashMatches[slashIdx].name);
+            setShowSlash(false);
+            return;
+          }
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault();
           setShowSlash(false);
           return;
         }
       }
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        setShowSlash(false);
-        return;
-      }
-    }
 
-    // Suggestion navigation
-    if (showSuggestions) {
-      if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        setSuggestionIdx((i) => Math.min(i + 1, fileSuggestions.length - 1));
-        return;
-      }
-      if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        setSuggestionIdx((i) => Math.max(i - 1, 0));
-        return;
-      }
-      if (e.key === 'Tab' || e.key === 'Enter') {
-        if (fileSuggestions[suggestionIdx]) {
+      // Suggestion navigation
+      if (showSuggestions) {
+        if (e.key === 'ArrowDown') {
           e.preventDefault();
-          applySuggestion(fileSuggestions[suggestionIdx]);
+          setSuggestionIdx((i) => Math.min(i + 1, fileSuggestions.length - 1));
+          return;
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          setSuggestionIdx((i) => Math.max(i - 1, 0));
+          return;
+        }
+        if (e.key === 'Tab' || e.key === 'Enter') {
+          if (fileSuggestions[suggestionIdx]) {
+            e.preventDefault();
+            applySuggestion(fileSuggestions[suggestionIdx]);
+            return;
+          }
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setShowSuggestions(false);
           return;
         }
       }
-      if (e.key === 'Escape') {
+
+      // Send on Enter (no shift)
+      if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
-        setShowSuggestions(false);
+        send();
+        // Reset height after send
+        requestAnimationFrame(() => autoResize(e.currentTarget));
         return;
       }
-    }
 
-    // Send on Enter (no shift)
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      send();
-      // Reset height after send
-      requestAnimationFrame(() => autoResize(e.currentTarget));
-      return;
-    }
-
-    // Message history with ArrowUp/Down when input is empty or already browsing
-    const ta = e.currentTarget;
-    const history = messageHistory.current;
-    if (e.key === 'ArrowUp' && ta.selectionStart === 0 && ta.selectionEnd === 0 && history.length > 0) {
-      e.preventDefault();
-      const newIdx = historyIdx < 0 ? history.length - 1 : Math.max(historyIdx - 1, 0);
-      if (historyIdx < 0) inputDraft.current = input;
-      setHistoryIdx(newIdx);
-      setInput(history[newIdx]);
-      return;
-    }
-    if (e.key === 'ArrowDown' && historyIdx >= 0) {
-      e.preventDefault();
-      if (historyIdx >= history.length - 1) {
-        setHistoryIdx(-1);
-        setInput(inputDraft.current);
-      } else {
-        const newIdx = historyIdx + 1;
+      // Message history with ArrowUp/Down when input is empty or already browsing
+      const ta = e.currentTarget;
+      const history = messageHistory.current;
+      if (e.key === 'ArrowUp' && ta.selectionStart === 0 && ta.selectionEnd === 0 && history.length > 0) {
+        e.preventDefault();
+        const newIdx = historyIdx < 0 ? history.length - 1 : Math.max(historyIdx - 1, 0);
+        if (historyIdx < 0) inputDraft.current = input;
         setHistoryIdx(newIdx);
         setInput(history[newIdx]);
+        return;
       }
-      return;
-    }
-  }, [send, showSlash, slashMatches, slashIdx, showSuggestions, fileSuggestions, suggestionIdx, applySuggestion, historyIdx, input, autoResize]);
+      if (e.key === 'ArrowDown' && historyIdx >= 0) {
+        e.preventDefault();
+        if (historyIdx >= history.length - 1) {
+          setHistoryIdx(-1);
+          setInput(inputDraft.current);
+        } else {
+          const newIdx = historyIdx + 1;
+          setHistoryIdx(newIdx);
+          setInput(history[newIdx]);
+        }
+        return;
+      }
+    },
+    [
+      send,
+      showSlash,
+      slashMatches,
+      slashIdx,
+      showSuggestions,
+      fileSuggestions,
+      suggestionIdx,
+      applySuggestion,
+      historyIdx,
+      input,
+      autoResize,
+    ],
+  );
 
   const selectedAgentName = agents.find((a) => a.id === selectedAgent)?.name || 'AI';
   const fileName = selectedFile?.split('/').pop();
@@ -680,7 +771,8 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
           >
             {agents.map((agent) => (
               <option key={agent.id} value={agent.id} disabled={!agent.available}>
-                {agent.name}{!agent.available ? ' (unavailable)' : ''}
+                {agent.name}
+                {!agent.available ? ' (unavailable)' : ''}
               </option>
             ))}
           </select>
@@ -696,11 +788,7 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
             </button>
           )}
           {items.length > 0 && (
-            <button
-              className="chat-clear-btn"
-              onClick={exportChat}
-              title="Export chat as markdown"
-            >
+            <button className="chat-clear-btn" onClick={exportChat} title="Export chat as markdown">
               Export
             </button>
           )}
@@ -722,7 +810,10 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
           </button>
           <button
             className={`chat-clear-btn ${showChatSearch ? 'active' : ''}`}
-            onClick={() => { setShowChatSearch((v) => !v); if (showChatSearch) setChatSearch(''); }}
+            onClick={() => {
+              setShowChatSearch((v) => !v);
+              if (showChatSearch) setChatSearch('');
+            }}
             title="Search messages"
           >
             Find
@@ -740,11 +831,21 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
             onChange={(e) => setChatSearch(e.target.value)}
             placeholder="Search messages..."
             autoFocus
-            onKeyDown={(e) => { if (e.key === 'Escape') { setShowChatSearch(false); setChatSearch(''); } }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                setShowChatSearch(false);
+                setChatSearch('');
+              }
+            }}
           />
           {chatSearch && (
             <span className="chat-search-count">
-              {items.filter((item) => item.kind === 'text' && item.content.toLowerCase().includes(chatSearch.toLowerCase())).length} matches
+              {
+                items.filter(
+                  (item) => item.kind === 'text' && item.content.toLowerCase().includes(chatSearch.toLowerCase()),
+                ).length
+              }{' '}
+              matches
             </span>
           )}
         </div>
@@ -765,8 +866,17 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
               if (!item || item.kind !== 'text') return null;
               return (
                 <div key={`pin-${idx}`} className="chat-pinned-item">
-                  <div className="chat-pinned-content">{item.content.slice(0, 120)}{item.content.length > 120 ? '...' : ''}</div>
-                  <button className="chat-pin-btn pinned" onClick={() => setPinnedMessages((p) => p.filter((pi) => pi !== idx))} title="Unpin">&#9733;</button>
+                  <div className="chat-pinned-content">
+                    {item.content.slice(0, 120)}
+                    {item.content.length > 120 ? '...' : ''}
+                  </div>
+                  <button
+                    className="chat-pin-btn pinned"
+                    onClick={() => setPinnedMessages((p) => p.filter((pi) => pi !== idx))}
+                    title="Unpin"
+                  >
+                    &#9733;
+                  </button>
                 </div>
               );
             })}
@@ -788,7 +898,7 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
                 />
                 <button
                   className={`chat-pin-btn ${pinnedMessages.includes(i) ? 'pinned' : ''}`}
-                  onClick={() => setPinnedMessages((p) => p.includes(i) ? p.filter((pi) => pi !== i) : [...p, i])}
+                  onClick={() => setPinnedMessages((p) => (p.includes(i) ? p.filter((pi) => pi !== i) : [...p, i]))}
                   title={pinnedMessages.includes(i) ? 'Unpin message' : 'Pin message'}
                 >
                   {pinnedMessages.includes(i) ? '\u2605' : '\u2606'}
@@ -798,9 +908,7 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
           }
           if (item.kind === 'tool_call') {
             if (chatSearch) return null; // hide tool calls during search
-            return (
-              <ToolCallBlock key={i} name={item.name} args={item.args} result={item.result} />
-            );
+            return <ToolCallBlock key={i} name={item.name} args={item.args} result={item.result} />;
           }
           return null;
         })}
@@ -817,16 +925,17 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
         {!autoScroll && (
           <button
             className="chat-scroll-btn"
-            onClick={() => { setAutoScroll(true); messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }}
+            onClick={() => {
+              setAutoScroll(true);
+              messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+            }}
           >
             Scroll to bottom
           </button>
         )}
       </div>
       <div className="chat-input-area">
-        {pendingQueue.length > 0 && (
-          <div className="offline-banner">Offline — messages will send when reconnected</div>
-        )}
+        {pendingQueue.length > 0 && <div className="offline-banner">Offline — messages will send when reconnected</div>}
         <div className="chat-input-toolbar">
           {selectedFile && (
             <button
@@ -837,9 +946,7 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
               {includeFile ? `@ ${fileName}` : `@ ${fileName}`}
             </button>
           )}
-          <span className="chat-input-hint">
-            {streaming ? '' : '/ for commands, @ to mention file'}
-          </span>
+          <span className="chat-input-hint">{streaming ? '' : '/ for commands, @ to mention file'}</span>
         </div>
         <div className="chat-input-row">
           <div className="chat-input-wrapper">
@@ -849,7 +956,11 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
                   <div
                     key={cmd.name}
                     className={`slash-suggestion-item ${i === slashIdx ? 'selected' : ''}`}
-                    onMouseDown={(e) => { e.preventDefault(); setInput(cmd.name); setShowSlash(false); }}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      setInput(cmd.name);
+                      setShowSlash(false);
+                    }}
                   >
                     <span className="slash-cmd-name">{cmd.name}</span>
                     <span className="slash-cmd-desc">{cmd.description}</span>
@@ -866,7 +977,10 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
                     <div
                       key={f}
                       className={`chat-suggestion-item ${i === suggestionIdx ? 'selected' : ''}`}
-                      onMouseDown={(e) => { e.preventDefault(); applySuggestion(basename); }}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        applySuggestion(basename);
+                      }}
                     >
                       <span className="suggestion-basename">{basename}</span>
                       {dir && <span className="suggestion-path">{dir}</span>}
@@ -881,16 +995,18 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
               value={input}
               onChange={handleInputChange}
               onKeyDown={handleKeyDown}
-              placeholder={streaming ? `${selectedAgentName} is working...` : agentMode && !isCLIAgent ? 'Ask the agent...' : `Message ${selectedAgentName}...`}
+              placeholder={
+                streaming
+                  ? `${selectedAgentName} is working...`
+                  : agentMode && !isCLIAgent
+                    ? 'Ask the agent...'
+                    : `Message ${selectedAgentName}...`
+              }
               disabled={streaming}
               rows={1}
             />
           </div>
-          <button
-            className="chat-send"
-            onClick={send}
-            disabled={!input.trim() || streaming}
-          >
+          <button className="chat-send" onClick={send} disabled={!input.trim() || streaming}>
             Send
           </button>
         </div>

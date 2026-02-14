@@ -46,23 +46,18 @@ export function registerConfigApi(app: FastifyInstance, config: WinstonConfig) {
     },
   );
 
-  app.put<{ Body: { directory?: string } }>(
-    '/api/config/project',
-    async (req) => {
-      const { directory } = req.body;
-      if (directory !== undefined) {
-        const resolved = directory.startsWith('~')
-          ? directory.replace('~', os.homedir())
-          : directory;
-        if (!fs.existsSync(resolved)) {
-          return { success: false, error: 'Directory does not exist' };
-        }
-        config.project.directory = resolved;
+  app.put<{ Body: { directory?: string } }>('/api/config/project', async (req) => {
+    const { directory } = req.body;
+    if (directory !== undefined) {
+      const resolved = directory.startsWith('~') ? directory.replace('~', os.homedir()) : directory;
+      if (!fs.existsSync(resolved)) {
+        return { success: false, error: 'Directory does not exist' };
       }
-      saveConfig(config);
-      return { success: true, project: config.project };
-    },
-  );
+      config.project.directory = resolved;
+    }
+    saveConfig(config);
+    return { success: true, project: config.project };
+  });
 
   app.get('/api/agents', async () => {
     const agents: Array<{
@@ -78,7 +73,9 @@ export function registerConfigApi(app: FastifyInstance, config: WinstonConfig) {
       const ollamaBase = config.llm.baseUrl.replace(/\/v1\/?$/, '');
       const resp = await fetch(`${ollamaBase}/api/tags`);
       if (resp.ok) {
-        const data = await resp.json() as { models: Array<{ name: string; details?: { family?: string }; size?: number }> };
+        const data = (await resp.json()) as {
+          models: Array<{ name: string; details?: { family?: string }; size?: number }>;
+        };
         for (const model of data.models) {
           const family = model.details?.family || '';
           if (EMBEDDING_FAMILIES.has(family)) continue;
@@ -132,32 +129,34 @@ export function registerConfigApi(app: FastifyInstance, config: WinstonConfig) {
     };
   });
 
-  app.put<{ Body: Record<string, unknown> }>(
-    '/api/state',
-    async (req) => {
-      const allowed = ['selectedFile', 'openFiles', 'sidebarTab', 'activeTab', 'activeTerminalTab', 'chatInputDraft', 'theme'];
-      const updates: Record<string, unknown> = {};
-      for (const key of allowed) {
-        if (req.body[key] !== undefined) {
-          updates[key] = req.body[key];
-        }
+  app.put<{ Body: Record<string, unknown> }>('/api/state', async (req) => {
+    const allowed = [
+      'selectedFile',
+      'openFiles',
+      'sidebarTab',
+      'activeTab',
+      'activeTerminalTab',
+      'chatInputDraft',
+      'theme',
+    ];
+    const updates: Record<string, unknown> = {};
+    for (const key of allowed) {
+      if (req.body[key] !== undefined) {
+        updates[key] = req.body[key];
       }
-      saveState(config.project.directory, updates);
-      return { success: true };
-    },
-  );
+    }
+    saveState(config.project.directory, updates);
+    return { success: true };
+  });
 
   app.get('/api/projects/recent', async () => {
     return listRecentProjects();
   });
 
-  app.delete<{ Body: { directory: string } }>(
-    '/api/projects/recent',
-    async (req) => {
-      const { directory } = req.body;
-      if (!directory) return { success: false, error: 'Missing directory' };
-      const ok = removeProject(directory);
-      return { success: ok };
-    },
-  );
+  app.delete<{ Body: { directory: string } }>('/api/projects/recent', async (req) => {
+    const { directory } = req.body;
+    if (!directory) return { success: false, error: 'Missing directory' };
+    const ok = removeProject(directory);
+    return { success: ok };
+  });
 }

@@ -100,6 +100,7 @@ export class CLIProvider {
       for await (const line of rl) {
         if (!line.trim()) continue;
 
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- NDJSON protocol requires dynamic shape
         let parsed: any;
         try {
           parsed = JSON.parse(line);
@@ -131,15 +132,12 @@ export class CLIProvider {
               yield {
                 type: 'tool_call',
                 toolName: block.name || 'tool',
-                toolArgs: typeof block.input === 'string'
-                  ? block.input
-                  : JSON.stringify(block.input ?? {}),
+                toolArgs: typeof block.input === 'string' ? block.input : JSON.stringify(block.input ?? {}),
               };
             }
             if (block.type === 'tool_result') {
-              const resultText = typeof block.content === 'string'
-                ? block.content
-                : JSON.stringify(block.content ?? '');
+              const resultText =
+                typeof block.content === 'string' ? block.content : JSON.stringify(block.content ?? '');
               yield {
                 type: 'tool_result',
                 toolName: block.tool_use_id || '',

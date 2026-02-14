@@ -12,7 +12,7 @@ import GitPanel from './components/GitPanel';
 import QuickOpen from './components/QuickOpen';
 import CommandPalette, { type PaletteCommand } from './components/CommandPalette';
 import DiffView from './components/DiffView';
-const LazyDiffEditor = lazy(() => import('@monaco-editor/react').then(m => ({ default: m.DiffEditor })));
+const LazyDiffEditor = lazy(() => import('@monaco-editor/react').then((m) => ({ default: m.DiffEditor })));
 import KeyboardHelp from './components/KeyboardHelp';
 import StatusBar from './components/StatusBar';
 import SymbolOutline from './components/SymbolOutline';
@@ -46,7 +46,9 @@ function useIsMobile() {
 function GoToLineDialog({ onGo, onClose }: { onGo: (line: number) => void; onClose: () => void }) {
   const [value, setValue] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
-  useEffect(() => { setTimeout(() => inputRef.current?.focus(), 50); }, []);
+  useEffect(() => {
+    setTimeout(() => inputRef.current?.focus(), 50);
+  }, []);
   return (
     <div className="goto-line-overlay" onClick={onClose}>
       <div className="goto-line-dialog" onClick={(e) => e.stopPropagation()}>
@@ -59,7 +61,9 @@ function GoToLineDialog({ onGo, onClose }: { onGo: (line: number) => void; onClo
           onChange={(e) => setValue(e.target.value)}
           placeholder="Go to line..."
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && value) { onGo(parseInt(value, 10)); }
+            if (e.key === 'Enter' && value) {
+              onGo(parseInt(value, 10));
+            }
             if (e.key === 'Escape') onClose();
           }}
         />
@@ -68,7 +72,19 @@ function GoToLineDialog({ onGo, onClose }: { onGo: (line: number) => void; onClo
   );
 }
 
-function FileCompareOverlay({ left, right, onClose, theme, fontSize }: { left: string; right: string; onClose: () => void; theme: string; fontSize: number }) {
+function FileCompareOverlay({
+  left,
+  right,
+  onClose,
+  theme,
+  fontSize,
+}: {
+  left: string;
+  right: string;
+  onClose: () => void;
+  theme: string;
+  fontSize: number;
+}) {
   const [leftContent, setLeftContent] = useState('');
   const [rightContent, setRightContent] = useState('');
   const [loading, setLoading] = useState(true);
@@ -76,25 +92,34 @@ function FileCompareOverlay({ left, right, onClose, theme, fontSize }: { left: s
   useEffect(() => {
     setLoading(true);
     Promise.all([
-      fetch(`/api/files/read?path=${encodeURIComponent(left)}`).then((r) => r.ok ? r.json() : { content: '' }),
-      fetch(`/api/files/read?path=${encodeURIComponent(right)}`).then((r) => r.ok ? r.json() : { content: '' }),
-    ]).then(([l, r]) => {
-      setLeftContent(l.content || '');
-      setRightContent(r.content || '');
-    }).catch((err) => console.warn('File compare fetch failed:', err)).finally(() => setLoading(false));
+      fetch(`/api/files/read?path=${encodeURIComponent(left)}`).then((r) => (r.ok ? r.json() : { content: '' })),
+      fetch(`/api/files/read?path=${encodeURIComponent(right)}`).then((r) => (r.ok ? r.json() : { content: '' })),
+    ])
+      .then(([l, r]) => {
+        setLeftContent(l.content || '');
+        setRightContent(r.content || '');
+      })
+      .catch((err) => console.warn('File compare fetch failed:', err))
+      .finally(() => setLoading(false));
   }, [left, right]);
 
   return (
     <div className="diff-overlay" onClick={onClose}>
       <div className="diff-modal" onClick={(e) => e.stopPropagation()}>
         <div className="diff-header">
-          <span className="diff-title">Compare: {left.split('/').pop()} ↔ {right.split('/').pop()}</span>
+          <span className="diff-title">
+            Compare: {left.split('/').pop()} ↔ {right.split('/').pop()}
+          </span>
           <div className="diff-actions">
-            <button className="diff-cancel-btn" onClick={onClose}>Close</button>
+            <button className="diff-cancel-btn" onClick={onClose}>
+              Close
+            </button>
           </div>
         </div>
         <div className="diff-content">
-          {loading ? <div className="diff-loading">Loading...</div> : (
+          {loading ? (
+            <div className="diff-loading">Loading...</div>
+          ) : (
             <Suspense fallback={<div className="diff-loading">Loading diff...</div>}>
               <LazyDiffEditor
                 original={leftContent}
@@ -154,14 +179,24 @@ function AppInner() {
   const [pinnedTabs, setPinnedTabs] = useState<string[]>([]);
   const [notifySound, setNotifySound] = useState(() => localStorage.getItem('winston-notify-sound') !== 'false');
   const [snippets, setSnippets] = useState<Array<{ name: string; code: string; language: string }>>(() => {
-    try { return JSON.parse(localStorage.getItem('winston-snippets') || '[]'); } catch { return []; }
+    try {
+      return JSON.parse(localStorage.getItem('winston-snippets') || '[]');
+    } catch {
+      return [];
+    }
   });
   const [remoteFile, setRemoteFile] = useState<string | null>(null);
   const [workspaces, setWorkspaces] = useState<Workspace[]>(() => {
-    try { return JSON.parse(localStorage.getItem('winston-workspaces') || '[]'); } catch { return []; }
+    try {
+      return JSON.parse(localStorage.getItem('winston-workspaces') || '[]');
+    } catch {
+      return [];
+    }
   });
   const [compareFiles, setCompareFiles] = useState<{ left: string; right: string } | null>(null);
-  const [diagnostics, setDiagnostics] = useState<Array<{ file: string; line: number; message: string; severity: string }>>([]);
+  const [diagnostics, setDiagnostics] = useState<
+    Array<{ file: string; line: number; message: string; severity: string }>
+  >([]);
   const editorRef = useRef<MonacoEditor>(null);
   const isMobile = useIsMobile();
   const { toast } = useToast();
@@ -178,12 +213,12 @@ function AppInner() {
   }, [activeTab]);
 
   // Ref for sending UI state through the chat WS
-  const sendUiSyncRef = useRef<((data: Record<string, any>) => void) | null>(null);
+  const sendUiSyncRef = useRef<((data: Record<string, unknown>) => void) | null>(null);
   const isRemoteUpdate = useRef(false); // prevents echo loops
   const syncTimer = useRef<ReturnType<typeof setTimeout>>();
 
   // Debounced UI state sync — sends changes through chat WS to other devices
-  const syncUiState = useCallback((updates: Record<string, any>) => {
+  const syncUiState = useCallback((updates: Record<string, unknown>) => {
     if (isRemoteUpdate.current) return; // don't echo back remote changes
     clearTimeout(syncTimer.current);
     syncTimer.current = setTimeout(() => {
@@ -192,12 +227,12 @@ function AppInner() {
   }, []);
 
   // Handle incoming UI sync from another device
-  const handleUiSync = useCallback((data: Record<string, any>) => {
+  const handleUiSync = useCallback((data: Record<string, unknown>) => {
     isRemoteUpdate.current = true;
     if (data.selectedFile !== undefined) {
       setSelectedFile(data.selectedFile);
       if (data.selectedFile) {
-        setOpenFiles((prev) => prev.includes(data.selectedFile) ? prev : [...prev, data.selectedFile]);
+        setOpenFiles((prev) => (prev.includes(data.selectedFile) ? prev : [...prev, data.selectedFile]));
       }
     }
     if (data.openFiles !== undefined) setOpenFiles(data.openFiles);
@@ -212,20 +247,28 @@ function AppInner() {
     if (data.chatInputDraft !== undefined && chatInputRef.current) {
       chatInputRef.current.value = data.chatInputDraft;
       // Trigger React's onChange
-      const nativeInputValueSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+      const nativeInputValueSetter = Object.getOwnPropertyDescriptor(
+        window.HTMLTextAreaElement.prototype,
+        'value',
+      )?.set;
       nativeInputValueSetter?.call(chatInputRef.current, data.chatInputDraft);
       chatInputRef.current.dispatchEvent(new Event('input', { bubbles: true }));
     }
     if (data.presenceFile !== undefined) {
       setRemoteFile(data.presenceFile);
     }
-    requestAnimationFrame(() => { isRemoteUpdate.current = false; });
+    requestAnimationFrame(() => {
+      isRemoteUpdate.current = false;
+    });
   }, []);
 
   // Resolve "system" theme to actual theme based on OS preference
-  const resolvedTheme = theme === 'system'
-    ? (window.matchMedia('(prefers-color-scheme: light)').matches ? 'github-light' : 'tokyo-night')
-    : theme;
+  const resolvedTheme =
+    theme === 'system'
+      ? window.matchMedia('(prefers-color-scheme: light)').matches
+        ? 'github-light'
+        : 'tokyo-night'
+      : theme;
 
   // Apply theme to document
   useEffect(() => {
@@ -272,18 +315,21 @@ function AppInner() {
         return;
       }
       // POST-based share (cached by service worker)
-      caches.open('winston-share').then((cache) =>
-        cache.match('share-data').then(async (resp) => {
-          if (!resp) return;
-          const data = await resp.json();
-          const shareParts = [data.title, data.text, data.url].filter(Boolean);
-          if (shareParts.length > 0) {
-            setSharedText(shareParts.join('\n'));
-            if (isMobile) setActiveTab('chat');
-          }
-          cache.delete('share-data');
-        })
-      ).catch(() => {});
+      caches
+        .open('winston-share')
+        .then((cache) =>
+          cache.match('share-data').then(async (resp) => {
+            if (!resp) return;
+            const data = await resp.json();
+            const shareParts = [data.title, data.text, data.url].filter(Boolean);
+            if (shareParts.length > 0) {
+              setSharedText(shareParts.join('\n'));
+              if (isMobile) setActiveTab('chat');
+            }
+            cache.delete('share-data');
+          }),
+        )
+        .catch(() => {});
       window.history.replaceState({}, '', '/');
     }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -292,8 +338,10 @@ function AppInner() {
   useEffect(() => {
     const fetchBranch = () => {
       fetch('/api/git/status')
-        .then((r) => r.ok ? r.json() : null)
-        .then((d) => { if (d?.branch) setGitBranch(d.branch); })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d?.branch) setGitBranch(d.branch);
+        })
         .catch(() => {});
     };
     fetchBranch();
@@ -317,7 +365,7 @@ function AppInner() {
   useEffect(() => {
     if (!projectDir) return;
     fetch('/api/state')
-      .then((r) => r.ok ? r.json() : null)
+      .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (!data) return;
         if (data.selectedFile) {
@@ -326,7 +374,7 @@ function AppInner() {
         if (data.openFiles?.length > 0) {
           setOpenFiles(data.openFiles);
         } else if (data.selectedFile) {
-          setOpenFiles((prev) => prev.includes(data.selectedFile) ? prev : [...prev, data.selectedFile]);
+          setOpenFiles((prev) => (prev.includes(data.selectedFile) ? prev : [...prev, data.selectedFile]));
         }
         if (data.sidebarTab) setSidebarTab(data.sidebarTab as SidebarTab);
         if (data.activeTab) setActiveTab(data.activeTab as MobileTab);
@@ -340,12 +388,24 @@ function AppInner() {
   }, [projectDir]);
 
   // Sync UI state to other devices on change
-  useEffect(() => { syncUiState({ sidebarTab }); }, [sidebarTab, syncUiState]);
-  useEffect(() => { syncUiState({ activeTab }); }, [activeTab, syncUiState]);
-  useEffect(() => { syncUiState({ theme }); }, [theme, syncUiState]);
-  useEffect(() => { syncUiState({ activeTerminalTab }); }, [activeTerminalTab, syncUiState]);
-  useEffect(() => { syncUiState({ openFiles }); }, [openFiles, syncUiState]);
-  useEffect(() => { syncUiState({ presenceFile: selectedFile }); }, [selectedFile, syncUiState]);
+  useEffect(() => {
+    syncUiState({ sidebarTab });
+  }, [sidebarTab, syncUiState]);
+  useEffect(() => {
+    syncUiState({ activeTab });
+  }, [activeTab, syncUiState]);
+  useEffect(() => {
+    syncUiState({ theme });
+  }, [theme, syncUiState]);
+  useEffect(() => {
+    syncUiState({ activeTerminalTab });
+  }, [activeTerminalTab, syncUiState]);
+  useEffect(() => {
+    syncUiState({ openFiles });
+  }, [openFiles, syncUiState]);
+  useEffect(() => {
+    syncUiState({ presenceFile: selectedFile });
+  }, [selectedFile, syncUiState]);
 
   // Persist font size
   useEffect(() => {
@@ -415,19 +475,24 @@ function AppInner() {
       gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.3);
       osc.start(ctx.currentTime);
       osc.stop(ctx.currentTime + 0.3);
-    } catch { /* audio not available */ }
+    } catch {
+      /* audio not available */
+    }
   }, [notifySound]);
 
   // Send text to chat input
-  const sendTextToChat = useCallback((text: string) => {
-    if (chatInputRef.current) {
-      const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
-      nativeSetter?.call(chatInputRef.current, text);
-      chatInputRef.current.dispatchEvent(new Event('input', { bubbles: true }));
-      chatInputRef.current.focus();
-    }
-    if (isMobile) setActiveTab('chat');
-  }, [isMobile]);
+  const sendTextToChat = useCallback(
+    (text: string) => {
+      if (chatInputRef.current) {
+        const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+        nativeSetter?.call(chatInputRef.current, text);
+        chatInputRef.current.dispatchEvent(new Event('input', { bubbles: true }));
+        chatInputRef.current.focus();
+      }
+      if (isMobile) setActiveTab('chat');
+    },
+    [isMobile],
+  );
 
   // Reveal file in tree
   const revealInTree = useCallback((path: string) => {
@@ -436,23 +501,26 @@ function AppInner() {
     setSelectedFile(path);
   }, []);
 
-  const handleFileSelect = useCallback((path: string) => {
-    if (!path) {
-      setSelectedFile(null);
-      syncUiState({ selectedFile: null });
-      return;
-    }
-    setSelectedFile(path);
-    setOpenFiles((prev) => prev.includes(path) ? prev : [...prev, path]);
-    setRecentFiles((prev) => [path, ...prev.filter((f) => f !== path)].slice(0, 15));
-    if (isMobile) setActiveTab('editor');
-    syncUiState({ selectedFile: path });
-    fetch('/api/state', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ selectedFile: path }),
-    }).catch(() => {});
-  }, [isMobile, syncUiState]);
+  const handleFileSelect = useCallback(
+    (path: string) => {
+      if (!path) {
+        setSelectedFile(null);
+        syncUiState({ selectedFile: null });
+        return;
+      }
+      setSelectedFile(path);
+      setOpenFiles((prev) => (prev.includes(path) ? prev : [...prev, path]));
+      setRecentFiles((prev) => [path, ...prev.filter((f) => f !== path)].slice(0, 15));
+      if (isMobile) setActiveTab('editor');
+      syncUiState({ selectedFile: path });
+      fetch('/api/state', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ selectedFile: path }),
+      }).catch(() => {});
+    },
+    [isMobile, syncUiState],
+  );
 
   const handleProjectSwitch = useCallback((dir: string) => {
     setProjectDir(dir);
@@ -460,11 +528,14 @@ function AppInner() {
     setSelectedFile(null);
   }, []);
 
-  const handleApplyCode = useCallback((code: string, language: string) => {
-    if (!selectedFile) return;
-    // Show diff view instead of applying directly
-    setDiffView({ filePath: selectedFile, newContent: code, language });
-  }, [selectedFile]);
+  const handleApplyCode = useCallback(
+    (code: string, language: string) => {
+      if (!selectedFile) return;
+      // Show diff view instead of applying directly
+      setDiffView({ filePath: selectedFile, newContent: code, language });
+    },
+    [selectedFile],
+  );
 
   const confirmApply = useCallback(() => {
     if (!diffView) return;
@@ -519,7 +590,17 @@ function AppInner() {
       // Cmd+B — Toggle sidebar tab
       if (meta && e.key === 'b') {
         e.preventDefault();
-        setSidebarTab((prev) => prev === 'files' ? 'search' : prev === 'search' ? 'git' : prev === 'git' ? 'outline' : prev === 'outline' ? 'problems' : 'files');
+        setSidebarTab((prev) =>
+          prev === 'files'
+            ? 'search'
+            : prev === 'search'
+              ? 'git'
+              : prev === 'git'
+                ? 'outline'
+                : prev === 'outline'
+                  ? 'problems'
+                  : 'files',
+        );
       }
 
       // Cmd+, — Settings
@@ -582,40 +663,109 @@ function AppInner() {
     { id: 'sidebar-search', label: 'Show Search', action: () => setSidebarTab('search') },
     { id: 'sidebar-git', label: 'Show Git', action: () => setSidebarTab('git') },
     { id: 'sidebar-outline', label: 'Show Outline', action: () => setSidebarTab('outline') },
-    { id: 'toggle-notify', label: notifySound ? 'Disable Notification Sound' : 'Enable Notification Sound', action: () => setNotifySound((v) => !v) },
+    {
+      id: 'toggle-notify',
+      label: notifySound ? 'Disable Notification Sound' : 'Enable Notification Sound',
+      action: () => setNotifySound((v) => !v),
+    },
     { id: 'focus-chat', label: 'Focus Chat', shortcut: 'Cmd+K', action: () => chatInputRef.current?.focus() },
-    { id: 'toggle-theme', label: 'Toggle Light/Dark', action: () => setTheme((t) => t === 'github-light' ? 'tokyo-night' : 'github-light') },
-    { id: 'close-file', label: 'Close Current File', action: () => {
-      if (selectedFile) {
-        const newFiles = openFiles.filter((f) => f !== selectedFile);
-        setOpenFiles(newFiles);
-        setSelectedFile(newFiles.length > 0 ? newFiles[newFiles.length - 1] : null);
-      }
-    }},
-    { id: 'close-all', label: 'Close All Files', action: () => { setOpenFiles([]); setSelectedFile(null); }},
-    { id: 'git-pull', label: 'Git: Pull', action: () => { fetch('/api/git/pull', { method: 'POST' }).then(() => toast('Pulled', 'success')).catch(() => toast('Pull failed', 'error')); }},
-    { id: 'git-push', label: 'Git: Push', action: () => { fetch('/api/git/push', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then(() => toast('Pushed', 'success')).catch(() => toast('Push failed', 'error')); }},
-    { id: 'git-fetch', label: 'Git: Fetch', action: () => { fetch('/api/git/fetch', { method: 'POST' }).then(() => toast('Fetched', 'success')).catch(() => toast('Fetch failed', 'error')); }},
+    {
+      id: 'toggle-theme',
+      label: 'Toggle Light/Dark',
+      action: () => setTheme((t) => (t === 'github-light' ? 'tokyo-night' : 'github-light')),
+    },
+    {
+      id: 'close-file',
+      label: 'Close Current File',
+      action: () => {
+        if (selectedFile) {
+          const newFiles = openFiles.filter((f) => f !== selectedFile);
+          setOpenFiles(newFiles);
+          setSelectedFile(newFiles.length > 0 ? newFiles[newFiles.length - 1] : null);
+        }
+      },
+    },
+    {
+      id: 'close-all',
+      label: 'Close All Files',
+      action: () => {
+        setOpenFiles([]);
+        setSelectedFile(null);
+      },
+    },
+    {
+      id: 'git-pull',
+      label: 'Git: Pull',
+      action: () => {
+        fetch('/api/git/pull', { method: 'POST' })
+          .then(() => toast('Pulled', 'success'))
+          .catch(() => toast('Pull failed', 'error'));
+      },
+    },
+    {
+      id: 'git-push',
+      label: 'Git: Push',
+      action: () => {
+        fetch('/api/git/push', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+          .then(() => toast('Pushed', 'success'))
+          .catch(() => toast('Push failed', 'error'));
+      },
+    },
+    {
+      id: 'git-fetch',
+      label: 'Git: Fetch',
+      action: () => {
+        fetch('/api/git/fetch', { method: 'POST' })
+          .then(() => toast('Fetched', 'success'))
+          .catch(() => toast('Fetch failed', 'error'));
+      },
+    },
     { id: 'zen-mode', label: 'Toggle Zen Mode', shortcut: 'Cmd+Shift+Z', action: () => setZenMode((v) => !v) },
     { id: 'go-to-line', label: 'Go to Line', shortcut: 'Cmd+G', action: () => setGoToLineOpen(true) },
-    { id: 'font-increase', label: 'Increase Font Size', shortcut: 'Cmd+=', action: () => setFontSize((s) => Math.min(s + 2, 32)) },
-    { id: 'font-decrease', label: 'Decrease Font Size', shortcut: 'Cmd+-', action: () => setFontSize((s) => Math.max(s - 2, 8)) },
-    { id: 'split-editor', label: 'Split Editor Right', action: () => { if (selectedFile) setSplitFile(selectedFile); }},
+    {
+      id: 'font-increase',
+      label: 'Increase Font Size',
+      shortcut: 'Cmd+=',
+      action: () => setFontSize((s) => Math.min(s + 2, 32)),
+    },
+    {
+      id: 'font-decrease',
+      label: 'Decrease Font Size',
+      shortcut: 'Cmd+-',
+      action: () => setFontSize((s) => Math.max(s - 2, 8)),
+    },
+    {
+      id: 'split-editor',
+      label: 'Split Editor Right',
+      action: () => {
+        if (selectedFile) setSplitFile(selectedFile);
+      },
+    },
     { id: 'close-split', label: 'Close Split Editor', action: () => setSplitFile(null) },
-    { id: 'save-snippet', label: 'Save Selection as Snippet', action: () => {
-      const editor = editorRef.current;
-      if (!editor) { toast('No active editor', 'error'); return; }
-      const sel = editor.getSelection();
-      const model = editor.getModel();
-      if (!sel || !model) return;
-      const code = model.getValueInRange(sel);
-      if (!code.trim()) { toast('No selection', 'error'); return; }
-      const name = prompt('Snippet name:');
-      if (!name) return;
-      const lang = selectedFile ? selectedFile.split('.').pop() || '' : '';
-      setSnippets((prev) => [...prev, { name, code, language: lang }]);
-      toast(`Snippet "${name}" saved`, 'success');
-    }},
+    {
+      id: 'save-snippet',
+      label: 'Save Selection as Snippet',
+      action: () => {
+        const editor = editorRef.current;
+        if (!editor) {
+          toast('No active editor', 'error');
+          return;
+        }
+        const sel = editor.getSelection();
+        const model = editor.getModel();
+        if (!sel || !model) return;
+        const code = model.getValueInRange(sel);
+        if (!code.trim()) {
+          toast('No selection', 'error');
+          return;
+        }
+        const name = prompt('Snippet name:');
+        if (!name) return;
+        const lang = selectedFile ? selectedFile.split('.').pop() || '' : '';
+        setSnippets((prev) => [...prev, { name, code, language: lang }]);
+        toast(`Snippet "${name}" saved`, 'success');
+      },
+    },
     ...snippets.map((s, i) => ({
       id: `snippet-${i}`,
       label: `Insert Snippet: ${s.name}`,
@@ -628,13 +778,27 @@ function AppInner() {
         }
       },
     })),
-    { id: 'clear-snippets', label: 'Clear All Snippets', action: () => { setSnippets([]); toast('Snippets cleared', 'success'); }},
-    { id: 'save-workspace', label: 'Save Workspace', action: () => {
-      const name = prompt('Workspace name:');
-      if (!name) return;
-      setWorkspaces((prev) => [...prev.filter((w) => w.name !== name), { name, files: openFiles, activeFile: selectedFile }]);
-      toast(`Workspace "${name}" saved`, 'success');
-    }},
+    {
+      id: 'clear-snippets',
+      label: 'Clear All Snippets',
+      action: () => {
+        setSnippets([]);
+        toast('Snippets cleared', 'success');
+      },
+    },
+    {
+      id: 'save-workspace',
+      label: 'Save Workspace',
+      action: () => {
+        const name = prompt('Workspace name:');
+        if (!name) return;
+        setWorkspaces((prev) => [
+          ...prev.filter((w) => w.name !== name),
+          { name, files: openFiles, activeFile: selectedFile },
+        ]);
+        toast(`Workspace "${name}" saved`, 'success');
+      },
+    },
     ...workspaces.map((w) => ({
       id: `workspace-${w.name}`,
       label: `Restore Workspace: ${w.name}`,
@@ -644,43 +808,98 @@ function AppInner() {
         toast(`Workspace "${w.name}" restored`, 'success');
       },
     })),
-    { id: 'clear-workspaces', label: 'Clear All Workspaces', action: () => { setWorkspaces([]); toast('Workspaces cleared', 'success'); }},
-    { id: 'compare-files', label: 'Compare Open Files', action: () => {
-      if (openFiles.length < 2) { toast('Need at least 2 open files', 'error'); return; }
-      setCompareFiles({ left: openFiles[0], right: selectedFile || openFiles[1] });
-    }},
+    {
+      id: 'clear-workspaces',
+      label: 'Clear All Workspaces',
+      action: () => {
+        setWorkspaces([]);
+        toast('Workspaces cleared', 'success');
+      },
+    },
+    {
+      id: 'compare-files',
+      label: 'Compare Open Files',
+      action: () => {
+        if (openFiles.length < 2) {
+          toast('Need at least 2 open files', 'error');
+          return;
+        }
+        setCompareFiles({ left: openFiles[0], right: selectedFile || openFiles[1] });
+      },
+    },
     { id: 'show-problems', label: 'Show Problems', action: () => setSidebarTab('problems') },
   ];
 
   if (isMobile) {
     return (
       <div className={`app mobile ${terminalFullscreen ? 'terminal-fullscreen' : ''}`}>
-        {!terminalFullscreen && <div className="mobile-header">
-          <ProjectSwitcher currentDir={projectDir} onSwitch={handleProjectSwitch} />
-          <div className="mobile-header-right">
-            <span className={`connection-dot ${chatConnected ? 'connected' : ''}`} title={chatConnected ? 'Connected' : 'Disconnected'} />
-            <div className="mobile-overflow-wrapper">
-              <button
-                className="mobile-overflow-btn"
-                onClick={(e) => { e.stopPropagation(); setOverflowOpen(!overflowOpen); }}
-              >
-                ...
+        {!terminalFullscreen && (
+          <div className="mobile-header">
+            <ProjectSwitcher currentDir={projectDir} onSwitch={handleProjectSwitch} />
+            <div className="mobile-header-right">
+              <span
+                className={`connection-dot ${chatConnected ? 'connected' : ''}`}
+                title={chatConnected ? 'Connected' : 'Disconnected'}
+              />
+              <div className="mobile-overflow-wrapper">
+                <button
+                  className="mobile-overflow-btn"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setOverflowOpen(!overflowOpen);
+                  }}
+                >
+                  ...
+                </button>
+                {overflowOpen && (
+                  <div className="mobile-overflow-menu">
+                    <div
+                      className="mobile-overflow-item"
+                      onClick={() => {
+                        setQuickOpenOpen(true);
+                        setOverflowOpen(false);
+                      }}
+                    >
+                      Quick Open
+                    </div>
+                    <div
+                      className="mobile-overflow-item"
+                      onClick={() => {
+                        setActiveTab('files');
+                        setOverflowOpen(false);
+                      }}
+                    >
+                      Git Status
+                    </div>
+                    <div
+                      className="mobile-overflow-item"
+                      onClick={() => {
+                        chatInputRef.current?.focus();
+                        setActiveTab('chat');
+                        setOverflowOpen(false);
+                      }}
+                    >
+                      New Chat
+                    </div>
+                  </div>
+                )}
+              </div>
+              <button className="settings-btn" onClick={() => setSettingsOpen(true)}>
+                Settings
               </button>
-              {overflowOpen && (
-                <div className="mobile-overflow-menu">
-                  <div className="mobile-overflow-item" onClick={() => { setQuickOpenOpen(true); setOverflowOpen(false); }}>Quick Open</div>
-                  <div className="mobile-overflow-item" onClick={() => { setActiveTab('files'); setOverflowOpen(false); }}>Git Status</div>
-                  <div className="mobile-overflow-item" onClick={() => { chatInputRef.current?.focus(); setActiveTab('chat'); setOverflowOpen(false); }}>New Chat</div>
-                </div>
-              )}
             </div>
-            <button className="settings-btn" onClick={() => setSettingsOpen(true)}>Settings</button>
           </div>
-        </div>}
+        )}
         <div className="mobile-content" ref={mobileContentRef}>
           {mountedTabs.has('files') && (
             <div className="mobile-tab-pane" style={{ display: activeTab === 'files' ? 'flex' : 'none' }}>
-              <FileTree rootPath={projectDir} onFileSelect={handleFileSelect} selectedFile={selectedFile ?? undefined} isMobile onUploadComplete={() => toast('File uploaded', 'success')} />
+              <FileTree
+                rootPath={projectDir}
+                onFileSelect={handleFileSelect}
+                selectedFile={selectedFile ?? undefined}
+                isMobile
+                onUploadComplete={() => toast('File uploaded', 'success')}
+              />
             </div>
           )}
           {mountedTabs.has('editor') && (
@@ -697,15 +916,26 @@ function AppInner() {
           )}
           {mountedTabs.has('terminal') && (
             <div className="mobile-tab-pane" style={{ display: activeTab === 'terminal' ? 'flex' : 'none' }}>
-              <TerminalTabs projectDir={projectDir} isMobile activeTerminalTab={activeTerminalTab} onActiveTabChange={setActiveTerminalTab} isFullscreen={terminalFullscreen} onToggleFullscreen={() => setTerminalFullscreen(f => !f)} onSendToChat={(text) => {
-                if (chatInputRef.current) {
-                  const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
-                  nativeSetter?.call(chatInputRef.current, text);
-                  chatInputRef.current.dispatchEvent(new Event('input', { bubbles: true }));
-                  chatInputRef.current.focus();
-                }
-                setActiveTab('chat');
-              }} />
+              <TerminalTabs
+                projectDir={projectDir}
+                isMobile
+                activeTerminalTab={activeTerminalTab}
+                onActiveTabChange={setActiveTerminalTab}
+                isFullscreen={terminalFullscreen}
+                onToggleFullscreen={() => setTerminalFullscreen((f) => !f)}
+                onSendToChat={(text) => {
+                  if (chatInputRef.current) {
+                    const nativeSetter = Object.getOwnPropertyDescriptor(
+                      window.HTMLTextAreaElement.prototype,
+                      'value',
+                    )?.set;
+                    nativeSetter?.call(chatInputRef.current, text);
+                    chatInputRef.current.dispatchEvent(new Event('input', { bubbles: true }));
+                    chatInputRef.current.focus();
+                  }
+                  setActiveTab('chat');
+                }}
+              />
             </div>
           )}
           {mountedTabs.has('chat') && (
@@ -719,21 +949,58 @@ function AppInner() {
                 initialInput={sharedText}
                 onUiSync={handleUiSync}
                 sendUiSyncRef={sendUiSyncRef}
-                onNewMessage={() => { if (activeTab !== 'chat') setChatBadge(true); playNotifySound(); }}
+                onNewMessage={() => {
+                  if (activeTab !== 'chat') setChatBadge(true);
+                  playNotifySound();
+                }}
               />
             </div>
           )}
         </div>
-        {!terminalFullscreen && <div className="mobile-tabs">
-          <button className={`mobile-tab ${activeTab === 'files' ? 'active' : ''}`} onClick={() => setActiveTab('files')}>Files</button>
-          <button className={`mobile-tab ${activeTab === 'editor' ? 'active' : ''}`} onClick={() => setActiveTab('editor')}>Editor</button>
-          <button className={`mobile-tab ${activeTab === 'terminal' ? 'active' : ''}`} onClick={() => setActiveTab('terminal')}>Terminal</button>
-          <button className={`mobile-tab ${activeTab === 'chat' ? 'active' : ''}`} onClick={() => setActiveTab('chat')}>
-            Chat{chatBadge && <span className="mobile-tab-badge" />}
-          </button>
-        </div>}
-        <Settings open={settingsOpen} onClose={handleSettingsClose} onProjectDirChange={fetchProjectDir} isMobile theme={theme} onThemeChange={setTheme} />
-        <QuickOpen open={quickOpenOpen} onClose={() => setQuickOpenOpen(false)} onSelect={handleFileSelect} projectDir={projectDir} isMobile recentFiles={recentFiles} />
+        {!terminalFullscreen && (
+          <div className="mobile-tabs">
+            <button
+              className={`mobile-tab ${activeTab === 'files' ? 'active' : ''}`}
+              onClick={() => setActiveTab('files')}
+            >
+              Files
+            </button>
+            <button
+              className={`mobile-tab ${activeTab === 'editor' ? 'active' : ''}`}
+              onClick={() => setActiveTab('editor')}
+            >
+              Editor
+            </button>
+            <button
+              className={`mobile-tab ${activeTab === 'terminal' ? 'active' : ''}`}
+              onClick={() => setActiveTab('terminal')}
+            >
+              Terminal
+            </button>
+            <button
+              className={`mobile-tab ${activeTab === 'chat' ? 'active' : ''}`}
+              onClick={() => setActiveTab('chat')}
+            >
+              Chat{chatBadge && <span className="mobile-tab-badge" />}
+            </button>
+          </div>
+        )}
+        <Settings
+          open={settingsOpen}
+          onClose={handleSettingsClose}
+          onProjectDirChange={fetchProjectDir}
+          isMobile
+          theme={theme}
+          onThemeChange={setTheme}
+        />
+        <QuickOpen
+          open={quickOpenOpen}
+          onClose={() => setQuickOpenOpen(false)}
+          onSelect={handleFileSelect}
+          projectDir={projectDir}
+          isMobile
+          recentFiles={recentFiles}
+        />
         <CommandPalette open={commandPaletteOpen} onClose={() => setCommandPaletteOpen(false)} commands={commands} />
         <KeyboardHelp open={keyboardHelpOpen} onClose={() => setKeyboardHelpOpen(false)} />
         {diffView && (
@@ -755,7 +1022,9 @@ function AppInner() {
   if (zenMode) {
     return (
       <div className="app zen-mode">
-        <div className="zen-hint" onClick={() => setZenMode(false)}>Esc to exit zen mode</div>
+        <div className="zen-hint" onClick={() => setZenMode(false)}>
+          Esc to exit zen mode
+        </div>
         <Editor
           filePath={selectedFile}
           openFiles={openFiles}
@@ -771,11 +1040,22 @@ function AppInner() {
         />
         {goToLineOpen && (
           <GoToLineDialog
-            onGo={(line) => { editorRef.current?.revealLineInCenter(line); editorRef.current?.setPosition({ lineNumber: line, column: 1 }); editorRef.current?.focus(); setGoToLineOpen(false); }}
+            onGo={(line) => {
+              editorRef.current?.revealLineInCenter(line);
+              editorRef.current?.setPosition({ lineNumber: line, column: 1 });
+              editorRef.current?.focus();
+              setGoToLineOpen(false);
+            }}
             onClose={() => setGoToLineOpen(false)}
           />
         )}
-        <QuickOpen open={quickOpenOpen} onClose={() => setQuickOpenOpen(false)} onSelect={handleFileSelect} projectDir={projectDir} recentFiles={recentFiles} />
+        <QuickOpen
+          open={quickOpenOpen}
+          onClose={() => setQuickOpenOpen(false)}
+          onSelect={handleFileSelect}
+          projectDir={projectDir}
+          recentFiles={recentFiles}
+        />
         <CommandPalette open={commandPaletteOpen} onClose={() => setCommandPaletteOpen(false)} commands={commands} />
       </div>
     );
@@ -789,8 +1069,12 @@ function AppInner() {
           <ProjectSwitcher currentDir={projectDir} onSwitch={handleProjectSwitch} />
         </div>
         <div className="top-bar-right">
-          <button className="top-bar-shortcut" onClick={() => setQuickOpenOpen(true)} title="Quick Open (Cmd+P)">Open</button>
-          <button className="settings-btn" onClick={() => setSettingsOpen(true)}>Settings</button>
+          <button className="top-bar-shortcut" onClick={() => setQuickOpenOpen(true)} title="Quick Open (Cmd+P)">
+            Open
+          </button>
+          <button className="settings-btn" onClick={() => setSettingsOpen(true)}>
+            Settings
+          </button>
         </div>
       </div>
       <div className="app-body">
@@ -830,17 +1114,15 @@ function AppInner() {
                 </button>
               </div>
               {sidebarTab === 'files' && (
-                <FileTree rootPath={projectDir} onFileSelect={handleFileSelect} selectedFile={selectedFile ?? undefined} />
+                <FileTree
+                  rootPath={projectDir}
+                  onFileSelect={handleFileSelect}
+                  selectedFile={selectedFile ?? undefined}
+                />
               )}
-              {sidebarTab === 'search' && (
-                <SearchPanel projectDir={projectDir} onFileSelect={handleFileSelect} />
-              )}
-              {sidebarTab === 'git' && (
-                <GitPanel projectDir={projectDir} />
-              )}
-              {sidebarTab === 'outline' && (
-                <SymbolOutline filePath={selectedFile} editorRef={editorRef} />
-              )}
+              {sidebarTab === 'search' && <SearchPanel projectDir={projectDir} onFileSelect={handleFileSelect} />}
+              {sidebarTab === 'git' && <GitPanel projectDir={projectDir} />}
+              {sidebarTab === 'outline' && <SymbolOutline filePath={selectedFile} editorRef={editorRef} />}
               {sidebarTab === 'problems' && (
                 <div className="problems-panel">
                   <div className="problems-header">Problems ({diagnostics.length})</div>
@@ -860,7 +1142,9 @@ function AppInner() {
                       >
                         <span className="problems-icon">{d.severity === 'error' ? '\u2716' : '\u26A0'}</span>
                         <span className="problems-message">{d.message}</span>
-                        <span className="problems-location">{d.file.split('/').pop()}:{d.line}</span>
+                        <span className="problems-location">
+                          {d.file.split('/').pop()}:{d.line}
+                        </span>
                       </div>
                     ))}
                   </div>
@@ -886,7 +1170,9 @@ function AppInner() {
                         theme={resolvedTheme}
                         fontSize={fontSize}
                         editorInstanceRef={editorRef}
-                        onSplit={() => { if (selectedFile) setSplitFile(selectedFile); }}
+                        onSplit={() => {
+                          if (selectedFile) setSplitFile(selectedFile);
+                        }}
                         pinnedTabs={pinnedTabs}
                         onPinnedTabsChange={setPinnedTabs}
                       />
@@ -894,7 +1180,10 @@ function AppInner() {
                     <Allotment.Pane>
                       <Editor
                         filePath={splitFile}
-                        onFileSelect={(path) => { if (path) setSplitFile(path); else setSplitFile(null); }}
+                        onFileSelect={(path) => {
+                          if (path) setSplitFile(path);
+                          else setSplitFile(null);
+                        }}
                         theme={resolvedTheme}
                         fontSize={fontSize}
                       />
@@ -913,21 +1202,31 @@ function AppInner() {
                     theme={resolvedTheme}
                     fontSize={fontSize}
                     editorInstanceRef={editorRef}
-                    onSplit={() => { if (selectedFile) setSplitFile(selectedFile); }}
+                    onSplit={() => {
+                      if (selectedFile) setSplitFile(selectedFile);
+                    }}
                     pinnedTabs={pinnedTabs}
                     onPinnedTabsChange={setPinnedTabs}
                   />
                 )}
               </Allotment.Pane>
               <Allotment.Pane preferredSize="40%">
-                <TerminalTabs projectDir={projectDir} activeTerminalTab={activeTerminalTab} onActiveTabChange={setActiveTerminalTab} onSendToChat={(text) => {
-                  if (chatInputRef.current) {
-                    const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
-                    nativeSetter?.call(chatInputRef.current, text);
-                    chatInputRef.current.dispatchEvent(new Event('input', { bubbles: true }));
-                    chatInputRef.current.focus();
-                  }
-                }} />
+                <TerminalTabs
+                  projectDir={projectDir}
+                  activeTerminalTab={activeTerminalTab}
+                  onActiveTabChange={setActiveTerminalTab}
+                  onSendToChat={(text) => {
+                    if (chatInputRef.current) {
+                      const nativeSetter = Object.getOwnPropertyDescriptor(
+                        window.HTMLTextAreaElement.prototype,
+                        'value',
+                      )?.set;
+                      nativeSetter?.call(chatInputRef.current, text);
+                      chatInputRef.current.dispatchEvent(new Event('input', { bubbles: true }));
+                      chatInputRef.current.focus();
+                    }
+                  }}
+                />
               </Allotment.Pane>
             </Allotment>
           </Allotment.Pane>
@@ -946,14 +1245,40 @@ function AppInner() {
           </Allotment.Pane>
         </Allotment>
       </div>
-      <Settings open={settingsOpen} onClose={handleSettingsClose} onProjectDirChange={fetchProjectDir} theme={theme} onThemeChange={setTheme} />
-      <QuickOpen open={quickOpenOpen} onClose={() => setQuickOpenOpen(false)} onSelect={handleFileSelect} projectDir={projectDir} recentFiles={recentFiles} />
+      <Settings
+        open={settingsOpen}
+        onClose={handleSettingsClose}
+        onProjectDirChange={fetchProjectDir}
+        theme={theme}
+        onThemeChange={setTheme}
+      />
+      <QuickOpen
+        open={quickOpenOpen}
+        onClose={() => setQuickOpenOpen(false)}
+        onSelect={handleFileSelect}
+        projectDir={projectDir}
+        recentFiles={recentFiles}
+      />
       <CommandPalette open={commandPaletteOpen} onClose={() => setCommandPaletteOpen(false)} commands={commands} />
       <KeyboardHelp open={keyboardHelpOpen} onClose={() => setKeyboardHelpOpen(false)} />
-      <StatusBar filePath={selectedFile} gitBranch={gitBranch} connected={chatConnected} cursorLine={cursorPos.line} cursorCol={cursorPos.col} fontSize={fontSize} selectionInfo={selectionInfo} remoteFile={remoteFile} />
+      <StatusBar
+        filePath={selectedFile}
+        gitBranch={gitBranch}
+        connected={chatConnected}
+        cursorLine={cursorPos.line}
+        cursorCol={cursorPos.col}
+        fontSize={fontSize}
+        selectionInfo={selectionInfo}
+        remoteFile={remoteFile}
+      />
       {goToLineOpen && (
         <GoToLineDialog
-          onGo={(line) => { editorRef.current?.revealLineInCenter(line); editorRef.current?.setPosition({ lineNumber: line, column: 1 }); editorRef.current?.focus(); setGoToLineOpen(false); }}
+          onGo={(line) => {
+            editorRef.current?.revealLineInCenter(line);
+            editorRef.current?.setPosition({ lineNumber: line, column: 1 });
+            editorRef.current?.focus();
+            setGoToLineOpen(false);
+          }}
           onClose={() => setGoToLineOpen(false)}
         />
       )}
@@ -967,7 +1292,15 @@ function AppInner() {
           onClose={() => setDiffView(null)}
         />
       )}
-      {compareFiles && <FileCompareOverlay left={compareFiles.left} right={compareFiles.right} onClose={() => setCompareFiles(null)} theme={resolvedTheme} fontSize={fontSize} />}
+      {compareFiles && (
+        <FileCompareOverlay
+          left={compareFiles.left}
+          right={compareFiles.right}
+          onClose={() => setCompareFiles(null)}
+          theme={resolvedTheme}
+          fontSize={fontSize}
+        />
+      )}
     </div>
   );
 }

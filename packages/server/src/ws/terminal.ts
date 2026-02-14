@@ -11,9 +11,10 @@ export function registerTerminalWs(app: FastifyInstance, ptyManager: PtyManager)
     let session;
     try {
       session = ptyManager.create(sessionId, cols, rows);
-    } catch (err: any) {
+    } catch (err: unknown) {
       req.log.error(err, 'Failed to spawn PTY');
-      socket.send(`\r\n\x1b[31mFailed to spawn terminal: ${err.message}\x1b[0m\r\n`);
+      const msg = err instanceof Error ? err.message : 'unknown error';
+      socket.send(`\r\n\x1b[31mFailed to spawn terminal: ${msg}\x1b[0m\r\n`);
       socket.close();
       return;
     }

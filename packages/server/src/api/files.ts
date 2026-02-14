@@ -33,6 +33,20 @@ interface FileEntry {
   size?: number;
 }
 
+/** Directories to skip during recursive listing and directory browsing. */
+const SKIP_DIRS = new Set([
+  '.git',
+  'node_modules',
+  '.next',
+  'dist',
+  'build',
+  '__pycache__',
+  '.cache',
+  '.Trash',
+  '.DS_Store',
+  'target',
+]);
+
 const MAX_RECURSIVE_DEPTH = 10;
 const MAX_RECURSIVE_FILES = 2000;
 const SEARCH_MAX_RESULTS_DEFAULT = 50;
@@ -50,13 +64,12 @@ export function registerFilesApi(app: FastifyInstance) {
     const resolved = validatePath(dirPath);
     const showHidden = req.query.showHidden === '1';
 
-    const SKIP = new Set(['.git', 'node_modules', '.next', 'dist', '__pycache__', '.cache', '.Trash']);
     const entries = await fs.readdir(resolved, { withFileTypes: true });
     const dirs: { name: string; path: string }[] = [];
 
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
-      if (SKIP.has(entry.name)) continue;
+      if (SKIP_DIRS.has(entry.name)) continue;
       if (!showHidden && entry.name.startsWith('.')) continue;
       dirs.push({ name: entry.name, path: path.join(resolved, entry.name) });
     }
@@ -116,9 +129,15 @@ export function registerFilesApi(app: FastifyInstance) {
     const resolved = validatePath(filePath);
     const ext = path.extname(resolved).toLowerCase();
     const mimeMap: Record<string, string> = {
-      '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
-      '.gif': 'image/gif', '.svg': 'image/svg+xml', '.webp': 'image/webp',
-      '.ico': 'image/x-icon', '.bmp': 'image/bmp', '.avif': 'image/avif',
+      '.png': 'image/png',
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.gif': 'image/gif',
+      '.svg': 'image/svg+xml',
+      '.webp': 'image/webp',
+      '.ico': 'image/x-icon',
+      '.bmp': 'image/bmp',
+      '.avif': 'image/avif',
     };
     const mime = mimeMap[ext] || 'application/octet-stream';
     const data = await fs.readFile(resolved);
@@ -189,7 +208,6 @@ export function registerFilesApi(app: FastifyInstance) {
   // List all files recursively (for fuzzy finder)
   app.get<{ Querystring: { path?: string } }>('/api/files/list', async (req) => {
     const dir = validatePath(req.query.path || process.cwd());
-    const SKIP = new Set(['.git', 'node_modules', '.next', 'dist', 'build', '.DS_Store', '__pycache__', '.cache', 'target']);
     const files: string[] = [];
 
     async function walk(current: string, depth: number) {
@@ -197,7 +215,7 @@ export function registerFilesApi(app: FastifyInstance) {
       try {
         const entries = await fs.readdir(current, { withFileTypes: true });
         for (const entry of entries) {
-          if (entry.name.startsWith('.') || SKIP.has(entry.name)) continue;
+          if (entry.name.startsWith('.') || SKIP_DIRS.has(entry.name)) continue;
           const full = path.join(current, entry.name);
           if (entry.isDirectory()) {
             await walk(full, depth + 1);
@@ -205,7 +223,9 @@ export function registerFilesApi(app: FastifyInstance) {
             files.push(full);
           }
         }
-      } catch { /* skip unreadable dirs */ }
+      } catch {
+        /* skip unreadable dirs */
+      }
     }
 
     await walk(dir, 0);
@@ -260,15 +280,34 @@ export function registerFilesApi(app: FastifyInstance) {
       const limit = parseInt(maxResults || String(SEARCH_MAX_RESULTS_DEFAULT), 10);
 
       // Each --include must be a separate flag (brace expansion is a shell feature, not supported by execFile)
-      const includeExts = ['ts', 'tsx', 'js', 'jsx', 'json', 'md', 'css', 'html', 'py', 'rs', 'go', 'sh', 'yaml', 'yml', 'toml', 'sql', 'txt'];
+      const includeExts = [
+        'ts',
+        'tsx',
+        'js',
+        'jsx',
+        'json',
+        'md',
+        'css',
+        'html',
+        'py',
+        'rs',
+        'go',
+        'sh',
+        'yaml',
+        'yml',
+        'toml',
+        'sql',
+        'txt',
+      ];
       const grepFlags: string[] = ['-rn', ...includeExts.map((ext) => `--include=*.${ext}`)];
       if (ignoreCase === '1') grepFlags.push('-i');
       if (!regex || regex !== '1') grepFlags.push('-F'); // fixed string (non-regex) by default
 
       try {
-        const { stdout } = await execFileAsync('grep', [
-          ...grepFlags, '-l', '--', q, dir,
-        ], { maxBuffer: SEARCH_MAX_BUFFER, timeout: SEARCH_TIMEOUT_MS });
+        const { stdout } = await execFileAsync('grep', [...grepFlags, '-l', '--', q, dir], {
+          maxBuffer: SEARCH_MAX_BUFFER,
+          timeout: SEARCH_TIMEOUT_MS,
+        });
 
         const files = stdout.trim().split('\n').filter(Boolean).slice(0, limit);
 
@@ -281,17 +320,23 @@ export function registerFilesApi(app: FastifyInstance) {
 
         for (const file of files) {
           try {
-            const { stdout: lineOutput } = await execFileAsync('grep', [
-              ...lineFlags, q, file,
-            ], { maxBuffer: SEARCH_LINE_MAX_BUFFER, timeout: SEARCH_LINE_TIMEOUT_MS });
-
-            const matches = lineOutput.trim().split('\n').filter(Boolean).slice(0, SEARCH_MAX_LINES_PER_FILE).map((line) => {
-              const colonIdx = line.indexOf(':');
-              return {
-                line: parseInt(line.substring(0, colonIdx), 10),
-                content: line.substring(colonIdx + 1).trim(),
-              };
+            const { stdout: lineOutput } = await execFileAsync('grep', [...lineFlags, q, file], {
+              maxBuffer: SEARCH_LINE_MAX_BUFFER,
+              timeout: SEARCH_LINE_TIMEOUT_MS,
             });
+
+            const matches = lineOutput
+              .trim()
+              .split('\n')
+              .filter(Boolean)
+              .slice(0, SEARCH_MAX_LINES_PER_FILE)
+              .map((line) => {
+                const colonIdx = line.indexOf(':');
+                return {
+                  line: parseInt(line.substring(0, colonIdx), 10),
+                  content: line.substring(colonIdx + 1).trim(),
+                };
+              });
 
             results.push({ file, matches });
           } catch {
@@ -300,12 +345,12 @@ export function registerFilesApi(app: FastifyInstance) {
         }
 
         return { query: q, results };
-      } catch (err: any) {
+      } catch (err: unknown) {
         // grep returns exit code 1 when no matches found
-        if (err.code === 1) {
+        if (err && typeof err === 'object' && 'code' in err && err.code === 1) {
           return { query: q, results: [] };
         }
-        return reply.status(500).send({ error: err.message || 'Search failed' });
+        return reply.status(500).send({ error: err instanceof Error ? err.message : 'Search failed' });
       }
     },
   );
@@ -339,8 +384,8 @@ export function registerFilesApi(app: FastifyInstance) {
             await fs.writeFile(resolved, updated, 'utf-8');
             replaced++;
           }
-        } catch (err: any) {
-          errors.push(`${filePath}: ${err.message}`);
+        } catch (err: unknown) {
+          errors.push(`${filePath}: ${err instanceof Error ? err.message : 'unknown error'}`);
         }
       }
       return { replaced, errors };

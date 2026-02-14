@@ -70,9 +70,7 @@ export default function BottomSheet({ open, onClose, height = '85vh', children }
         >
           <div className="bottom-sheet-handle-bar" />
         </div>
-        <div className="bottom-sheet-content">
-          {children}
-        </div>
+        <div className="bottom-sheet-content">{children}</div>
       </div>
     </div>
   );

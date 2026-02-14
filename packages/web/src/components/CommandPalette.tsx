@@ -31,20 +31,23 @@ export default function CommandPalette({ open, onClose, commands }: CommandPalet
     return commands.filter((c) => c.label.toLowerCase().includes(q));
   }, [query, commands]);
 
-  const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') {
-      onClose();
-    } else if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      setSelectedIndex((i) => Math.min(i + 1, filtered.length - 1));
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      setSelectedIndex((i) => Math.max(i - 1, 0));
-    } else if (e.key === 'Enter' && filtered.length > 0) {
-      filtered[selectedIndex].action();
-      onClose();
-    }
-  }, [filtered, selectedIndex, onClose]);
+  const handleKeyDown = useCallback(
+    (e: React.KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSelectedIndex((i) => Math.min(i + 1, filtered.length - 1));
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSelectedIndex((i) => Math.max(i - 1, 0));
+      } else if (e.key === 'Enter' && filtered.length > 0) {
+        filtered[selectedIndex].action();
+        onClose();
+      }
+    },
+    [filtered, selectedIndex, onClose],
+  );
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -68,16 +71,17 @@ export default function CommandPalette({ open, onClose, commands }: CommandPalet
             <div
               key={cmd.id}
               className={`quickopen-item ${i === selectedIndex ? 'selected' : ''}`}
-              onClick={() => { cmd.action(); onClose(); }}
+              onClick={() => {
+                cmd.action();
+                onClose();
+              }}
               onMouseEnter={() => setSelectedIndex(i)}
             >
               <span className="quickopen-item-name">{cmd.label}</span>
               {cmd.shortcut && <span className="quickopen-item-shortcut">{cmd.shortcut}</span>}
             </div>
           ))}
-          {filtered.length === 0 && (
-            <div className="quickopen-empty">No commands match</div>
-          )}
+          {filtered.length === 0 && <div className="quickopen-empty">No commands match</div>}
         </div>
       </div>
     </div>

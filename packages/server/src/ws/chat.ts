@@ -44,18 +44,19 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
   const provider = new OpenAICompatibleProvider(config);
   const agentEngine = new AgentEngine(config);
 
-  app.get('/ws/chat', { websocket: true }, (socket, req) => {
+  app.get('/ws/chat', { websocket: true }, (socket) => {
     const projectDir = config.project.directory;
 
     // Get or create persistent session
     let session = sessions.get(projectDir);
     if (!session) {
       const state = loadState(projectDir);
-      const messages: ChatMessage[] = state.chatMessages.length > 0
-        ? state.chatMessages
-        : config.llm.systemPrompt
-          ? [{ role: 'system', content: config.llm.systemPrompt }]
-          : [];
+      const messages: ChatMessage[] =
+        state.chatMessages.length > 0
+          ? state.chatMessages
+          : config.llm.systemPrompt
+            ? [{ role: 'system', content: config.llm.systemPrompt }]
+            : [];
 
       session = {
         messages,
@@ -76,12 +77,14 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
 
     // Send history from session memory (always up-to-date, survives WS drops)
     if (session.displayItems.length > 0) {
-      socket.send(JSON.stringify({
-        type: 'history',
-        items: session.displayItems,
-        agentMode: session.agentMode,
-        selectedAgent: session.displaySelectedAgent,
-      }));
+      socket.send(
+        JSON.stringify({
+          type: 'history',
+          items: session.displayItems,
+          agentMode: session.agentMode,
+          selectedAgent: session.displaySelectedAgent,
+        }),
+      );
     }
 
     // If there's a stream in progress (or one completed while disconnected), replay it
@@ -144,9 +147,7 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
             useAgent = true;
           }
 
-          const ollamaModel = selectedAgent?.startsWith('ollama:')
-            ? selectedAgent.slice('ollama:'.length)
-            : undefined;
+          const ollamaModel = selectedAgent?.startsWith('ollama:') ? selectedAgent.slice('ollama:'.length) : undefined;
 
           // Begin streaming — buffer all output for replay resilience
           session!.isStreaming = true;
@@ -164,11 +165,11 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
 
             let cliContent = content;
             if (!cliProvider.hasSession) {
-              const history = session!.messages.filter(m => m.role !== 'system').slice(0, -1);
+              const history = session!.messages.filter((m) => m.role !== 'system').slice(0, -1);
               if (history.length > 0) {
-                const contextLines = history.map(m =>
-                  `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`
-                ).join('\n\n');
+                const contextLines = history
+                  .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`)
+                  .join('\n\n');
                 cliContent = `Here is the conversation so far with a different model. Continue from where it left off.\n\n${contextLines}\n\nUser: ${content}`;
               }
             }
@@ -192,10 +193,13 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
                     break;
                 }
               }
-            } catch (err: any) {
-              const msg = err?.message || 'CLI agent error';
-              const hint = msg.includes('ENOENT') ? ' — is the CLI installed and in PATH?' :
-                           msg.includes('ECONNREFUSED') ? ' — is the service running?' : '';
+            } catch (err: unknown) {
+              const msg = err instanceof Error ? err.message : 'CLI agent error';
+              const hint = msg.includes('ENOENT')
+                ? ' — is the CLI installed and in PATH?'
+                : msg.includes('ECONNREFUSED')
+                  ? ' — is the service running?'
+                  : '';
               sessionSend(session!, { type: 'error', content: `${selectedAgent} error: ${msg}${hint}` });
             } finally {
               session!.activeCLIProvider = null;
@@ -241,11 +245,15 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
                     break;
                 }
               }
-            } catch (err: any) {
-              const msg = err?.message || 'Agent error';
-              const hint = msg.includes('ECONNREFUSED') ? ' — is the LLM server running?' :
-                           msg.includes('401') ? ' — check your API key' :
-                           msg.includes('404') ? ' — model not found, check config' : '';
+            } catch (err: unknown) {
+              const msg = err instanceof Error ? err.message : 'Agent error';
+              const hint = msg.includes('ECONNREFUSED')
+                ? ' — is the LLM server running?'
+                : msg.includes('401')
+                  ? ' — check your API key'
+                  : msg.includes('404')
+                    ? ' — model not found, check config'
+                    : '';
               sessionSend(session!, { type: 'error', content: `Agent error: ${msg}${hint}` });
             }
           } else {
@@ -256,13 +264,19 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
                 assistantContent += token;
                 sessionSend(session!, { type: 'token', content: token });
               }
-            } catch (err: any) {
-              const msg = err?.message || 'LLM request failed';
-              const hint = msg.includes('ECONNREFUSED') ? ' — is the LLM server running? Check Settings > Base URL' :
-                           msg.includes('401') || msg.includes('Unauthorized') ? ' — invalid API key, check Settings' :
-                           msg.includes('404') ? ' — model not found, check Settings > Model' :
-                           msg.includes('429') ? ' — rate limited, try again shortly' :
-                           msg.includes('timeout') || msg.includes('ETIMEDOUT') ? ' — request timed out, try again' : '';
+            } catch (err: unknown) {
+              const msg = err instanceof Error ? err.message : 'LLM request failed';
+              const hint = msg.includes('ECONNREFUSED')
+                ? ' — is the LLM server running? Check Settings > Base URL'
+                : msg.includes('401') || msg.includes('Unauthorized')
+                  ? ' — invalid API key, check Settings'
+                  : msg.includes('404')
+                    ? ' — model not found, check Settings > Model'
+                    : msg.includes('429')
+                      ? ' — rate limited, try again shortly'
+                      : msg.includes('timeout') || msg.includes('ETIMEDOUT')
+                        ? ' — request timed out, try again'
+                        : '';
               sessionSend(session!, { type: 'error', content: `LLM error: ${msg}${hint}` });
             }
 
@@ -301,7 +315,15 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
 
         if (msg.type === 'sync_ui') {
           // Cross-device UI state sync — save and broadcast to OTHER clients
-          const uiFields = ['selectedFile', 'openFiles', 'sidebarTab', 'activeTab', 'activeTerminalTab', 'chatInputDraft', 'theme'];
+          const uiFields = [
+            'selectedFile',
+            'openFiles',
+            'sidebarTab',
+            'activeTab',
+            'activeTerminalTab',
+            'chatInputDraft',
+            'theme',
+          ];
           const updates: Record<string, unknown> = {};
           for (const key of uiFields) {
             if (msg[key] !== undefined) updates[key] = msg[key];

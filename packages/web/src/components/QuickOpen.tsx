@@ -23,7 +23,7 @@ export default function QuickOpen({ open, onClose, onSelect, projectDir, isMobil
     setSelectedIndex(0);
     const params = projectDir ? `?path=${encodeURIComponent(projectDir)}` : '';
     fetch(`/api/files/list${params}`)
-      .then((r) => r.ok ? r.json() : { files: [] })
+      .then((r) => (r.ok ? r.json() : { files: [] }))
       .then((data) => setAllFiles(data.files || []))
       .catch(() => {});
     // Focus input after render
@@ -69,20 +69,23 @@ export default function QuickOpen({ open, onClose, onSelect, projectDir, isMobil
     return scored.slice(0, 50).map((s) => s.file);
   }, [query, allFiles, projectDir, recentFiles]);
 
-  const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') {
-      onClose();
-    } else if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      setSelectedIndex((i) => Math.min(i + 1, filtered.length - 1));
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      setSelectedIndex((i) => Math.max(i - 1, 0));
-    } else if (e.key === 'Enter' && filtered.length > 0) {
-      onSelect(filtered[selectedIndex]);
-      onClose();
-    }
-  }, [filtered, selectedIndex, onSelect, onClose]);
+  const handleKeyDown = useCallback(
+    (e: React.KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSelectedIndex((i) => Math.min(i + 1, filtered.length - 1));
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSelectedIndex((i) => Math.max(i - 1, 0));
+      } else if (e.key === 'Enter' && filtered.length > 0) {
+        onSelect(filtered[selectedIndex]);
+        onClose();
+      }
+    },
+    [filtered, selectedIndex, onSelect, onClose],
+  );
 
   // Reset selection when query changes
   useEffect(() => {
@@ -110,7 +113,10 @@ export default function QuickOpen({ open, onClose, onSelect, projectDir, isMobil
             <div
               key={file}
               className={`quickopen-item ${i === selectedIndex ? 'selected' : ''}`}
-              onClick={() => { onSelect(file); onClose(); }}
+              onClick={() => {
+                onSelect(file);
+                onClose();
+              }}
               onMouseEnter={() => setSelectedIndex(i)}
             >
               <span className="quickopen-item-name">{name}</span>
@@ -119,9 +125,7 @@ export default function QuickOpen({ open, onClose, onSelect, projectDir, isMobil
             </div>
           );
         })}
-        {filtered.length === 0 && query && (
-          <div className="quickopen-empty">No files match</div>
-        )}
+        {filtered.length === 0 && query && <div className="quickopen-empty">No files match</div>}
       </div>
     </>
   );

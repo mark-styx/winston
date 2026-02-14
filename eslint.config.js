@@ -43,6 +43,9 @@ export default tseslint.config(
     },
     rules: {
       ...reactHooks.configs.recommended.rules,
+      // Downgrade set-state-in-effect to warn — many legitimate patterns
+      // (loading states, derived state sync) trigger this strict rule
+      'react-hooks/set-state-in-effect': 'warn',
     },
   },
 

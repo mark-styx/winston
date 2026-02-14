@@ -1,7 +1,7 @@
 import { useEffect, useState, lazy, Suspense } from 'react';
 import BottomSheet from './BottomSheet';
 
-const DiffEditor = lazy(() => import('@monaco-editor/react').then(m => ({ default: m.DiffEditor })));
+const DiffEditor = lazy(() => import('@monaco-editor/react').then((m) => ({ default: m.DiffEditor })));
 
 interface DiffViewProps {
   open: boolean;
@@ -21,7 +21,7 @@ export default function DiffView({ open, filePath, newContent, language, onApply
     if (!open || !filePath) return;
     setLoading(true);
     fetch(`/api/files/read?path=${encodeURIComponent(filePath)}`)
-      .then((r) => r.ok ? r.json() : { content: '' })
+      .then((r) => (r.ok ? r.json() : { content: '' }))
       .then((data) => setOriginal(data.content || ''))
       .catch(() => setOriginal(''))
       .finally(() => setLoading(false));
@@ -36,8 +36,12 @@ export default function DiffView({ open, filePath, newContent, language, onApply
       <div className="diff-header">
         <span className="diff-title">Apply to {fileName}</span>
         <div className="diff-actions">
-          <button className="diff-cancel-btn" onClick={onClose}>Cancel</button>
-          <button className="diff-apply-btn" onClick={onApply}>Apply Changes</button>
+          <button className="diff-cancel-btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="diff-apply-btn" onClick={onApply}>
+            Apply Changes
+          </button>
         </div>
       </div>
       <div className="diff-content">

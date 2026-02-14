@@ -129,12 +129,14 @@ export function saveConfig(config: WinstonConfig): void {
     project: {
       directory: config.project.directory,
     },
-    ...(config.cli.claudePath || config.cli.cursorPath ? {
-      cli: {
-        ...(config.cli.claudePath ? { claudePath: config.cli.claudePath } : {}),
-        ...(config.cli.cursorPath ? { cursorPath: config.cli.cursorPath } : {}),
-      },
-    } : {}),
+    ...(config.cli.claudePath || config.cli.cursorPath
+      ? {
+          cli: {
+            ...(config.cli.claudePath ? { claudePath: config.cli.claudePath } : {}),
+            ...(config.cli.cursorPath ? { cursorPath: config.cli.cursorPath } : {}),
+          },
+        }
+      : {}),
   };
 
   const tmpPath = configPath + '.tmp';

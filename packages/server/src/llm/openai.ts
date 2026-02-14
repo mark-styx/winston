@@ -19,6 +19,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
   async *chat(messages: ChatMessage[], model?: string): AsyncIterable<string> {
     const stream = await this.getClient().chat.completions.create({
       model: model || this.config.llm.model,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- OpenAI SDK type bridge
       messages: messages as any,
       stream: true,
     });
@@ -34,7 +35,9 @@ export class OpenAICompatibleProvider implements LLMProvider {
   async *chatWithTools(messages: ChatMessage[], tools: ToolDefinition[], model?: string): AsyncIterable<ChatEvent> {
     const stream = await this.getClient().chat.completions.create({
       model: model || this.config.llm.model,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- OpenAI SDK type bridge
       messages: messages as any,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- OpenAI SDK type bridge
       tools: tools as any,
       stream: true,
     });

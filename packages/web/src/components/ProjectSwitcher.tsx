@@ -20,7 +20,7 @@ export default function ProjectSwitcher({ currentDir, onSwitch }: ProjectSwitche
   useEffect(() => {
     if (!open) return;
     fetch('/api/projects/recent')
-      .then((r) => r.ok ? r.json() : [])
+      .then((r) => (r.ok ? r.json() : []))
       .then((data) => setProjects(data))
       .catch(() => {});
   }, [open]);
@@ -40,22 +40,25 @@ export default function ProjectSwitcher({ currentDir, onSwitch }: ProjectSwitche
 
   const displayName = currentDir ? currentDir.split('/').pop() : 'No project';
 
-  const handleSelect = useCallback((dir: string) => {
-    setOpen(false);
-    setShowPicker(false);
-    if (dir !== currentDir) {
-      fetch('/api/config/project', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ directory: dir }),
-      })
-        .then((r) => r.json())
-        .then((data) => {
-          if (data.success) onSwitch(dir);
+  const handleSelect = useCallback(
+    (dir: string) => {
+      setOpen(false);
+      setShowPicker(false);
+      if (dir !== currentDir) {
+        fetch('/api/config/project', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ directory: dir }),
         })
-        .catch(() => {});
-    }
-  }, [currentDir, onSwitch]);
+          .then((r) => r.json())
+          .then((data) => {
+            if (data.success) onSwitch(dir);
+          })
+          .catch(() => {});
+      }
+    },
+    [currentDir, onSwitch],
+  );
 
   const handleRemove = useCallback(async (e: React.MouseEvent, dir: string) => {
     e.stopPropagation();
@@ -69,24 +72,31 @@ export default function ProjectSwitcher({ currentDir, onSwitch }: ProjectSwitche
       if (data.success) {
         setProjects((prev) => prev.filter((p) => p.directory !== dir));
       }
-    } catch { /* ignore */ }
+    } catch {
+      /* ignore */
+    }
   }, []);
 
-  const handleFolderSelect = useCallback(async (dir: string) => {
-    try {
-      const resp = await fetch('/api/config/project', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ directory: dir }),
-      });
-      const data = await resp.json();
-      if (data.success) {
-        setOpen(false);
-        setShowPicker(false);
-        onSwitch(data.project.directory);
+  const handleFolderSelect = useCallback(
+    async (dir: string) => {
+      try {
+        const resp = await fetch('/api/config/project', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ directory: dir }),
+        });
+        const data = await resp.json();
+        if (data.success) {
+          setOpen(false);
+          setShowPicker(false);
+          onSwitch(data.project.directory);
+        }
+      } catch {
+        /* ignore */
       }
-    } catch { /* ignore */ }
-  }, [onSwitch]);
+    },
+    [onSwitch],
+  );
 
   return (
     <div className="project-switcher" ref={dropdownRef}>
@@ -97,15 +107,10 @@ export default function ProjectSwitcher({ currentDir, onSwitch }: ProjectSwitche
       {open && (
         <div className="project-switcher-dropdown">
           {showPicker ? (
-            <FolderPicker
-              onSelect={handleFolderSelect}
-              onCancel={() => setShowPicker(false)}
-            />
+            <FolderPicker onSelect={handleFolderSelect} onCancel={() => setShowPicker(false)} />
           ) : (
             <>
-              {projects.length === 0 && (
-                <div className="project-switcher-empty">No recent projects</div>
-              )}
+              {projects.length === 0 && <div className="project-switcher-empty">No recent projects</div>}
               {projects.map((p) => {
                 const name = p.directory.split('/').pop();
                 const isActive = p.directory === currentDir;

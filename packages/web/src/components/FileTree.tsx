@@ -5,16 +5,20 @@ import { usePullToRefresh } from '../hooks/usePullToRefresh';
 import { useLongPress } from '../hooks/useLongPress';
 
 const FILE_TYPE_COLORS: Record<string, string> = {
-  ts: '#3178c6', tsx: '#3178c6',
-  js: '#f7df1e', jsx: '#f7df1e',
+  ts: '#3178c6',
+  tsx: '#3178c6',
+  js: '#f7df1e',
+  jsx: '#f7df1e',
   py: '#3776ab',
-  css: '#1572b6', scss: '#cf649a',
+  css: '#1572b6',
+  scss: '#cf649a',
   html: '#e34f26',
   json: '#a8a8a8',
   md: '#ffffff',
   rs: '#dea584',
   go: '#00add8',
-  yaml: '#cb171e', yml: '#cb171e',
+  yaml: '#cb171e',
+  yml: '#cb171e',
   sh: '#89e051',
   sql: '#e38c00',
   svg: '#ffb13b',
@@ -67,30 +71,31 @@ function TreeNode({ entry, onFileSelect, selectedFile, level, onContextMenu }: T
     }
   }, [entry, expanded, listDirectory, onFileSelect]);
 
-  const handleContextMenu = useCallback((e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    onContextMenu(e, entry);
-  }, [entry, onContextMenu]);
+  const handleContextMenu = useCallback(
+    (e: React.MouseEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      onContextMenu(e, entry);
+    },
+    [entry, onContextMenu],
+  );
 
-  const handleLongPress = useCallback((x: number, y: number) => {
-    const syntheticEvent = { clientX: x, clientY: y, preventDefault: () => {}, stopPropagation: () => {} } as React.MouseEvent;
-    onContextMenu(syntheticEvent, entry);
-  }, [entry, onContextMenu]);
+  const handleLongPress = useCallback(
+    (x: number, y: number) => {
+      const syntheticEvent = {
+        clientX: x,
+        clientY: y,
+        preventDefault: () => {},
+        stopPropagation: () => {},
+      } as React.MouseEvent;
+      onContextMenu(syntheticEvent, entry);
+    },
+    [entry, onContextMenu],
+  );
 
   const longPressHandlers = useLongPress(handleLongPress);
 
-  // Refresh children when entry changes
-  const refreshChildren = useCallback(async () => {
-    if (expanded && entry.type === 'directory') {
-      const listing = await listDirectory(entry.path);
-      setChildren(listing.entries);
-    }
-  }, [expanded, entry, listDirectory]);
-
-  const icon = entry.type === 'directory'
-    ? expanded ? '\u25BE ' : '\u25B8 '
-    : '  ';
+  const icon = entry.type === 'directory' ? (expanded ? '\u25BE ' : '\u25B8 ') : '  ';
 
   return (
     <div>
@@ -104,22 +109,24 @@ function TreeNode({ entry, onFileSelect, selectedFile, level, onContextMenu }: T
         onTouchMove={longPressHandlers.onTouchMove}
       >
         <span className="tree-icon">{icon}</span>
-        {entry.type === 'file' && (() => {
-          const color = getFileTypeColor(entry.name);
-          return color ? <span className="tree-type-dot" style={{ background: color }} /> : null;
-        })()}
+        {entry.type === 'file' &&
+          (() => {
+            const color = getFileTypeColor(entry.name);
+            return color ? <span className="tree-type-dot" style={{ background: color }} /> : null;
+          })()}
         <span className="tree-name">{entry.name}</span>
       </div>
-      {expanded && children.map((child) => (
-        <TreeNode
-          key={child.path}
-          entry={child}
-          onFileSelect={onFileSelect}
-          selectedFile={selectedFile}
-          level={level + 1}
-          onContextMenu={onContextMenu}
-        />
-      ))}
+      {expanded &&
+        children.map((child) => (
+          <TreeNode
+            key={child.path}
+            entry={child}
+            onFileSelect={onFileSelect}
+            selectedFile={selectedFile}
+            level={level + 1}
+            onContextMenu={onContextMenu}
+          />
+        ))}
     </div>
   );
 }
@@ -167,23 +174,28 @@ export default function FileTree({ rootPath, onFileSelect, selectedFile, isMobil
   const { refreshing } = usePullToRefresh(contentRef, refresh);
   const [dragOver, setDragOver] = useState(false);
 
-  const handleDrop = useCallback(async (e: DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setDragOver(false);
-    const files = e.dataTransfer?.files;
-    if (!files || files.length === 0) return;
-    for (const file of Array.from(files)) {
-      const formData = new FormData();
-      formData.append('file', file);
-      formData.append('path', currentPath || rootPath || '');
-      try {
-        await fetch('/api/files/upload', { method: 'POST', body: formData });
-      } catch { /* ignore */ }
-    }
-    refresh();
-    onUploadComplete?.();
-  }, [currentPath, rootPath, refresh, onUploadComplete]);
+  const handleDrop = useCallback(
+    async (e: DragEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setDragOver(false);
+      const files = e.dataTransfer?.files;
+      if (!files || files.length === 0) return;
+      for (const file of Array.from(files)) {
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('path', currentPath || rootPath || '');
+        try {
+          await fetch('/api/files/upload', { method: 'POST', body: formData });
+        } catch {
+          /* ignore */
+        }
+      }
+      refresh();
+      onUploadComplete?.();
+    },
+    [currentPath, rootPath, refresh, onUploadComplete],
+  );
 
   const handleDragOver = useCallback((e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -220,15 +232,18 @@ export default function FileTree({ rootPath, onFileSelect, selectedFile, isMobil
     });
   }, []);
 
-  const handleRootContextMenu = useCallback((e: React.MouseEvent) => {
-    e.preventDefault();
-    setContextMenu({
-      x: e.clientX,
-      y: e.clientY,
-      entry: null,
-      parentPath: currentPath,
-    });
-  }, [currentPath]);
+  const handleRootContextMenu = useCallback(
+    (e: React.MouseEvent) => {
+      e.preventDefault();
+      setContextMenu({
+        x: e.clientX,
+        y: e.clientY,
+        entry: null,
+        parentPath: currentPath,
+      });
+    },
+    [currentPath],
+  );
 
   const startNewFile = useCallback(() => {
     if (!contextMenu) return;
@@ -295,50 +310,60 @@ export default function FileTree({ rootPath, onFileSelect, selectedFile, isMobil
     setInputState(null);
   }, [inputState, inputValue, writeFile, mkdir, renameFile, refresh, onFileSelect]);
 
-  const handleInputKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') {
-      submitInput();
-    } else if (e.key === 'Escape') {
-      setInputState(null);
-    }
-  }, [submitInput]);
-
-  const handleFileUpload = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-    for (const file of Array.from(files)) {
-      const formData = new FormData();
-      formData.append('file', file);
-      formData.append('path', currentPath || rootPath || '');
-      try {
-        const resp = await fetch('/api/files/upload', { method: 'POST', body: formData });
-        if (!resp.ok) throw new Error('Upload failed');
-      } catch {
-        // handled below
+  const handleInputKeyDown = useCallback(
+    (e: React.KeyboardEvent) => {
+      if (e.key === 'Enter') {
+        submitInput();
+      } else if (e.key === 'Escape') {
+        setInputState(null);
       }
-    }
-    refresh();
-    onUploadComplete?.();
-    // Reset input so same file can be re-selected
-    if (fileUploadRef.current) fileUploadRef.current.value = '';
-  }, [currentPath, rootPath, refresh, onUploadComplete]);
+    },
+    [submitInput],
+  );
+
+  const handleFileUpload = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const files = e.target.files;
+      if (!files || files.length === 0) return;
+      for (const file of Array.from(files)) {
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('path', currentPath || rootPath || '');
+        try {
+          const resp = await fetch('/api/files/upload', { method: 'POST', body: formData });
+          if (!resp.ok) throw new Error('Upload failed');
+        } catch {
+          // handled below
+        }
+      }
+      refresh();
+      onUploadComplete?.();
+      // Reset input so same file can be re-selected
+      if (fileUploadRef.current) fileUploadRef.current.value = '';
+    },
+    [currentPath, rootPath, refresh, onUploadComplete],
+  );
 
   return (
-    <div className={`file-tree ${dragOver ? 'drag-over' : ''}`} onContextMenu={handleRootContextMenu} onDrop={handleDrop} onDragOver={handleDragOver} onDragLeave={handleDragLeave}>
+    <div
+      className={`file-tree ${dragOver ? 'drag-over' : ''}`}
+      onContextMenu={handleRootContextMenu}
+      onDrop={handleDrop}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+    >
       <div className="file-tree-header">
         <span className="file-tree-title">FILES</span>
         {isMobile && (
           <>
-            <button className="file-tree-upload-btn" onClick={() => fileUploadRef.current?.click()} title="Upload files">
+            <button
+              className="file-tree-upload-btn"
+              onClick={() => fileUploadRef.current?.click()}
+              title="Upload files"
+            >
               Upload
             </button>
-            <input
-              ref={fileUploadRef}
-              type="file"
-              multiple
-              style={{ display: 'none' }}
-              onChange={handleFileUpload}
-            />
+            <input ref={fileUploadRef} type="file" multiple style={{ display: 'none' }} onChange={handleFileUpload} />
           </>
         )}
       </div>
@@ -360,7 +385,11 @@ export default function FileTree({ rootPath, onFileSelect, selectedFile, isMobil
       {inputState && (
         <div className="tree-inline-input">
           <span className="tree-inline-label">
-            {inputState.type === 'new_file' ? 'New file:' : inputState.type === 'new_folder' ? 'New folder:' : 'Rename:'}
+            {inputState.type === 'new_file'
+              ? 'New file:'
+              : inputState.type === 'new_folder'
+                ? 'New folder:'
+                : 'Rename:'}
           </span>
           <input
             ref={inputRef}
@@ -375,23 +404,33 @@ export default function FileTree({ rootPath, onFileSelect, selectedFile, isMobil
 
       {/* Context menu */}
       {contextMenu && (
-        <div
-          className="tree-context-menu"
-          style={{ top: contextMenu.y, left: contextMenu.x }}
-        >
-          <div className="tree-context-item" onClick={startNewFile}>New File</div>
-          <div className="tree-context-item" onClick={startNewFolder}>New Folder</div>
+        <div className="tree-context-menu" style={{ top: contextMenu.y, left: contextMenu.x }}>
+          <div className="tree-context-item" onClick={startNewFile}>
+            New File
+          </div>
+          <div className="tree-context-item" onClick={startNewFolder}>
+            New Folder
+          </div>
           {contextMenu.entry && (
             <>
               <div className="tree-context-separator" />
-              <div className="tree-context-item" onClick={startRename}>Rename</div>
-              <div className="tree-context-item" onClick={() => {
-                if (contextMenu.entry) {
-                  navigator.clipboard.writeText(contextMenu.entry.path);
-                }
-                setContextMenu(null);
-              }}>Copy Path</div>
-              <div className="tree-context-item tree-context-danger" onClick={handleDelete}>Delete</div>
+              <div className="tree-context-item" onClick={startRename}>
+                Rename
+              </div>
+              <div
+                className="tree-context-item"
+                onClick={() => {
+                  if (contextMenu.entry) {
+                    navigator.clipboard.writeText(contextMenu.entry.path);
+                  }
+                  setContextMenu(null);
+                }}
+              >
+                Copy Path
+              </div>
+              <div className="tree-context-item tree-context-danger" onClick={handleDelete}>
+                Delete
+              </div>
             </>
           )}
         </div>

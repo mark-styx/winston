@@ -6,20 +6,20 @@ interface LongPressHandlers {
   onTouchMove: (e: React.TouchEvent) => void;
 }
 
-export function useLongPress(
-  callback: (x: number, y: number) => void,
-  delay = 500,
-): LongPressHandlers {
+export function useLongPress(callback: (x: number, y: number) => void, delay = 500): LongPressHandlers {
   const timerRef = useRef<ReturnType<typeof setTimeout>>();
   const startPos = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
 
-  const onTouchStart = useCallback((e: React.TouchEvent) => {
-    const touch = e.touches[0];
-    startPos.current = { x: touch.clientX, y: touch.clientY };
-    timerRef.current = setTimeout(() => {
-      callback(touch.clientX, touch.clientY);
-    }, delay);
-  }, [callback, delay]);
+  const onTouchStart = useCallback(
+    (e: React.TouchEvent) => {
+      const touch = e.touches[0];
+      startPos.current = { x: touch.clientX, y: touch.clientY };
+      timerRef.current = setTimeout(() => {
+        callback(touch.clientX, touch.clientY);
+      }, delay);
+    },
+    [callback, delay],
+  );
 
   const onTouchEnd = useCallback(() => {
     clearTimeout(timerRef.current);

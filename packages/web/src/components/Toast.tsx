@@ -46,11 +46,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       {children}
       <div className="toast-container">
         {messages.map((msg) => (
-          <div
-            key={msg.id}
-            className={`toast toast-${msg.type}`}
-            onClick={() => dismiss(msg.id)}
-          >
+          <div key={msg.id} className={`toast toast-${msg.type}`} onClick={() => dismiss(msg.id)}>
             {msg.text}
           </div>
         ))}

@@ -1,5 +1,5 @@
 import type { WinstonConfig } from '../config.js';
-import type { ChatMessage, ChatEvent } from '../llm/provider.js';
+import type { ChatMessage } from '../llm/provider.js';
 import { OpenAICompatibleProvider } from '../llm/openai.js';
 import { agentToolDefinitions, executeTool } from './tools.js';
 
@@ -29,7 +29,7 @@ export class AgentEngine {
       iterations++;
 
       let textContent = '';
-      let pendingToolCalls: Array<{ id: string; name: string; arguments: string }> = [];
+      const pendingToolCalls: Array<{ id: string; name: string; arguments: string }> = [];
       let hasToolCalls = false;
 
       try {
@@ -61,8 +61,8 @@ export class AgentEngine {
             };
           }
         }
-      } catch (err: any) {
-        yield { type: 'error', content: err?.message || 'LLM request failed' };
+      } catch (err: unknown) {
+        yield { type: 'error', content: err instanceof Error ? err.message : 'LLM request failed' };
         return;
       }
 
@@ -88,6 +88,7 @@ export class AgentEngine {
 
       // Execute each tool call and append results
       for (const tc of pendingToolCalls) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- executeTool requires dynamic property access
         let args: Record<string, any>;
         try {
           args = JSON.parse(tc.arguments);
