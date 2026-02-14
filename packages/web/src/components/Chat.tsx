@@ -160,6 +160,18 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
     scrollToBottom();
   }, [items, scrollToBottom]);
 
+  // Keep chat anchored to bottom when iOS virtual keyboard opens/closes
+  useEffect(() => {
+    if (!window.visualViewport) return;
+    const onResize = () => {
+      if (autoScroll) {
+        messagesEndRef.current?.scrollIntoView({ behavior: 'instant' });
+      }
+    };
+    window.visualViewport.addEventListener('resize', onResize);
+    return () => window.visualViewport!.removeEventListener('resize', onResize);
+  }, [autoScroll]);
+
   // Detect user scrolling up to disable auto-scroll
   const handleMessagesScroll = useCallback(() => {
     const el = chatMessagesRef.current;
