@@ -72,6 +72,8 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
   const [content, setContent] = useState<string>('');
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [textareaFocused, setTextareaFocused] = useState(false);
+  const mobileTextareaRef = useRef<HTMLTextAreaElement>(null);
   const [wordWrap, setWordWrap] = useState(true);
   const [tabMenu, setTabMenu] = useState<{ x: number; y: number; tab: string } | null>(null);
   const [mdPreview, setMdPreview] = useState(false);
@@ -565,6 +567,23 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
     return () => window.removeEventListener('click', handler);
   }, [breadcrumbDropdown]);
 
+  // Insert character at cursor position in mobile textarea
+  const insertAtCursor = useCallback((char: string) => {
+    const ta = mobileTextareaRef.current;
+    if (!ta) return;
+    const start = ta.selectionStart;
+    const end = ta.selectionEnd;
+    const before = content.slice(0, start);
+    const after = content.slice(end);
+    const newContent = before + char + after;
+    handleChange(newContent);
+    setContent(newContent);
+    // Restore cursor position after the inserted character
+    requestAnimationFrame(() => {
+      ta.selectionStart = ta.selectionEnd = start + char.length;
+    });
+  }, [content, handleChange]);
+
   // Breadcrumb segments from file path
   const segments = filePath.split('/').filter(Boolean);
 
@@ -729,13 +748,25 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
           </span>
         ))}
       </div>
+      {isMobile && textareaFocused && (
+        <div className="editor-keyboard-toolbar">
+          {['Tab', '{', '}', '(', ')', '[', ']', ';', ':', '=', '"', "'", '/', '<', '>'].map(char => (
+            <button key={char} onMouseDown={e => { e.preventDefault(); insertAtCursor(char === 'Tab' ? '\t' : char); }}>
+              {char}
+            </button>
+          ))}
+        </div>
+      )}
       <div className={`editor-content ${mdPreview ? 'with-preview' : ''}`}>
         {(!mdPreview || !filePath.endsWith('.md')) && (
           isMobile ? (
             <textarea
+              ref={mobileTextareaRef}
               className="editor-mobile-textarea"
               value={content}
-              onChange={(e) => handleChange(e.target.value)}
+              onChange={(e) => { handleChange(e.target.value); setContent(e.target.value); }}
+              onFocus={() => setTextareaFocused(true)}
+              onBlur={() => setTextareaFocused(false)}
               spellCheck={false}
               autoCapitalize="off"
               autoCorrect="off"

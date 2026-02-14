@@ -517,9 +517,40 @@ button, a, input, textarea, select,
   tab-size: 2;
   background: var(--bg-primary);
   color: var(--text-primary);
-  -webkit-overflow-scrolling: touch;
   white-space: pre;
   overflow: auto;
+}
+
+.editor-keyboard-toolbar {
+  display: flex;
+  overflow-x: auto;
+  gap: 2px;
+  padding: 4px 8px;
+  background: var(--bg-secondary, var(--bg-surface));
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.editor-keyboard-toolbar button {
+  min-width: 36px;
+  min-height: 36px;
+  padding: 4px 8px;
+  font-family: 'SF Mono', 'Monaco', 'Menlo', monospace;
+  font-size: 15px;
+  font-weight: 500;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  cursor: pointer;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.editor-keyboard-toolbar button:active {
+  background: var(--bg-active);
 }
 
 /* Terminal */
