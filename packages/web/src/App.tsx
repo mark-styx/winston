@@ -691,6 +691,7 @@ function AppInner() {
               onOpenFilesChange={setOpenFiles}
               onFileSelect={handleFileSelect}
               theme={resolvedTheme}
+              isMobile
             />
           </div>
           <div className="mobile-tab-pane" style={{ display: activeTab === 'terminal' ? 'flex' : 'none' }}>

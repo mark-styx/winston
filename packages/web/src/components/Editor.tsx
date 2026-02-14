@@ -26,6 +26,7 @@ interface EditorProps {
   onSplit?: () => void;
   pinnedTabs?: string[];
   onPinnedTabsChange?: (tabs: string[]) => void;
+  isMobile?: boolean;
 }
 
 export interface SelectionInfo {
@@ -66,7 +67,7 @@ export interface Bookmark {
   line: number;
 }
 
-export default function Editor({ filePath, openFiles = [], onOpenFilesChange, onFileSelect, onCursorChange, onSelectionChange, onSendToChat, onRevealInTree, theme, fontSize = 14, editorInstanceRef, onSplit, pinnedTabs = [], onPinnedTabsChange }: EditorProps) {
+export default function Editor({ filePath, openFiles = [], onOpenFilesChange, onFileSelect, onCursorChange, onSelectionChange, onSendToChat, onRevealInTree, theme, fontSize = 14, editorInstanceRef, onSplit, pinnedTabs = [], onPinnedTabsChange, isMobile }: EditorProps) {
   const [content, setContent] = useState<string>('');
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -626,70 +627,76 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
               Preview
             </button>
           )}
-          <button
-            className={`editor-wrap-btn ${wordWrap ? 'active' : ''}`}
-            onClick={() => setWordWrap((v) => !v)}
-            title={wordWrap ? 'Word wrap ON' : 'Word wrap OFF'}
-          >
-            Wrap
-          </button>
-          <button
-            className={`editor-wrap-btn ${blameVisible ? 'active' : ''}`}
-            onClick={() => setBlameVisible((v) => !v)}
-            title={blameVisible ? 'Hide blame' : 'Show blame'}
-          >
-            Blame
-          </button>
-          <button
-            className="editor-wrap-btn"
-            onClick={toggleBookmark}
-            title="Toggle bookmark (Cmd+F2)"
-          >
-            Bookmark
-          </button>
-          {onSplit && (
-            <button className="editor-wrap-btn" onClick={onSplit} title="Split editor right">
-              Split
+          {!isMobile && (
+            <button
+              className={`editor-wrap-btn ${wordWrap ? 'active' : ''}`}
+              onClick={() => setWordWrap((v) => !v)}
+              title={wordWrap ? 'Word wrap ON' : 'Word wrap OFF'}
+            >
+              Wrap
             </button>
           )}
-          <div style={{ position: 'relative' }}>
-            <button
-              className={`editor-wrap-btn ${settingsOpen ? 'active' : ''}`}
-              onClick={(e) => { e.stopPropagation(); setSettingsOpen((v) => !v); }}
-              title="Editor settings"
-            >
-              Settings
-            </button>
-            {settingsOpen && (
-              <div className="editor-settings-popover" ref={settingsRef}>
-                <div className="editor-settings-title">Editor Settings</div>
-                <label className="editor-settings-toggle">
-                  <input type="checkbox" checked={editorSettings.minimap} onChange={(e) => setEditorSettings((s: typeof editorSettings) => ({ ...s, minimap: e.target.checked }))} />
-                  Minimap
-                </label>
-                <label className="editor-settings-toggle">
-                  <input type="checkbox" checked={editorSettings.bracketPairColorization} onChange={(e) => setEditorSettings((s: typeof editorSettings) => ({ ...s, bracketPairColorization: e.target.checked }))} />
-                  Bracket Pair Colors
-                </label>
-                <label className="editor-settings-toggle">
-                  <input type="checkbox" checked={editorSettings.guides} onChange={(e) => setEditorSettings((s: typeof editorSettings) => ({ ...s, guides: e.target.checked }))} />
-                  Indent Guides
-                </label>
-                <label className="editor-settings-toggle">
-                  <input type="checkbox" checked={editorSettings.stickyScroll} onChange={(e) => setEditorSettings((s: typeof editorSettings) => ({ ...s, stickyScroll: e.target.checked }))} />
-                  Sticky Scroll
-                </label>
-                <label className="editor-settings-toggle">
-                  <span>Whitespace</span>
-                  <select value={editorSettings.renderWhitespace} onChange={(e) => setEditorSettings((s: typeof editorSettings) => ({ ...s, renderWhitespace: e.target.value }))}>
-                    <option value="none">None</option>
-                    <option value="boundary">Boundary</option>
-                    <option value="all">All</option>
-                  </select>
-                </label>
+          {!isMobile && (
+            <>
+              <button
+                className={`editor-wrap-btn ${blameVisible ? 'active' : ''}`}
+                onClick={() => setBlameVisible((v) => !v)}
+                title={blameVisible ? 'Hide blame' : 'Show blame'}
+              >
+                Blame
+              </button>
+              <button
+                className="editor-wrap-btn"
+                onClick={toggleBookmark}
+                title="Toggle bookmark (Cmd+F2)"
+              >
+                Bookmark
+              </button>
+              {onSplit && (
+                <button className="editor-wrap-btn" onClick={onSplit} title="Split editor right">
+                  Split
+                </button>
+              )}
+              <div style={{ position: 'relative' }}>
+                <button
+                  className={`editor-wrap-btn ${settingsOpen ? 'active' : ''}`}
+                  onClick={(e) => { e.stopPropagation(); setSettingsOpen((v) => !v); }}
+                  title="Editor settings"
+                >
+                  Settings
+                </button>
+                {settingsOpen && (
+                  <div className="editor-settings-popover" ref={settingsRef}>
+                    <div className="editor-settings-title">Editor Settings</div>
+                    <label className="editor-settings-toggle">
+                      <input type="checkbox" checked={editorSettings.minimap} onChange={(e) => setEditorSettings((s: typeof editorSettings) => ({ ...s, minimap: e.target.checked }))} />
+                      Minimap
+                    </label>
+                    <label className="editor-settings-toggle">
+                      <input type="checkbox" checked={editorSettings.bracketPairColorization} onChange={(e) => setEditorSettings((s: typeof editorSettings) => ({ ...s, bracketPairColorization: e.target.checked }))} />
+                      Bracket Pair Colors
+                    </label>
+                    <label className="editor-settings-toggle">
+                      <input type="checkbox" checked={editorSettings.guides} onChange={(e) => setEditorSettings((s: typeof editorSettings) => ({ ...s, guides: e.target.checked }))} />
+                      Indent Guides
+                    </label>
+                    <label className="editor-settings-toggle">
+                      <input type="checkbox" checked={editorSettings.stickyScroll} onChange={(e) => setEditorSettings((s: typeof editorSettings) => ({ ...s, stickyScroll: e.target.checked }))} />
+                      Sticky Scroll
+                    </label>
+                    <label className="editor-settings-toggle">
+                      <span>Whitespace</span>
+                      <select value={editorSettings.renderWhitespace} onChange={(e) => setEditorSettings((s: typeof editorSettings) => ({ ...s, renderWhitespace: e.target.value }))}>
+                        <option value="none">None</option>
+                        <option value="boundary">Boundary</option>
+                        <option value="all">All</option>
+                      </select>
+                    </label>
+                  </div>
+                )}
               </div>
-            )}
-          </div>
+            </>
+          )}
         </div>
       </div>
         {tabScrollable && <button className="editor-tab-scroll-btn right" onClick={() => scrollTabs('right')}>&rsaquo;</button>}
@@ -723,26 +730,38 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
       </div>
       <div className={`editor-content ${mdPreview ? 'with-preview' : ''}`}>
         {(!mdPreview || !filePath.endsWith('.md')) && (
-          <MonacoEditor
-            language={getLanguage(filePath)}
-            value={content}
-            theme={monacoTheme}
-            onChange={handleChange}
-            onMount={handleEditorMount}
-            options={{
-              minimap: { enabled: editorSettings.minimap },
-              fontSize,
-              fontFamily: "'SF Mono', 'Monaco', 'Menlo', monospace",
-              lineNumbers: 'on',
-              scrollBeyondLastLine: false,
-              wordWrap: wordWrap ? 'on' : 'off',
-              tabSize: 2,
-              automaticLayout: true,
-              renderWhitespace: editorSettings.renderWhitespace,
-              guides: { indentation: editorSettings.guides, bracketPairs: editorSettings.guides },
-              stickyScroll: { enabled: editorSettings.stickyScroll },
-            }}
-          />
+          isMobile ? (
+            <textarea
+              className="editor-mobile-textarea"
+              value={content}
+              onChange={(e) => handleChange(e.target.value)}
+              spellCheck={false}
+              autoCapitalize="off"
+              autoCorrect="off"
+              style={{ fontSize }}
+            />
+          ) : (
+            <MonacoEditor
+              language={getLanguage(filePath)}
+              value={content}
+              theme={monacoTheme}
+              onChange={handleChange}
+              onMount={handleEditorMount}
+              options={{
+                minimap: { enabled: editorSettings.minimap },
+                fontSize,
+                fontFamily: "'SF Mono', 'Monaco', 'Menlo', monospace",
+                lineNumbers: 'on',
+                scrollBeyondLastLine: false,
+                wordWrap: wordWrap ? 'on' : 'off',
+                tabSize: 2,
+                automaticLayout: true,
+                renderWhitespace: editorSettings.renderWhitespace,
+                guides: { indentation: editorSettings.guides, bracketPairs: editorSettings.guides },
+                stickyScroll: { enabled: editorSettings.stickyScroll },
+              }}
+            />
+          )
         )}
         {mdPreview && filePath.endsWith('.md') && (
           <div className="editor-md-preview markdown-body">
