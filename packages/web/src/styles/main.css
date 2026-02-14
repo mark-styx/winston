@@ -3618,6 +3618,29 @@ button, a, input, textarea, select,
   font-size: 14px;
 }
 
+.diff-mobile-pre {
+  margin: 0;
+  padding: 12px;
+  font-family: 'SF Mono', 'Monaco', 'Menlo', monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-primary);
+  background: var(--bg-primary);
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  white-space: pre;
+  flex: 1;
+}
+
+.editor-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: var(--text-muted);
+  font-size: 14px;
+}
+
 /* Top bar right */
 .top-bar-right {
   display: flex;

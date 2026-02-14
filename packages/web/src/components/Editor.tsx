@@ -1,6 +1,7 @@
-import { useEffect, useState, useRef, useCallback } from 'react';
-import MonacoEditor from '@monaco-editor/react';
+import { useEffect, useState, useRef, useCallback, lazy, Suspense } from 'react';
 import ReactMarkdown from 'react-markdown';
+
+const MonacoEditor = lazy(() => import('@monaco-editor/react'));
 import remarkGfm from 'remark-gfm';
 import { useFiles } from '../hooks/useFiles';
 
@@ -741,26 +742,28 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
               style={{ fontSize }}
             />
           ) : (
-            <MonacoEditor
-              language={getLanguage(filePath)}
-              value={content}
-              theme={monacoTheme}
-              onChange={handleChange}
-              onMount={handleEditorMount}
-              options={{
-                minimap: { enabled: editorSettings.minimap },
-                fontSize,
-                fontFamily: "'SF Mono', 'Monaco', 'Menlo', monospace",
-                lineNumbers: 'on',
-                scrollBeyondLastLine: false,
-                wordWrap: wordWrap ? 'on' : 'off',
-                tabSize: 2,
-                automaticLayout: true,
-                renderWhitespace: editorSettings.renderWhitespace,
-                guides: { indentation: editorSettings.guides, bracketPairs: editorSettings.guides },
-                stickyScroll: { enabled: editorSettings.stickyScroll },
-              }}
-            />
+            <Suspense fallback={<div className="editor-loading">Loading editor...</div>}>
+              <MonacoEditor
+                language={getLanguage(filePath)}
+                value={content}
+                theme={monacoTheme}
+                onChange={handleChange}
+                onMount={handleEditorMount}
+                options={{
+                  minimap: { enabled: editorSettings.minimap },
+                  fontSize,
+                  fontFamily: "'SF Mono', 'Monaco', 'Menlo', monospace",
+                  lineNumbers: 'on',
+                  scrollBeyondLastLine: false,
+                  wordWrap: wordWrap ? 'on' : 'off',
+                  tabSize: 2,
+                  automaticLayout: true,
+                  renderWhitespace: editorSettings.renderWhitespace,
+                  guides: { indentation: editorSettings.guides, bracketPairs: editorSettings.guides },
+                  stickyScroll: { enabled: editorSettings.stickyScroll },
+                }}
+              />
+            </Suspense>
           )
         )}
         {mdPreview && filePath.endsWith('.md') && (

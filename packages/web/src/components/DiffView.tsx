@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
-import { DiffEditor } from '@monaco-editor/react';
+import { useEffect, useState, lazy, Suspense } from 'react';
 import BottomSheet from './BottomSheet';
+
+const DiffEditor = lazy(() => import('@monaco-editor/react').then(m => ({ default: m.DiffEditor })));
 
 interface DiffViewProps {
   open: boolean;
@@ -42,22 +43,26 @@ export default function DiffView({ open, filePath, newContent, language, onApply
       <div className="diff-content">
         {loading ? (
           <div className="diff-loading">Loading...</div>
+        ) : isMobile ? (
+          <pre className="diff-mobile-pre">{newContent}</pre>
         ) : (
-          <DiffEditor
-            original={original}
-            modified={newContent}
-            language={language}
-            theme="vs-dark"
-            options={{
-              readOnly: true,
-              minimap: { enabled: false },
-              fontSize: isMobile ? 12 : 13,
-              fontFamily: "'SF Mono', 'Monaco', 'Menlo', monospace",
-              scrollBeyondLastLine: false,
-              renderSideBySide: !isMobile,
-              automaticLayout: true,
-            }}
-          />
+          <Suspense fallback={<div className="diff-loading">Loading diff...</div>}>
+            <DiffEditor
+              original={original}
+              modified={newContent}
+              language={language}
+              theme="vs-dark"
+              options={{
+                readOnly: true,
+                minimap: { enabled: false },
+                fontSize: 13,
+                fontFamily: "'SF Mono', 'Monaco', 'Menlo', monospace",
+                scrollBeyondLastLine: false,
+                renderSideBySide: true,
+                automaticLayout: true,
+              }}
+            />
+          </Suspense>
         )}
       </div>
     </>

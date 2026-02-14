@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo, lazy, Suspense } from 'react';
 import { Allotment } from 'allotment';
 import 'allotment/dist/style.css';
 import FileTree from './components/FileTree';
@@ -12,7 +12,7 @@ import GitPanel from './components/GitPanel';
 import QuickOpen from './components/QuickOpen';
 import CommandPalette, { type PaletteCommand } from './components/CommandPalette';
 import DiffView from './components/DiffView';
-import { DiffEditor } from '@monaco-editor/react';
+const LazyDiffEditor = lazy(() => import('@monaco-editor/react').then(m => ({ default: m.DiffEditor })));
 import KeyboardHelp from './components/KeyboardHelp';
 import StatusBar from './components/StatusBar';
 import SymbolOutline from './components/SymbolOutline';
@@ -91,21 +91,23 @@ function FileCompareOverlay({ left, right, onClose, theme, fontSize }: { left: s
         </div>
         <div className="diff-content">
           {loading ? <div className="diff-loading">Loading...</div> : (
-            <DiffEditor
-              original={leftContent}
-              modified={rightContent}
-              language="plaintext"
-              theme={theme === 'github-light' ? 'vs' : 'vs-dark'}
-              options={{
-                readOnly: true,
-                minimap: { enabled: false },
-                fontSize,
-                fontFamily: "'SF Mono', 'Monaco', 'Menlo', monospace",
-                scrollBeyondLastLine: false,
-                renderSideBySide: true,
-                automaticLayout: true,
-              }}
-            />
+            <Suspense fallback={<div className="diff-loading">Loading diff...</div>}>
+              <LazyDiffEditor
+                original={leftContent}
+                modified={rightContent}
+                language="plaintext"
+                theme={theme === 'github-light' ? 'vs' : 'vs-dark'}
+                options={{
+                  readOnly: true,
+                  minimap: { enabled: false },
+                  fontSize,
+                  fontFamily: "'SF Mono', 'Monaco', 'Menlo', monospace",
+                  scrollBeyondLastLine: false,
+                  renderSideBySide: true,
+                  automaticLayout: true,
+                }}
+              />
+            </Suspense>
           )}
         </div>
       </div>
