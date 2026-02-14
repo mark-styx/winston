@@ -44,7 +44,7 @@ export function registerGitApi(app: FastifyInstance, config: WinstonConfig) {
       return reply.status(400).send({ error: 'files array is required' });
     }
     try {
-      await git(['add', ...files], cwd);
+      await git(['add', '--', ...files], cwd);
       return { success: true };
     } catch (err: any) {
       return reply.status(500).send({ error: err.message || 'git add failed' });
@@ -59,7 +59,7 @@ export function registerGitApi(app: FastifyInstance, config: WinstonConfig) {
       return reply.status(400).send({ error: 'files array is required' });
     }
     try {
-      await git(['reset', 'HEAD', ...files], cwd);
+      await git(['reset', 'HEAD', '--', ...files], cwd);
       return { success: true };
     } catch (err: any) {
       return reply.status(500).send({ error: err.message || 'git reset failed' });
@@ -88,7 +88,7 @@ export function registerGitApi(app: FastifyInstance, config: WinstonConfig) {
     try {
       const args = ['diff'];
       if (staged === 'true') args.push('--cached');
-      if (filePath) args.push(filePath);
+      if (filePath) args.push('--', filePath);
       const output = await git(args, cwd);
       return { diff: output };
     } catch {
@@ -207,7 +207,7 @@ export function registerGitApi(app: FastifyInstance, config: WinstonConfig) {
     const { path: filePath } = req.query;
     if (!filePath) return reply.status(400).send({ error: 'path is required' });
     try {
-      const output = await git(['blame', '--porcelain', filePath], cwd);
+      const output = await git(['blame', '--porcelain', '--', filePath], cwd);
       const lines: Array<{ hash: string; author: string; date: string; line: number }> = [];
       const blameLines = output.split('\n');
       let i = 0;

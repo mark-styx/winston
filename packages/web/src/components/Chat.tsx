@@ -308,7 +308,7 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
           setTimeout(() => sendSaveState(), 0);
           onNewMessage?.();
           // Push notification when user is away
-          if (document.hidden && Notification.permission === 'granted') {
+          if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
             new Notification('Winston', { body: 'Agent finished', icon: '/icon.svg' });
           }
         }

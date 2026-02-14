@@ -147,7 +147,7 @@ export class PtyManager {
   }
 
   destroyAll(): void {
-    for (const [id] of this.sessions) {
+    for (const id of [...this.sessions.keys()]) {
       this.destroy(id);
     }
   }
