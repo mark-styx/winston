@@ -472,6 +472,10 @@ export default function TerminalTabs({ projectDir, isMobile, activeTerminalTab: 
               Alt
             </button>
 
+            {/* Ctrl+C / Ctrl+D shortcuts */}
+            <button onClick={() => { haptic(); termRefs.current[activeTab]?.writeInput('\x03'); }}>^C</button>
+            <button onClick={() => { haptic(); termRefs.current[activeTab]?.writeInput('\x04'); }}>^D</button>
+
             <div className="action-bar-separator" />
 
             {/* Arrow keys */}

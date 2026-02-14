@@ -573,16 +573,16 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
     if (!ta) return;
     const start = ta.selectionStart;
     const end = ta.selectionEnd;
-    const before = content.slice(0, start);
-    const after = content.slice(end);
-    const newContent = before + char + after;
-    handleChange(newContent);
+    const val = contentRef.current;
+    const newContent = val.slice(0, start) + char + val.slice(end);
+    contentRef.current = newContent;
     setContent(newContent);
-    // Restore cursor position after the inserted character
+    setDirty(newContent !== savedContentRef.current);
+    if (newContent !== savedContentRef.current) scheduleAutoSave();
     requestAnimationFrame(() => {
       ta.selectionStart = ta.selectionEnd = start + char.length;
     });
-  }, [content, handleChange]);
+  }, [scheduleAutoSave]);
 
   // Breadcrumb segments from file path
   const segments = filePath.split('/').filter(Boolean);
@@ -638,6 +638,11 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
         })}
         {saving && <span className="editor-saving">Saving...</span>}
         <div className="editor-toolbar-right">
+          {isMobile && dirty && (
+            <button className="editor-save-btn" onMouseDown={(e) => { e.preventDefault(); save(); }}>
+              Save
+            </button>
+          )}
           {filePath.endsWith('.md') && (
             <button
               className={`editor-wrap-btn ${mdPreview ? 'active' : ''}`}
@@ -750,8 +755,12 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
       </div>
       {isMobile && textareaFocused && (
         <div className="editor-keyboard-toolbar">
-          {['Tab', '{', '}', '(', ')', '[', ']', ';', ':', '=', '"', "'", '/', '<', '>'].map(char => (
-            <button key={char} onMouseDown={e => { e.preventDefault(); insertAtCursor(char === 'Tab' ? '\t' : char); }}>
+          {['Undo', 'Tab', '{', '}', '(', ')', '[', ']', ';', ':', '=', '"', "'", '/', '<', '>'].map(char => (
+            <button key={char} onMouseDown={e => {
+              e.preventDefault();
+              if (char === 'Undo') { document.execCommand('undo'); return; }
+              insertAtCursor(char === 'Tab' ? '\t' : char);
+            }}>
               {char}
             </button>
           ))}

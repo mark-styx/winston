@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef, useMemo, lazy, Suspense } from 'react';
+import { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
 import { Allotment } from 'allotment';
 import 'allotment/dist/style.css';
 import FileTree from './components/FileTree';
@@ -17,7 +17,7 @@ import KeyboardHelp from './components/KeyboardHelp';
 import StatusBar from './components/StatusBar';
 import SymbolOutline from './components/SymbolOutline';
 import { ToastProvider, useToast } from './components/Toast';
-import { useSwipe } from './hooks/useSwipe';
+
 import type { SelectionInfo } from './components/Editor';
 
 type MobileTab = 'files' | 'editor' | 'terminal' | 'chat';
@@ -560,26 +560,6 @@ function AppInner() {
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
   }, [zenMode]);
-
-  // Mobile swipe navigation
-  const MOBILE_TABS: MobileTab[] = ['files', 'editor', 'terminal', 'chat'];
-
-  const swipeHandlers = useMemo(() => ({
-    onSwipeLeft: () => {
-      setActiveTab((prev) => {
-        const idx = MOBILE_TABS.indexOf(prev);
-        return MOBILE_TABS[Math.min(idx + 1, MOBILE_TABS.length - 1)];
-      });
-    },
-    onSwipeRight: () => {
-      setActiveTab((prev) => {
-        const idx = MOBILE_TABS.indexOf(prev);
-        return MOBILE_TABS[Math.max(idx - 1, 0)];
-      });
-    },
-  }), []);
-
-  useSwipe(mobileContentRef, swipeHandlers);
 
   // Close overflow menu on outside click
   useEffect(() => {
