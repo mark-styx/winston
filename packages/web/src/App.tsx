@@ -90,6 +90,7 @@ function FileCompareOverlay({
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loading state for async fetch
     setLoading(true);
     Promise.all([
       fetch(`/api/files/read?path=${encodeURIComponent(left)}`).then((r) => (r.ok ? r.json() : { content: '' })),
@@ -204,6 +205,7 @@ function AppInner() {
 
   // Track visited tabs so they stay mounted (display:none) after first visit
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- sync derived state from activeTab
     setMountedTabs((prev) => {
       if (prev.has(activeTab)) return prev;
       const next = new Set(prev);
@@ -312,6 +314,7 @@ function AppInner() {
       // GET-based share (query params)
       const parts = [params.get('title'), params.get('text'), params.get('url')].filter(Boolean);
       if (parts.length > 0) {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- URL param initialization on mount
         setSharedText(parts.join('\n'));
         if (isMobile) setActiveTab('chat');
         window.history.replaceState({}, '', '/');
@@ -355,12 +358,14 @@ function AppInner() {
   // Auto-exit terminal fullscreen when switching away from terminal tab
   useEffect(() => {
     if (activeTab !== 'terminal' && terminalFullscreen) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- coordination: exit fullscreen on tab switch
       setTerminalFullscreen(false);
     }
   }, [activeTab, terminalFullscreen]);
 
   // Clear chat badge when viewing chat
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- coordination: clear badge on tab switch
     if (activeTab === 'chat') setChatBadge(false);
   }, [activeTab]);
 

@@ -1,9 +1,19 @@
 import { useEffect, useState, useRef, useCallback, lazy, Suspense } from 'react';
 import ReactMarkdown from 'react-markdown';
+import type { editor } from 'monaco-editor';
 
 const MonacoEditor = lazy(() => import('@monaco-editor/react'));
 import remarkGfm from 'remark-gfm';
 import { useFiles } from '../hooks/useFiles';
+
+type IStandaloneCodeEditor = editor.IStandaloneCodeEditor;
+type IEditorDecorationsCollection = ReturnType<IStandaloneCodeEditor['createDecorationsCollection']>;
+
+declare global {
+  interface Window {
+    monaco?: typeof import('monaco-editor');
+  }
+}
 
 const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'ico', 'bmp', 'avif']);
 
@@ -23,7 +33,7 @@ interface EditorProps {
   onRevealInTree?: (path: string) => void;
   theme?: string;
   fontSize?: number;
-  editorInstanceRef?: React.MutableRefObject<any>;
+  editorInstanceRef?: React.MutableRefObject<IStandaloneCodeEditor | null>;
   onSplit?: () => void;
   pinnedTabs?: string[];
   onPinnedTabsChange?: (tabs: string[]) => void;
@@ -118,7 +128,7 @@ export default function Editor({
   const contentRef = useRef<string>('');
   const savedContentRef = useRef<string>('');
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout>>();
-  const editorRef = useRef<any>(null);
+  const editorRef = useRef<IStandaloneCodeEditor | null>(null);
   const settingsRef = useRef<HTMLDivElement>(null);
   const { readFile, writeFile } = useFiles();
 
@@ -127,7 +137,7 @@ export default function Editor({
     localStorage.setItem('winston-editor-settings', JSON.stringify(editorSettings));
     editorRef.current?.updateOptions({
       minimap: { enabled: editorSettings.minimap },
-      'bracketPairColorization.enabled': editorSettings.bracketPairColorization,
+      bracketPairColorization: { enabled: editorSettings.bracketPairColorization },
       renderWhitespace: editorSettings.renderWhitespace,
       guides: { indentation: editorSettings.guides, bracketPairs: editorSettings.guides },
       stickyScroll: { enabled: editorSettings.stickyScroll },
@@ -147,9 +157,9 @@ export default function Editor({
   }, [settingsOpen]);
 
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
-  const blameDecorationsRef = useRef<any>(null);
-  const gitChangeDecorationsRef = useRef<any>(null);
-  const bookmarkDecorationsRef = useRef<any>(null);
+  const blameDecorationsRef = useRef<IEditorDecorationsCollection | null>(null);
+  const gitChangeDecorationsRef = useRef<IEditorDecorationsCollection | null>(null);
+  const bookmarkDecorationsRef = useRef<IEditorDecorationsCollection | null>(null);
 
   // Fetch and render git blame decorations
   useEffect(() => {
@@ -165,9 +175,9 @@ export default function Editor({
       .then((r) => (r.ok ? r.json() : { lines: [] }))
       .then((data) => {
         if (!data.lines || data.lines.length === 0) return;
-        const monaco = (window as any).monaco;
+        const monaco = window.monaco;
         if (!monaco) return;
-        const decorations = data.lines.map((b: any) => ({
+        const decorations = data.lines.map((b: { line: number; author: string; date: string }) => ({
           range: new monaco.Range(b.line, 1, b.line, 1),
           options: {
             after: {
@@ -193,9 +203,9 @@ export default function Editor({
           if (gitChangeDecorationsRef.current) gitChangeDecorationsRef.current.clear();
           return;
         }
-        const monaco = (window as any).monaco;
+        const monaco = window.monaco;
         if (!monaco) return;
-        const decorations: any[] = [];
+        const decorations: editor.IModelDeltaDecoration[] = [];
         const lines = data.diff.split('\n');
         let currentLine = 0;
         for (const line of lines) {
@@ -231,7 +241,7 @@ export default function Editor({
   useEffect(() => {
     if (!editorRef.current || !filePath) return;
     const editor = editorRef.current;
-    const monaco = (window as any).monaco;
+    const monaco = window.monaco;
     if (!monaco) return;
     const fileBookmarks = bookmarks.filter((b) => b.file === filePath);
     const decorations = fileBookmarks.map((b) => ({
@@ -409,10 +419,10 @@ export default function Editor({
   const monacoTheme = theme === 'github-light' ? 'vs' : 'vs-dark';
 
   const handleEditorMount = useCallback(
-    (editor: any) => {
+    (editor: IStandaloneCodeEditor) => {
       editorRef.current = editor;
       if (editorInstanceRef) editorInstanceRef.current = editor;
-      editor.onDidChangeCursorPosition((e: any) => {
+      editor.onDidChangeCursorPosition((e) => {
         onCursorChange?.(e.position.lineNumber, e.position.column);
       });
       editor.onDidChangeCursorSelection(() => {
@@ -465,22 +475,22 @@ export default function Editor({
           setFloatingToolbar({ x: rect.left + coords.left, y: rect.top + coords.top - 40, text });
         }
       });
-      editor.onDidChangeCursorSelection((e: any) => {
+      editor.onDidChangeCursorSelection((e) => {
         if (e.reason === 3) return; // explicit selection, keep toolbar
         const sel = editor.getSelection();
         if (!sel || sel.isEmpty()) setFloatingToolbar(null);
       });
 
       // Color preview decorations for CSS colors
-      const colorDecRef = { current: null as any };
+      const colorDecRef = { current: null as IEditorDecorationsCollection | null };
       const updateColorDecorations = () => {
         const model = editor.getModel();
-        const monaco = (window as any).monaco;
+        const monaco = window.monaco;
         if (!model || !monaco) return;
         const text = model.getValue();
         const colorRegex =
           /#([0-9a-fA-F]{3,8})\b|rgba?\(\s*\d+[\s,]+\d+[\s,]+\d+(?:[\s,/]+[\d.]+%?)?\s*\)|hsl\([^)]+\)/g;
-        const decorations: any[] = [];
+        const decorations: editor.IModelDeltaDecoration[] = [];
         let match;
         while ((match = colorRegex.exec(text)) !== null) {
           const pos = model.getPositionAt(match.index);
@@ -519,7 +529,7 @@ export default function Editor({
       // Apply saved editor settings on mount
       editor.updateOptions({
         minimap: { enabled: editorSettings.minimap },
-        'bracketPairColorization.enabled': editorSettings.bracketPairColorization,
+        bracketPairColorization: { enabled: editorSettings.bracketPairColorization },
         renderWhitespace: editorSettings.renderWhitespace,
         guides: { indentation: editorSettings.guides, bracketPairs: editorSettings.guides },
         stickyScroll: { enabled: editorSettings.stickyScroll },

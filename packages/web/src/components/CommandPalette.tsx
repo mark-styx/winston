@@ -20,6 +20,7 @@ export default function CommandPalette({ open, onClose, commands }: CommandPalet
 
   useEffect(() => {
     if (!open) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reset state on prop-driven open transition
     setQuery('');
     setSelectedIndex(0);
     setTimeout(() => inputRef.current?.focus(), 50);
@@ -49,9 +50,10 @@ export default function CommandPalette({ open, onClose, commands }: CommandPalet
     [filtered, selectedIndex, onClose],
   );
 
-  useEffect(() => {
+  const handleQueryChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    setQuery(e.target.value);
     setSelectedIndex(0);
-  }, [query]);
+  }, []);
 
   if (!open) return null;
 
@@ -62,7 +64,7 @@ export default function CommandPalette({ open, onClose, commands }: CommandPalet
           ref={inputRef}
           className="quickopen-input"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={handleQueryChange}
           onKeyDown={handleKeyDown}
           placeholder="Type a command..."
         />

@@ -64,7 +64,7 @@ export default function FolderPicker({ onSelect, onCancel }: FolderPickerProps) 
   );
 
   useEffect(() => {
-    fetchDirs();
+    fetchDirs(); // eslint-disable-line react-hooks/set-state-in-effect -- data fetching on mount
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Focus container for keyboard nav

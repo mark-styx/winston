@@ -19,6 +19,7 @@ export default function DiffView({ open, filePath, newContent, language, onApply
 
   useEffect(() => {
     if (!open || !filePath) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loading state for async fetch
     setLoading(true);
     fetch(`/api/files/read?path=${encodeURIComponent(filePath)}`)
       .then((r) => (r.ok ? r.json() : { content: '' }))

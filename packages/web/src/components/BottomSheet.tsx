@@ -18,6 +18,7 @@ export default function BottomSheet({ open, onClose, height = '85vh', children }
       // Trigger slide-up on next frame
       requestAnimationFrame(() => setVisible(true));
     } else {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- animation coordination
       setVisible(false);
     }
   }, [open]);

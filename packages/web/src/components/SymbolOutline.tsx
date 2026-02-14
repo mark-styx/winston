@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import type { editor } from 'monaco-editor';
 
 interface Symbol {
   name: string;
@@ -9,7 +10,7 @@ interface Symbol {
 
 interface SymbolOutlineProps {
   filePath?: string | null;
-  editorRef?: React.MutableRefObject<any>;
+  editorRef?: React.MutableRefObject<editor.IStandaloneCodeEditor | null>;
 }
 
 function parseSymbols(content: string, language: string): Symbol[] {
@@ -193,7 +194,7 @@ export default function SymbolOutline({ filePath, editorRef }: SymbolOutlineProp
   }, [filePath]);
 
   useEffect(() => {
-    loadSymbols();
+    loadSymbols(); // eslint-disable-line react-hooks/set-state-in-effect -- data fetching trigger
   }, [loadSymbols]);
 
   const goToLine = useCallback(

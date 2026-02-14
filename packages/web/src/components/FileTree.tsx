@@ -279,8 +279,8 @@ export default function FileTree({ rootPath, onFileSelect, selectedFile, isMobil
     try {
       await deleteFile(contextMenu.entry.path);
       refresh();
-    } catch (err: any) {
-      alert(`Delete failed: ${err.message}`);
+    } catch (err: unknown) {
+      alert(`Delete failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   }, [contextMenu, deleteFile, refresh]);
 
@@ -304,8 +304,8 @@ export default function FileTree({ rootPath, onFileSelect, selectedFile, isMobil
         await renameFile(inputState.oldPath, newPath);
         refresh();
       }
-    } catch (err: any) {
-      alert(`Operation failed: ${err.message}`);
+    } catch (err: unknown) {
+      alert(`Operation failed: ${err instanceof Error ? err.message : String(err)}`);
     }
     setInputState(null);
   }, [inputState, inputValue, writeFile, mkdir, renameFile, refresh, onFileSelect]);

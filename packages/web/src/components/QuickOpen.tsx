@@ -14,13 +14,22 @@ export default function QuickOpen({ open, onClose, onSelect, projectDir, isMobil
   const [query, setQuery] = useState('');
   const [allFiles, setAllFiles] = useState<string[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [prevOpen, setPrevOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  // Reset state when transitioning from closed to open (React-recommended
+  // "adjusting state during render" pattern — avoids cascading effect renders)
+  if (open && !prevOpen) {
+    setPrevOpen(true);
+    setQuery('');
+    setSelectedIndex(0);
+  } else if (!open && prevOpen) {
+    setPrevOpen(false);
+  }
 
   // Load file list when opened
   useEffect(() => {
     if (!open) return;
-    setQuery('');
-    setSelectedIndex(0);
     const params = projectDir ? `?path=${encodeURIComponent(projectDir)}` : '';
     fetch(`/api/files/list${params}`)
       .then((r) => (r.ok ? r.json() : { files: [] }))
@@ -87,10 +96,10 @@ export default function QuickOpen({ open, onClose, onSelect, projectDir, isMobil
     [filtered, selectedIndex, onSelect, onClose],
   );
 
-  // Reset selection when query changes
-  useEffect(() => {
+  const handleQueryChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    setQuery(e.target.value);
     setSelectedIndex(0);
-  }, [query]);
+  }, []);
 
   if (!open) return null;
 
@@ -100,7 +109,7 @@ export default function QuickOpen({ open, onClose, onSelect, projectDir, isMobil
         ref={inputRef}
         className="quickopen-input"
         value={query}
-        onChange={(e) => setQuery(e.target.value)}
+        onChange={handleQueryChange}
         onKeyDown={handleKeyDown}
         placeholder="Type to search files..."
       />
