@@ -42,12 +42,30 @@ check_grepai() {
 check_dev_server() {
     log "Checking dev server..."
 
-    # Check if server is running on expected port (adjust port as needed)
-    if lsof -i :3000 -t >/dev/null 2>&1; then
-        log "OK: Dev server running on port 3000"
+    # Check if server responds on port 3000
+    if curl -sf --max-time 5 http://localhost:3000/api/health >/dev/null 2>&1; then
+        log "OK: Dev server healthy on port 3000"
         return 0
+    elif lsof -i :3000 -t >/dev/null 2>&1; then
+        log "WARNING: Port 3000 open but not responding — killing stale process"
+        kill -9 $(lsof -i :3000 -t) 2>/dev/null
+        sleep 2
     else
         log "WARNING: Dev server not running on port 3000"
+    fi
+
+    # Restart via launchd
+    log "Restarting Winston server via launchctl..."
+    launchctl kickstart -k gui/$(id -u)/com.winston.server 2>/dev/null \
+        || (launchctl unload ~/Library/LaunchAgents/com.winston.server.plist 2>/dev/null; \
+            launchctl load ~/Library/LaunchAgents/com.winston.server.plist)
+    sleep 3
+
+    if curl -sf --max-time 5 http://localhost:3000/api/health >/dev/null 2>&1; then
+        log "OK: Dev server restarted successfully"
+        return 0
+    else
+        log "FAILED: Could not restart dev server"
         return 1
     fi
 }
