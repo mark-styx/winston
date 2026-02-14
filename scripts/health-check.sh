@@ -1,11 +1,11 @@
 #!/bin/bash
 # Health check script for Winston services
 
-LOG_FILE="$HOME/Library/Logs/winston/health-check.log"
-mkdir -p "$(dirname "$LOG_FILE")"
+# Ensure log directory exists (launchd StandardOutPath writes here)
+mkdir -p "$HOME/Library/Logs/winston"
 
 log() {
-    echo "[$(date '+%Y-%m-%d %H:%M:%S')] $1" | tee -a "$LOG_FILE"
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] $1"
 }
 
 check_grepai() {
