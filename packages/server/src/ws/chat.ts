@@ -263,7 +263,9 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
               sessionSend(session!, { type: 'error', content: `LLM error: ${msg}${hint}` });
             }
 
-            session!.messages.push({ role: 'assistant', content: assistantContent });
+            if (assistantContent) {
+              session!.messages.push({ role: 'assistant', content: assistantContent });
+            }
           }
 
           saveState(projectDir, {

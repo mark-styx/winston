@@ -67,7 +67,7 @@ export default function QuickOpen({ open, onClose, onSelect, projectDir, isMobil
 
     scored.sort((a, b) => b.score - a.score);
     return scored.slice(0, 50).map((s) => s.file);
-  }, [query, allFiles, projectDir]);
+  }, [query, allFiles, projectDir, recentFiles]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     if (e.key === 'Escape') {

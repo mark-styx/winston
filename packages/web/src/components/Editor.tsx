@@ -200,7 +200,7 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
         gitChangeDecorationsRef.current = editor.createDecorationsCollection(decorations);
       })
       .catch(() => {});
-  }, [filePath, content]);
+  }, [filePath, saving]);
 
   // Render bookmark decorations
   useEffect(() => {
@@ -548,9 +548,9 @@ export default function Editor({ filePath, openFiles = [], onOpenFilesChange, on
     // If clicking the file segment itself, do nothing
     if (segIdx === parts.length - 1) return;
     fetch(`/api/files?path=${encodeURIComponent(dirPath)}`)
-      .then((r) => r.ok ? r.json() : [])
-      .then((items: Array<{ name: string; path: string; type: string }>) => {
-        setBreadcrumbDropdown({ segIdx, items: items.filter((f: any) => f.type === 'file').slice(0, 20) });
+      .then((r) => r.ok ? r.json() : { entries: [] })
+      .then((data: { entries: Array<{ name: string; path: string; type: string }> }) => {
+        setBreadcrumbDropdown({ segIdx, items: (data.entries || []).filter((f) => f.type === 'file').slice(0, 20) });
       })
       .catch(() => {});
   }, [filePath]);

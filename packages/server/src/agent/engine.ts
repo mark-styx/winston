@@ -14,10 +14,12 @@ export interface AgentEvent {
 export class AgentEngine {
   private provider: OpenAICompatibleProvider;
   private maxIterations: number;
+  private allowedCommands: string[];
 
   constructor(config: WinstonConfig) {
     this.provider = new OpenAICompatibleProvider(config);
     this.maxIterations = config.agent.maxIterations;
+    this.allowedCommands = config.agent.allowedCommands;
   }
 
   async *run(messages: ChatMessage[]): AsyncIterable<AgentEvent> {
@@ -93,7 +95,7 @@ export class AgentEngine {
           args = {};
         }
 
-        const result = executeTool(tc.name, args);
+        const result = executeTool(tc.name, args, this.allowedCommands);
 
         yield {
           type: 'tool_result',

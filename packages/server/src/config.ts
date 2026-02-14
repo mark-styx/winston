@@ -86,14 +86,14 @@ export function loadConfig(): WinstonConfig {
     if (parsed) config = deepMerge(config, parsed);
   }
 
-  // Resolve ~ in cwd
-  if (config.terminal.cwd.startsWith('~')) {
-    config.terminal.cwd = config.terminal.cwd.replace('~', os.homedir());
+  // Resolve leading ~ in cwd
+  if (config.terminal.cwd.startsWith('~/') || config.terminal.cwd === '~') {
+    config.terminal.cwd = os.homedir() + config.terminal.cwd.slice(1);
   }
 
-  // Resolve ~ in project directory
-  if (config.project.directory.startsWith('~')) {
-    config.project.directory = config.project.directory.replace('~', os.homedir());
+  // Resolve leading ~ in project directory
+  if (config.project.directory.startsWith('~/') || config.project.directory === '~') {
+    config.project.directory = os.homedir() + config.project.directory.slice(1);
   }
 
   return config;

@@ -1,4 +1,4 @@
-import { execSync } from 'node:child_process';
+import { execSync, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ToolDefinition } from '../llm/provider.js';
@@ -80,10 +80,49 @@ export const agentToolDefinitions: ToolDefinition[] = [
   },
 ];
 
-export function executeTool(name: string, args: Record<string, any>): string {
+export function executeTool(name: string, args: Record<string, any>, allowedCommands: string[] = ['*']): string {
   try {
     switch (name) {
       case 'execute_command': {
+        // Enforce command allowlist
+        if (!allowedCommands.includes('*')) {
+          const cmd = args.command.trim();
+          // Reject shell metacharacters that could chain additional commands.
+          // This also prevents bypassing the shell-wrapper check below via
+          // creative quoting (e.g. bash -c '"rm -rf /"'), since quotes are
+          // rejected before we ever reach the wrapper inspection.
+          //
+          // Limitation: this blocks quotes and backslashes, which prevents
+          // legitimate uses like `git log --format="%s"`. This is a deliberate
+          // trade-off — allowing quotes would open escape-based bypasses that
+          // are hard to validate safely. If you need such commands, either use
+          // wildcard ('*') mode or invoke the binary directly without quoting.
+          if (/[;&|`$(){}'"\\]/.test(cmd)) {
+            return `Error: shell metacharacters are not allowed when command allowlist is active`;
+          }
+          const tokens = cmd.split(/\s+/);
+          const binary = path.basename(tokens[0]);
+          if (!allowedCommands.includes(binary)) {
+            return `Error: command '${binary}' is not in the allowed commands list`;
+          }
+          // Block shell wrappers attempting to run disallowed commands.
+          // The metacharacter gate above already prevents compound shell
+          // expressions, so tokens[flagIdx + 1] is always a single word.
+          const shellWrappers = ['bash', 'sh', 'zsh', 'dash', 'fish'];
+          if (shellWrappers.includes(binary)) {
+            const flagIdx = tokens.indexOf('-c');
+            if (flagIdx !== -1 && flagIdx + 1 < tokens.length) {
+              const innerBinary = path.basename(tokens[flagIdx + 1]);
+              if (!allowedCommands.includes(innerBinary)) {
+                return `Error: command '${innerBinary}' (via ${binary} -c) is not in the allowed commands list`;
+              }
+            }
+          }
+        }
+        // Note: execSync (shell mode) is intentional here. When allowlist is '*'
+        // (unrestricted), users need shell features like pipes, redirects, and
+        // globbing. When the allowlist is active, the metacharacter check above
+        // neutralises shell injection, so shell mode is safe in both cases.
         const result = execSync(args.command, {
           cwd: args.cwd || process.cwd(),
           encoding: 'utf-8',
@@ -120,26 +159,30 @@ export function executeTool(name: string, args: Record<string, any>): string {
 
       case 'search_files': {
         if (args.searchContent) {
-          // Search file contents using grep
+          // Search file contents using grep — use execFileSync to avoid shell injection
           try {
             const dir = args.directory || '.';
-            const result = execSync(
-              `grep -rl --include='*' "${args.pattern}" "${dir}" 2>/dev/null | head -20`,
-              { encoding: 'utf-8', timeout: 10000 }
+            const result = execFileSync(
+              'grep',
+              ['-rl', '--', args.pattern, dir],
+              { encoding: 'utf-8', timeout: 10000, maxBuffer: 1024 * 1024 }
             );
-            return result || 'No matches found';
+            const lines = result.trim().split('\n').filter(Boolean).slice(0, 20);
+            return lines.join('\n') || 'No matches found';
           } catch {
             return 'No matches found';
           }
         } else {
-          // Search file names using find
+          // Search file names using find — use execFileSync to avoid shell injection
           try {
             const dir = args.directory || '.';
-            const result = execSync(
-              `find "${dir}" -name "${args.pattern}" -not -path "*/node_modules/*" -not -path "*/.git/*" 2>/dev/null | head -30`,
-              { encoding: 'utf-8', timeout: 10000 }
+            const result = execFileSync(
+              'find',
+              [dir, '-name', args.pattern, '-not', '-path', '*/node_modules/*', '-not', '-path', '*/.git/*'],
+              { encoding: 'utf-8', timeout: 10000, maxBuffer: 1024 * 1024 }
             );
-            return result || 'No matches found';
+            const lines = result.trim().split('\n').filter(Boolean).slice(0, 30);
+            return lines.join('\n') || 'No matches found';
           } catch {
             return 'No matches found';
           }

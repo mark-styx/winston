@@ -47,7 +47,10 @@ export async function createServer(config: WinstonConfig) {
   app.get('/api/health', async () => ({ status: 'ok' }));
 
   // SPA fallback — serve index.html for non-API, non-WS routes
-  app.setNotFoundHandler(async (_req, reply) => {
+  app.setNotFoundHandler(async (req, reply) => {
+    if (req.url.startsWith('/api/')) {
+      return reply.code(404).send({ error: 'Not found' });
+    }
     return reply.sendFile('index.html');
   });
 

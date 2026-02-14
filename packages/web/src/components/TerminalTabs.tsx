@@ -115,7 +115,7 @@ export default function TerminalTabs({ projectDir, isMobile, activeTerminalTab: 
       cancelled = true;
       clearTimeout(retryTimerRef.current);
     };
-  }, [projectDir]);
+  }, [projectDir, setActiveTabAndSync]);
 
   const addTab = useCallback(async () => {
     try {

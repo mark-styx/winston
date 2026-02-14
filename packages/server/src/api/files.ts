@@ -229,13 +229,15 @@ export function registerFilesApi(app: FastifyInstance) {
       const dir = path.resolve(searchPath || process.cwd());
       const limit = parseInt(maxResults || '50', 10);
 
-      const grepFlags: string[] = ['-rn', '--include=*.{ts,tsx,js,jsx,json,md,css,html,py,rs,go,sh,yaml,yml,toml,sql,txt}'];
+      // Each --include must be a separate flag (brace expansion is a shell feature, not supported by execFile)
+      const includeExts = ['ts', 'tsx', 'js', 'jsx', 'json', 'md', 'css', 'html', 'py', 'rs', 'go', 'sh', 'yaml', 'yml', 'toml', 'sql', 'txt'];
+      const grepFlags: string[] = ['-rn', ...includeExts.map((ext) => `--include=*.${ext}`)];
       if (ignoreCase === '1') grepFlags.push('-i');
       if (!regex || regex !== '1') grepFlags.push('-F'); // fixed string (non-regex) by default
 
       try {
         const { stdout } = await execFileAsync('grep', [
-          ...grepFlags, '-l', q, dir,
+          ...grepFlags, '-l', '--', q, dir,
         ], { maxBuffer: 1024 * 1024, timeout: 10000 });
 
         const files = stdout.trim().split('\n').filter(Boolean).slice(0, limit);

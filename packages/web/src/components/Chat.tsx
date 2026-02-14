@@ -390,16 +390,16 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
     if (content === '/help') {
       setInput(''); setHistoryIdx(-1);
       const helpText = SLASH_COMMANDS.map((c) => `**${c.name}** — ${c.description}`).join('\n');
-      const userMsg: ChatItem = { kind: 'text' as const, role: 'user' as const, content };
-      const helpMsg: ChatItem = { kind: 'text' as const, role: 'assistant' as const, content: `Available commands:\n\n${helpText}\n\nUse **@filename** to attach file context. Arrow up/down to browse message history.` };
+      const userMsg: TextMessage = { kind: 'text', role: 'user', content };
+      const helpMsg: TextMessage = { kind: 'text', role: 'assistant', content: `Available commands:\n\n${helpText}\n\nUse **@filename** to attach file context. Arrow up/down to browse message history.` };
       setItems((prev) => [...prev, userMsg, helpMsg]);
       return;
     }
     if (content === '/model') {
       setInput(''); setHistoryIdx(-1);
       const agentInfo = agents.find((a) => a.id === selectedAgent);
-      const userMsg: ChatItem = { kind: 'text' as const, role: 'user' as const, content };
-      const infoMsg: ChatItem = { kind: 'text' as const, role: 'assistant' as const, content: `Current agent: **${agentInfo?.name || selectedAgent}** (${agentInfo?.type || 'unknown'})\nAgent mode: ${agentMode ? 'ON' : 'OFF'}` };
+      const userMsg: TextMessage = { kind: 'text', role: 'user', content };
+      const infoMsg: TextMessage = { kind: 'text', role: 'assistant', content: `Current agent: **${agentInfo?.name || selectedAgent}** (${agentInfo?.type || 'unknown'})\nAgent mode: ${agentMode ? 'ON' : 'OFF'}` };
       setItems((prev) => [...prev, userMsg, infoMsg]);
       return;
     }
@@ -430,7 +430,8 @@ export default function Chat({ projectDir, selectedFile, onApplyCode, chatInputR
     }
 
     setItems((prev) => {
-      const newItems = [...prev, { kind: 'text', role: 'user', content: displayContent }];
+      const userItem: TextMessage = { kind: 'text', role: 'user', content: displayContent };
+      const newItems = [...prev, userItem];
       // Save immediately so the user message is on disk before streaming starts
       if (wsRef.current?.readyState === 1) {
         wsRef.current.send(JSON.stringify({

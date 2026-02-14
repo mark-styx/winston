@@ -19,6 +19,14 @@ program
   });
 
 program
+  .command('serve', { hidden: true })
+  .description('Run Winston server (used internally by the daemon)')
+  .action(async () => {
+    const config = loadConfig();
+    await startServer(config);
+  });
+
+program
   .command('start')
   .description('Start Winston as a background daemon')
   .action(() => {

@@ -52,11 +52,16 @@ export function startDaemon() {
 
   // Resolve the actual script entry point
   const __filename = fileURLToPath(import.meta.url);
-  const entryScript = path.resolve(path.dirname(__filename), 'index.ts');
+  const ext = __filename.endsWith('.ts') ? '.ts' : '.js';
+  const entryScript = path.resolve(path.dirname(__filename), `index${ext}`);
 
   const logFd = fs.openSync(LOG_FILE, 'a');
 
-  const child = spawn('npx', ['tsx', entryScript, 'dev'], {
+  const subcommand = ext === '.ts' ? 'dev' : 'serve';
+  const bin = ext === '.ts' ? 'npx' : 'node';
+  const args = ext === '.ts' ? ['tsx', entryScript, subcommand] : [entryScript, subcommand];
+
+  const child = spawn(bin, args, {
     detached: true,
     stdio: ['ignore', logFd, logFd],
     cwd: process.cwd(),
