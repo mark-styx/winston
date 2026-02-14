@@ -683,43 +683,51 @@ function AppInner() {
           </div>
         </div>}
         <div className="mobile-content" ref={mobileContentRef}>
-          <div className="mobile-tab-pane" style={{ display: activeTab === 'files' ? 'flex' : 'none' }}>
-            <FileTree rootPath={projectDir} onFileSelect={handleFileSelect} selectedFile={selectedFile ?? undefined} isMobile onUploadComplete={() => toast('File uploaded', 'success')} />
-          </div>
-          <div className="mobile-tab-pane" style={{ display: activeTab === 'editor' ? 'flex' : 'none' }}>
-            <Editor
-              filePath={selectedFile}
-              openFiles={openFiles}
-              onOpenFilesChange={setOpenFiles}
-              onFileSelect={handleFileSelect}
-              theme={resolvedTheme}
-              isMobile
-            />
-          </div>
-          <div className="mobile-tab-pane" style={{ display: activeTab === 'terminal' ? 'flex' : 'none' }}>
-            <TerminalTabs projectDir={projectDir} isMobile activeTerminalTab={activeTerminalTab} onActiveTabChange={setActiveTerminalTab} isFullscreen={terminalFullscreen} onToggleFullscreen={() => setTerminalFullscreen(f => !f)} onSendToChat={(text) => {
-              if (chatInputRef.current) {
-                const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
-                nativeSetter?.call(chatInputRef.current, text);
-                chatInputRef.current.dispatchEvent(new Event('input', { bubbles: true }));
-                chatInputRef.current.focus();
-              }
-              setActiveTab('chat');
-            }} />
-          </div>
-          <div className="mobile-tab-pane" style={{ display: activeTab === 'chat' ? 'flex' : 'none' }}>
-            <Chat
-              projectDir={projectDir}
-              selectedFile={selectedFile}
-              onApplyCode={selectedFile ? handleApplyCode : undefined}
-              chatInputRef={chatInputRef}
-              onConnectionChange={setChatConnected}
-              initialInput={sharedText}
-              onUiSync={handleUiSync}
-              sendUiSyncRef={sendUiSyncRef}
-              onNewMessage={() => { if (activeTab !== 'chat') setChatBadge(true); playNotifySound(); }}
-            />
-          </div>
+          {activeTab === 'files' && (
+            <div className="mobile-tab-pane">
+              <FileTree rootPath={projectDir} onFileSelect={handleFileSelect} selectedFile={selectedFile ?? undefined} isMobile onUploadComplete={() => toast('File uploaded', 'success')} />
+            </div>
+          )}
+          {activeTab === 'editor' && (
+            <div className="mobile-tab-pane">
+              <Editor
+                filePath={selectedFile}
+                openFiles={openFiles}
+                onOpenFilesChange={setOpenFiles}
+                onFileSelect={handleFileSelect}
+                theme={resolvedTheme}
+                isMobile
+              />
+            </div>
+          )}
+          {activeTab === 'terminal' && (
+            <div className="mobile-tab-pane">
+              <TerminalTabs projectDir={projectDir} isMobile activeTerminalTab={activeTerminalTab} onActiveTabChange={setActiveTerminalTab} isFullscreen={terminalFullscreen} onToggleFullscreen={() => setTerminalFullscreen(f => !f)} onSendToChat={(text) => {
+                if (chatInputRef.current) {
+                  const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+                  nativeSetter?.call(chatInputRef.current, text);
+                  chatInputRef.current.dispatchEvent(new Event('input', { bubbles: true }));
+                  chatInputRef.current.focus();
+                }
+                setActiveTab('chat');
+              }} />
+            </div>
+          )}
+          {activeTab === 'chat' && (
+            <div className="mobile-tab-pane">
+              <Chat
+                projectDir={projectDir}
+                selectedFile={selectedFile}
+                onApplyCode={selectedFile ? handleApplyCode : undefined}
+                chatInputRef={chatInputRef}
+                onConnectionChange={setChatConnected}
+                initialInput={sharedText}
+                onUiSync={handleUiSync}
+                sendUiSyncRef={sendUiSyncRef}
+                onNewMessage={() => { if (activeTab !== 'chat') setChatBadge(true); playNotifySound(); }}
+              />
+            </div>
+          )}
         </div>
         {!terminalFullscreen && <div className="mobile-tabs">
           <button className={`mobile-tab ${activeTab === 'files' ? 'active' : ''}`} onClick={() => setActiveTab('files')}>Files</button>
