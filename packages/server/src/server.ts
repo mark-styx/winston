@@ -45,6 +45,13 @@ export async function createServer(config: WinstonConfig) {
   registerGitApi(app, config);
   registerTerminalsApi(app, ptyManager, config);
 
+  // Global error handler — catch unhandled route errors and return 500
+  // instead of letting them crash the process.
+  app.setErrorHandler((error, _request, reply) => {
+    app.log.error(error, 'Unhandled route error');
+    return reply.code(500).send({ error: 'Internal server error' });
+  });
+
   // Health check
   app.get('/api/health', async () => ({ status: 'ok' }));
 

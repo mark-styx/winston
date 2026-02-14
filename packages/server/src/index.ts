@@ -3,6 +3,18 @@ import { loadConfig } from './config.js';
 import { startServer } from './server.js';
 import { startDaemon, stopDaemon, statusDaemon } from './daemon.js';
 
+// --- Process-level crash protection ---
+// Log fatal errors and exit cleanly so launchd KeepAlive can restart us.
+process.on('uncaughtException', (err) => {
+  console.error('[FATAL] Uncaught exception — shutting down:', err);
+  process.exit(1);
+});
+
+process.on('unhandledRejection', (reason) => {
+  console.error('[FATAL] Unhandled rejection — shutting down:', reason);
+  process.exit(1);
+});
+
 const program = new Command();
 
 program.name('winston').description('Local AI-powered development environment').version('0.1.0');
