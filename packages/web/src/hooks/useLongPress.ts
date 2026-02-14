@@ -12,7 +12,7 @@ export function useLongPress(callback: (x: number, y: number) => void, delay = 5
 
   const onTouchStart = useCallback(
     (e: React.TouchEvent) => {
-      const touch = e.touches[0];
+      const touch = e.touches[0]!;
       startPos.current = { x: touch.clientX, y: touch.clientY };
       timerRef.current = setTimeout(() => {
         callback(touch.clientX, touch.clientY);
@@ -26,7 +26,7 @@ export function useLongPress(callback: (x: number, y: number) => void, delay = 5
   }, []);
 
   const onTouchMove = useCallback((e: React.TouchEvent) => {
-    const touch = e.touches[0];
+    const touch = e.touches[0]!;
     const dx = touch.clientX - startPos.current.x;
     const dy = touch.clientY - startPos.current.y;
     if (Math.sqrt(dx * dx + dy * dy) > 10) {

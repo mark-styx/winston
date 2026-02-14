@@ -18,7 +18,7 @@ function parseSymbols(content: string, language: string): Symbol[] {
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    const trimmed = line.trim();
+    const trimmed = line!.trim();
     if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) continue;
 
     // TypeScript/JavaScript patterns
@@ -26,41 +26,41 @@ function parseSymbols(content: string, language: string): Symbol[] {
       // Functions
       let m = trimmed.match(/^(?:export\s+)?(?:async\s+)?function\s+(\w+)/);
       if (m) {
-        symbols.push({ name: m[1], kind: 'function', line: i + 1 });
+        symbols.push({ name: m[1] ?? '', kind: 'function', line: i + 1 });
         continue;
       }
 
       // Arrow functions / const functions
       m = trimmed.match(/^(?:export\s+)?(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s+)?(?:\([^)]*\)|[^=])\s*=>/);
       if (m) {
-        symbols.push({ name: m[1], kind: 'function', line: i + 1 });
+        symbols.push({ name: m[1] ?? '', kind: 'function', line: i + 1 });
         continue;
       }
 
       // Classes
       m = trimmed.match(/^(?:export\s+)?(?:abstract\s+)?class\s+(\w+)/);
       if (m) {
-        symbols.push({ name: m[1], kind: 'class', line: i + 1 });
+        symbols.push({ name: m[1] ?? '', kind: 'class', line: i + 1 });
         continue;
       }
 
       // Interfaces / Types
       m = trimmed.match(/^(?:export\s+)?interface\s+(\w+)/);
       if (m) {
-        symbols.push({ name: m[1], kind: 'interface', line: i + 1 });
+        symbols.push({ name: m[1] ?? '', kind: 'interface', line: i + 1 });
         continue;
       }
 
       m = trimmed.match(/^(?:export\s+)?type\s+(\w+)/);
       if (m) {
-        symbols.push({ name: m[1], kind: 'type', line: i + 1 });
+        symbols.push({ name: m[1] ?? '', kind: 'type', line: i + 1 });
         continue;
       }
 
       // React components (function Component)
       m = trimmed.match(/^(?:export\s+)?(?:default\s+)?function\s+([A-Z]\w+)/);
       if (m) {
-        symbols.push({ name: m[1], kind: 'component', line: i + 1 });
+        symbols.push({ name: m[1] ?? '', kind: 'component', line: i + 1 });
         continue;
       }
     }
@@ -69,12 +69,12 @@ function parseSymbols(content: string, language: string): Symbol[] {
     if (language === 'python') {
       let m = trimmed.match(/^(?:async\s+)?def\s+(\w+)/);
       if (m) {
-        symbols.push({ name: m[1], kind: 'function', line: i + 1 });
+        symbols.push({ name: m[1] ?? '', kind: 'function', line: i + 1 });
         continue;
       }
       m = trimmed.match(/^class\s+(\w+)/);
       if (m) {
-        symbols.push({ name: m[1], kind: 'class', line: i + 1 });
+        symbols.push({ name: m[1] ?? '', kind: 'class', line: i + 1 });
         continue;
       }
     }
@@ -83,27 +83,27 @@ function parseSymbols(content: string, language: string): Symbol[] {
     if (language === 'rust') {
       let m = trimmed.match(/^(?:pub\s+)?(?:async\s+)?fn\s+(\w+)/);
       if (m) {
-        symbols.push({ name: m[1], kind: 'function', line: i + 1 });
+        symbols.push({ name: m[1] ?? '', kind: 'function', line: i + 1 });
         continue;
       }
       m = trimmed.match(/^(?:pub\s+)?struct\s+(\w+)/);
       if (m) {
-        symbols.push({ name: m[1], kind: 'struct', line: i + 1 });
+        symbols.push({ name: m[1] ?? '', kind: 'struct', line: i + 1 });
         continue;
       }
       m = trimmed.match(/^(?:pub\s+)?enum\s+(\w+)/);
       if (m) {
-        symbols.push({ name: m[1], kind: 'enum', line: i + 1 });
+        symbols.push({ name: m[1] ?? '', kind: 'enum', line: i + 1 });
         continue;
       }
       m = trimmed.match(/^(?:pub\s+)?trait\s+(\w+)/);
       if (m) {
-        symbols.push({ name: m[1], kind: 'trait', line: i + 1 });
+        symbols.push({ name: m[1] ?? '', kind: 'trait', line: i + 1 });
         continue;
       }
       m = trimmed.match(/^impl(?:<[^>]*>)?\s+(\w+)/);
       if (m) {
-        symbols.push({ name: m[1], kind: 'impl', line: i + 1 });
+        symbols.push({ name: m[1] ?? '', kind: 'impl', line: i + 1 });
         continue;
       }
     }
@@ -112,17 +112,17 @@ function parseSymbols(content: string, language: string): Symbol[] {
     if (language === 'go') {
       let m = trimmed.match(/^func\s+(?:\([^)]+\)\s+)?(\w+)/);
       if (m) {
-        symbols.push({ name: m[1], kind: 'function', line: i + 1 });
+        symbols.push({ name: m[1] ?? '', kind: 'function', line: i + 1 });
         continue;
       }
       m = trimmed.match(/^type\s+(\w+)\s+struct/);
       if (m) {
-        symbols.push({ name: m[1], kind: 'struct', line: i + 1 });
+        symbols.push({ name: m[1] ?? '', kind: 'struct', line: i + 1 });
         continue;
       }
       m = trimmed.match(/^type\s+(\w+)\s+interface/);
       if (m) {
-        symbols.push({ name: m[1], kind: 'interface', line: i + 1 });
+        symbols.push({ name: m[1] ?? '', kind: 'interface', line: i + 1 });
         continue;
       }
     }

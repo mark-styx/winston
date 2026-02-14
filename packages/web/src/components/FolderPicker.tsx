@@ -119,7 +119,7 @@ export default function FolderPicker({ onSelect, onCancel }: FolderPickerProps) 
       } else if (e.key === 'Enter') {
         e.preventDefault();
         if (highlightIdx >= 0 && highlightIdx < dirs.length) {
-          navigateTo(dirs[highlightIdx].path);
+          navigateTo(dirs[highlightIdx]!.path);
         }
       } else if (e.key === 'Backspace') {
         e.preventDefault();

@@ -230,32 +230,35 @@ function AppInner() {
   const handleUiSync = useCallback((data: Record<string, unknown>) => {
     isRemoteUpdate.current = true;
     if (data.selectedFile !== undefined) {
-      setSelectedFile(data.selectedFile);
-      if (data.selectedFile) {
-        setOpenFiles((prev) => (prev.includes(data.selectedFile) ? prev : [...prev, data.selectedFile]));
+      const file = data.selectedFile as string | null;
+      setSelectedFile(file);
+      if (file) {
+        setOpenFiles((prev) => (prev.includes(file) ? prev : [...prev, file]));
       }
     }
-    if (data.openFiles !== undefined) setOpenFiles(data.openFiles);
+    if (data.openFiles !== undefined) setOpenFiles(data.openFiles as string[]);
     if (data.sidebarTab !== undefined) setSidebarTab(data.sidebarTab as SidebarTab);
     if (data.activeTab !== undefined) setActiveTab(data.activeTab as MobileTab);
-    if (data.activeTerminalTab !== undefined) setActiveTerminalTab(data.activeTerminalTab);
+    if (data.activeTerminalTab !== undefined) setActiveTerminalTab(data.activeTerminalTab as string);
     if (data.theme !== undefined) {
-      setTheme(data.theme);
-      localStorage.setItem('winston-theme', data.theme);
+      const t = data.theme as string;
+      setTheme(t);
+      localStorage.setItem('winston-theme', t);
     }
     // Restore chat input draft if provided
     if (data.chatInputDraft !== undefined && chatInputRef.current) {
-      chatInputRef.current.value = data.chatInputDraft;
+      const draft = data.chatInputDraft as string;
+      chatInputRef.current.value = draft;
       // Trigger React's onChange
       const nativeInputValueSetter = Object.getOwnPropertyDescriptor(
         window.HTMLTextAreaElement.prototype,
         'value',
       )?.set;
-      nativeInputValueSetter?.call(chatInputRef.current, data.chatInputDraft);
+      nativeInputValueSetter?.call(chatInputRef.current, draft);
       chatInputRef.current.dispatchEvent(new Event('input', { bubbles: true }));
     }
     if (data.presenceFile !== undefined) {
-      setRemoteFile(data.presenceFile);
+      setRemoteFile(data.presenceFile as string | null);
     }
     requestAnimationFrame(() => {
       isRemoteUpdate.current = false;
@@ -681,7 +684,7 @@ function AppInner() {
         if (selectedFile) {
           const newFiles = openFiles.filter((f) => f !== selectedFile);
           setOpenFiles(newFiles);
-          setSelectedFile(newFiles.length > 0 ? newFiles[newFiles.length - 1] : null);
+          setSelectedFile(newFiles.length > 0 ? newFiles[newFiles.length - 1]! : null);
         }
       },
     },
@@ -824,7 +827,7 @@ function AppInner() {
           toast('Need at least 2 open files', 'error');
           return;
         }
-        setCompareFiles({ left: openFiles[0], right: selectedFile || openFiles[1] });
+        setCompareFiles({ left: openFiles[0]!, right: selectedFile || openFiles[1]! });
       },
     },
     { id: 'show-problems', label: 'Show Problems', action: () => setSidebarTab('problems') },

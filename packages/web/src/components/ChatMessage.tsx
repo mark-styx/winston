@@ -83,7 +83,7 @@ export default function ChatMessage({ content, role, roleName, onApplyCode }: Ch
                     <div className="code-block-header">
                       <span className="code-block-lang">{match[1]}</span>
                       <div className="code-block-actions">
-                        {onApplyCode && <ApplyButton onClick={() => onApplyCode(codeString, match[1])} />}
+                        {onApplyCode && <ApplyButton onClick={() => onApplyCode(codeString, match[1] ?? '')} />}
                         <CopyButton text={codeString} />
                       </div>
                     </div>

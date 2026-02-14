@@ -23,7 +23,7 @@ export default function BottomSheet({ open, onClose, height = '85vh', children }
   }, [open]);
 
   const handleTouchStart = useCallback((e: React.TouchEvent) => {
-    dragStartY.current = e.touches[0].clientY;
+    dragStartY.current = e.touches[0]!.clientY;
     currentTranslate.current = 0;
     if (sheetRef.current) {
       sheetRef.current.style.transition = 'none';
@@ -31,7 +31,7 @@ export default function BottomSheet({ open, onClose, height = '85vh', children }
   }, []);
 
   const handleTouchMove = useCallback((e: React.TouchEvent) => {
-    const dy = e.touches[0].clientY - dragStartY.current;
+    const dy = e.touches[0]!.clientY - dragStartY.current;
     if (dy > 0) {
       currentTranslate.current = dy;
       if (sheetRef.current) {

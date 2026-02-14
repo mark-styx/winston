@@ -24,14 +24,14 @@ export function usePullToRefresh(containerRef: RefObject<HTMLElement | null>, on
     const onTouchStart = (e: TouchEvent) => {
       // Only activate when scrolled to top
       if (el.scrollTop <= 0) {
-        startY = e.touches[0].clientY;
+        startY = e.touches[0]!.clientY;
         pulling = true;
       }
     };
 
     const onTouchMove = (e: TouchEvent) => {
       if (!pulling) return;
-      const dy = e.touches[0].clientY - startY;
+      const dy = e.touches[0]!.clientY - startY;
       if (dy > 10 && el.scrollTop <= 0) {
         // Provide visual feedback via a CSS class
         el.classList.toggle('pull-active', dy > PULL_THRESHOLD);
@@ -43,7 +43,7 @@ export function usePullToRefresh(containerRef: RefObject<HTMLElement | null>, on
       pulling = false;
       el.classList.remove('pull-active');
 
-      const dy = e.changedTouches[0].clientY - startY;
+      const dy = e.changedTouches[0]!.clientY - startY;
       if (dy > PULL_THRESHOLD && el.scrollTop <= 0) {
         doRefresh();
       }

@@ -60,7 +60,7 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
         if (line) result.push(line.translateToString(true));
       }
       // Trim trailing empty lines
-      while (result.length > 0 && result[result.length - 1].trim() === '') result.pop();
+      while (result.length > 0 && result[result.length - 1]!.trim() === '') result.pop();
       return result.join('\n');
     },
   }));
@@ -221,7 +221,7 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
     document.addEventListener('visibilitychange', onVisibility);
 
     const resizeObserver = new ResizeObserver((entries) => {
-      const { width, height } = entries[0].contentRect;
+      const { width, height } = entries[0]!.contentRect;
       if (width > 0 && height > 0) {
         fitAddon.fit();
       }
@@ -263,7 +263,7 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
 
       const onPinchStart = (e: TouchEvent) => {
         if (e.touches.length === 2) {
-          pinchInitialDistance = getDistance(e.touches[0], e.touches[1]);
+          pinchInitialDistance = getDistance(e.touches[0]!, e.touches[1]!);
           pinchStartFontSize = term.options.fontSize ?? 13;
           pinchCurrentFontSize = pinchStartFontSize;
         }
@@ -272,7 +272,7 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
       const onPinchMove = (e: TouchEvent) => {
         if (e.touches.length !== 2) return;
         e.preventDefault();
-        const currentDistance = getDistance(e.touches[0], e.touches[1]);
+        const currentDistance = getDistance(e.touches[0]!, e.touches[1]!);
         const scale = currentDistance / pinchInitialDistance;
         const newSize = Math.round(Math.min(Math.max(pinchStartFontSize * scale, 9), 20));
         if (newSize !== pinchCurrentFontSize) {

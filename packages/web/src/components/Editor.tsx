@@ -258,7 +258,7 @@ export default function Editor({
     const curLine = editorRef.current.getPosition()?.lineNumber || 1;
     const fileBookmarks = bookmarks.filter((b) => b.file === filePath).sort((a, b) => a.line - b.line);
     if (fileBookmarks.length === 0) return;
-    const next = fileBookmarks.find((b) => b.line > curLine) || fileBookmarks[0];
+    const next = fileBookmarks.find((b) => b.line > curLine) ?? fileBookmarks[0]!;
     editorRef.current.revealLineInCenter(next.line);
     editorRef.current.setPosition({ lineNumber: next.line, column: 1 });
   }, [filePath, bookmarks]);
@@ -367,7 +367,7 @@ export default function Editor({
       const newFiles = openFiles.filter((f) => f !== path);
       onOpenFilesChange(newFiles);
       if (path === filePath && newFiles.length > 0 && onFileSelect) {
-        onFileSelect(newFiles[newFiles.length - 1]);
+        onFileSelect(newFiles[newFiles.length - 1]!);
       } else if (newFiles.length === 0 && onFileSelect) {
         onFileSelect('');
       }
@@ -392,7 +392,7 @@ export default function Editor({
     const keep = openFiles.filter((f) => isPinned(f));
     onOpenFilesChange(keep);
     if (keep.length > 0) {
-      onFileSelect?.(keep[0]);
+      onFileSelect?.(keep[0]!);
     } else {
       onFileSelect?.('');
     }

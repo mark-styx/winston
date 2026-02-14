@@ -113,7 +113,7 @@ export default function TerminalTabs({
             controlledTabRef.current && sessions.some((s: TabInfo) => s.id === controlledTabRef.current)
               ? controlledTabRef.current
               : sessions.length > 0
-                ? sessions[0].id
+                ? sessions[0]!.id
                 : '';
           setActiveTabAndSync(restoreId);
           setError('');
@@ -169,7 +169,7 @@ export default function TerminalTabs({
         // Determine next active tab from the freshest state
         setActiveTab((prevActive) => {
           if (prevActive === id) {
-            const next = filtered.length > 0 ? filtered[0].id : '';
+            const next = filtered.length > 0 ? filtered[0]!.id : '';
             onActiveTabChange?.(next);
             return next;
           }
@@ -412,14 +412,14 @@ export default function TerminalTabs({
 
     const onTouchStart = (e: TouchEvent) => {
       if (e.touches.length !== 1) return;
-      startX = e.touches[0].clientX;
+      startX = e.touches[0]!.clientX;
       lastSentX = startX;
       tracking = true;
     };
 
     const onTouchMove = (e: TouchEvent) => {
       if (!tracking || e.touches.length !== 1) return;
-      const currentX = e.touches[0].clientX;
+      const currentX = e.touches[0]!.clientX;
       const delta = currentX - lastSentX;
 
       if (Math.abs(delta) >= SWIPE_STEP) {

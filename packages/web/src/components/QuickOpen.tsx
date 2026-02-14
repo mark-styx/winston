@@ -80,7 +80,7 @@ export default function QuickOpen({ open, onClose, onSelect, projectDir, isMobil
         e.preventDefault();
         setSelectedIndex((i) => Math.max(i - 1, 0));
       } else if (e.key === 'Enter' && filtered.length > 0) {
-        onSelect(filtered[selectedIndex]);
+        onSelect(filtered[selectedIndex]!);
         onClose();
       }
     },

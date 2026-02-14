@@ -617,7 +617,7 @@ export default function Chat({
       const before = val.slice(0, cursor);
       const atMatch = before.match(/@([\w./\-]*)$/);
       if (atMatch) {
-        const query = atMatch[1].toLowerCase();
+        const query = (atMatch[1] ?? '').toLowerCase();
         const matches = fileListCache.current
           .filter((f) => {
             const lower = f.toLowerCase();
@@ -725,7 +725,7 @@ export default function Chat({
         const newIdx = historyIdx < 0 ? history.length - 1 : Math.max(historyIdx - 1, 0);
         if (historyIdx < 0) inputDraft.current = input;
         setHistoryIdx(newIdx);
-        setInput(history[newIdx]);
+        setInput(history[newIdx] ?? '');
         return;
       }
       if (e.key === 'ArrowDown' && historyIdx >= 0) {
@@ -736,7 +736,7 @@ export default function Chat({
         } else {
           const newIdx = historyIdx + 1;
           setHistoryIdx(newIdx);
-          setInput(history[newIdx]);
+          setInput(history[newIdx] ?? '');
         }
         return;
       }

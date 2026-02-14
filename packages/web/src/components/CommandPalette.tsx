@@ -42,7 +42,7 @@ export default function CommandPalette({ open, onClose, commands }: CommandPalet
         e.preventDefault();
         setSelectedIndex((i) => Math.max(i - 1, 0));
       } else if (e.key === 'Enter' && filtered.length > 0) {
-        filtered[selectedIndex].action();
+        filtered[selectedIndex]!.action();
         onClose();
       }
     },
