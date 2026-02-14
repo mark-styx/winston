@@ -23,7 +23,7 @@ export interface ProjectState {
 const WINSTON_DIR = path.join(os.homedir(), '.winston');
 const PROJECTS_DIR = path.join(WINSTON_DIR, 'projects');
 
-function projectKey(dir: string): string {
+export function projectKey(dir: string): string {
   // "/Users/mark/winston" → "Users-mark-winston"
   return dir.replace(/^\//, '').replace(/\//g, '-');
 }
@@ -125,9 +125,9 @@ export function saveState(projectDir: string, partial: Partial<ProjectState>): v
   }
   if (merged.chatMessages.length > MAX_CHAT_MESSAGES) {
     // Keep system prompt at index 0 if present
-    const hasSystem = merged.chatMessages[0]?.role === 'system';
-    if (hasSystem) {
-      merged.chatMessages = [merged.chatMessages[0], ...merged.chatMessages.slice(-(MAX_CHAT_MESSAGES - 1))];
+    const firstMsg = merged.chatMessages[0];
+    if (firstMsg?.role === 'system') {
+      merged.chatMessages = [firstMsg, ...merged.chatMessages.slice(-(MAX_CHAT_MESSAGES - 1))];
     } else {
       merged.chatMessages = merged.chatMessages.slice(-MAX_CHAT_MESSAGES);
     }

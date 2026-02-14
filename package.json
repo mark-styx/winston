@@ -2,6 +2,7 @@
   "name": "winston",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "workspaces": [
     "packages/server",
     "packages/web"
@@ -14,16 +15,27 @@
     "build:server": "npm run build --workspace=packages/server",
     "start": "npm run start --workspace=packages/server",
     "test": "npm run test --workspace=packages/server && npm run test --workspace=packages/web",
+    "typecheck": "npm run typecheck --workspace=packages/server && npm run typecheck --workspace=packages/web",
     "lint": "eslint packages/*/src",
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm run test",
     "format": "prettier --write 'packages/*/src/**/*.{ts,tsx}'",
-    "format:check": "prettier --check 'packages/*/src/**/*.{ts,tsx}'"
+    "format:check": "prettier --check 'packages/*/src/**/*.{ts,tsx}'",
+    "prepare": "husky"
   },
   "devDependencies": {
     "eslint": "^9.39.2",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-react-hooks": "^7.0.1",
     "globals": "^17.3.0",
+    "husky": "^9.1.7",
+    "lint-staged": "^16.2.7",
     "prettier": "^3.8.1",
     "typescript-eslint": "^8.55.0"
+  },
+  "lint-staged": {
+    "packages/*/src/**/*.{ts,tsx}": [
+      "prettier --check",
+      "eslint"
+    ]
   }
 }

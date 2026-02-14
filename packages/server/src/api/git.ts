@@ -112,7 +112,10 @@ export function registerGitApi(app: FastifyInstance, config: WinstonConfig) {
         .split('\n')
         .filter(Boolean)
         .map((line) => {
-          const [name, head, upstream] = line.split('\t');
+          const parts = line.split('\t');
+          const name = parts[0] ?? '';
+          const head = parts[1] ?? '';
+          const upstream = parts[2];
           return {
             name: name.trim(),
             current: head.trim() === '*',
@@ -222,17 +225,18 @@ export function registerGitApi(app: FastifyInstance, config: WinstonConfig) {
       const blameLines = output.split('\n');
       let i = 0;
       while (i < blameLines.length) {
-        const headerMatch = blameLines[i].match(/^([0-9a-f]{40})\s+(\d+)\s+(\d+)/);
+        const headerMatch = blameLines[i]?.match(/^([0-9a-f]{40})\s+(\d+)\s+(\d+)/);
         if (headerMatch) {
-          const hash = headerMatch[1];
-          const lineNum = parseInt(headerMatch[3], 10);
+          const hash = headerMatch[1] ?? '';
+          const lineNum = parseInt(headerMatch[3] ?? '0', 10);
           let author = '';
           let date = '';
           i++;
-          while (i < blameLines.length && !blameLines[i].startsWith('\t')) {
-            if (blameLines[i].startsWith('author ')) author = blameLines[i].substring(7);
-            if (blameLines[i].startsWith('author-time ')) {
-              const ts = parseInt(blameLines[i].substring(12), 10);
+          while (i < blameLines.length && !blameLines[i]?.startsWith('\t')) {
+            const blameLine = blameLines[i] ?? '';
+            if (blameLine.startsWith('author ')) author = blameLine.substring(7);
+            if (blameLine.startsWith('author-time ')) {
+              const ts = parseInt(blameLine.substring(12), 10);
               const d = new Date(ts * 1000);
               const now = Date.now();
               const diffDays = Math.floor((now - d.getTime()) / (86400 * 1000));
