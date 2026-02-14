@@ -1,18 +1,36 @@
-const CACHE_NAME = 'winston-v3';
-const SHARE_CACHE = 'winston-share';
-const SHELL_URLS = ['/', '/index.html'];
+// __SW_PRECACHE_MANIFEST__ and __SW_CACHE_VERSION__ are replaced at build time
+// by the sw-precache Vite plugin. In dev, they remain as literal strings and
+// the fallbacks below provide sensible defaults.
+/* eslint-disable no-undef */
+const PRECACHE_URLS =
+  typeof __SW_PRECACHE_MANIFEST__ !== 'undefined'
+    ? __SW_PRECACHE_MANIFEST__
+    : ['/', '/index.html'];
+const CACHE_NAME =
+  typeof __SW_CACHE_VERSION__ !== 'undefined'
+    ? __SW_CACHE_VERSION__
+    : 'winston-dev';
+/* eslint-enable no-undef */
 
+const SHARE_CACHE = 'winston-share';
+
+// Install: precache all app shell assets
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_URLS))
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS))
   );
   self.skipWaiting();
 });
 
+// Activate: purge old caches (any cache not matching current version)
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME && k !== SHARE_CACHE).map((k) => caches.delete(k)))
+      Promise.all(
+        keys
+          .filter((k) => k !== CACHE_NAME && k !== SHARE_CACHE)
+          .map((k) => caches.delete(k))
+      )
     )
   );
   self.clients.claim();
@@ -39,21 +57,24 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Pass API and WebSocket requests through to network
+  // Pass API and WebSocket requests straight to network
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/ws/')) {
     return;
   }
 
+  // Network-first for all navigation and asset requests.
+  // On success, update the cache. On failure, serve from cache.
   event.respondWith(
     fetch(event.request)
       .then((response) => {
-        // Cache successful GET responses for app shell assets
         if (event.request.method === 'GET' && response.status === 200) {
           const clone = response.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
         }
         return response;
       })
-      .catch(() => caches.match(event.request).then((cached) => cached || caches.match('/')))
+      .catch(() =>
+        caches.match(event.request).then((cached) => cached || caches.match('/'))
+      )
   );
 });
