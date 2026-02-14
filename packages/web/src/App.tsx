@@ -161,6 +161,17 @@ function AppInner() {
   const editorRef = useRef<any>(null);
   const isMobile = useIsMobile();
   const { toast } = useToast();
+  const [mountedTabs, setMountedTabs] = useState<Set<string>>(() => new Set(['terminal']));
+
+  // Track visited tabs so they stay mounted (display:none) after first visit
+  useEffect(() => {
+    setMountedTabs((prev) => {
+      if (prev.has(activeTab)) return prev;
+      const next = new Set(prev);
+      next.add(activeTab);
+      return next;
+    });
+  }, [activeTab]);
 
   // Ref for sending UI state through the chat WS
   const sendUiSyncRef = useRef<((data: Record<string, any>) => void) | null>(null);
@@ -683,13 +694,13 @@ function AppInner() {
           </div>
         </div>}
         <div className="mobile-content" ref={mobileContentRef}>
-          {activeTab === 'files' && (
-            <div className="mobile-tab-pane">
+          {mountedTabs.has('files') && (
+            <div className="mobile-tab-pane" style={{ display: activeTab === 'files' ? 'flex' : 'none' }}>
               <FileTree rootPath={projectDir} onFileSelect={handleFileSelect} selectedFile={selectedFile ?? undefined} isMobile onUploadComplete={() => toast('File uploaded', 'success')} />
             </div>
           )}
-          {activeTab === 'editor' && (
-            <div className="mobile-tab-pane">
+          {mountedTabs.has('editor') && (
+            <div className="mobile-tab-pane" style={{ display: activeTab === 'editor' ? 'flex' : 'none' }}>
               <Editor
                 filePath={selectedFile}
                 openFiles={openFiles}
@@ -700,8 +711,8 @@ function AppInner() {
               />
             </div>
           )}
-          {activeTab === 'terminal' && (
-            <div className="mobile-tab-pane">
+          {mountedTabs.has('terminal') && (
+            <div className="mobile-tab-pane" style={{ display: activeTab === 'terminal' ? 'flex' : 'none' }}>
               <TerminalTabs projectDir={projectDir} isMobile activeTerminalTab={activeTerminalTab} onActiveTabChange={setActiveTerminalTab} isFullscreen={terminalFullscreen} onToggleFullscreen={() => setTerminalFullscreen(f => !f)} onSendToChat={(text) => {
                 if (chatInputRef.current) {
                   const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
@@ -713,8 +724,8 @@ function AppInner() {
               }} />
             </div>
           )}
-          {activeTab === 'chat' && (
-            <div className="mobile-tab-pane">
+          {mountedTabs.has('chat') && (
+            <div className="mobile-tab-pane" style={{ display: activeTab === 'chat' ? 'flex' : 'none' }}>
               <Chat
                 projectDir={projectDir}
                 selectedFile={selectedFile}
