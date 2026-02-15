@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 /**
@@ -8,6 +10,22 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
  * Uses real timers with short durations because AbortSignal.timeout() uses
  * a native internal timer that vitest fake timers cannot control.
  */
+
+describe('AbortSignal.timeout source presence', () => {
+  it('App.tsx contains AbortSignal.timeout on fetch calls', () => {
+    const src = readFileSync(resolve(__dirname, '../App.tsx'), 'utf-8');
+    const matches = src.match(/AbortSignal\.timeout\(/g) || [];
+    // App.tsx should have at least 3 fetch calls with AbortSignal.timeout
+    expect(matches.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('Chat.tsx contains AbortSignal.timeout on fetch calls', () => {
+    const src = readFileSync(resolve(__dirname, 'Chat.tsx'), 'utf-8');
+    const matches = src.match(/AbortSignal\.timeout\(/g) || [];
+    // Chat.tsx should have at least 2 fetch calls with AbortSignal.timeout
+    expect(matches.length).toBeGreaterThanOrEqual(2);
+  });
+});
 
 describe('fetch timeout behavior', () => {
   let originalFetch: typeof globalThis.fetch;

@@ -87,8 +87,10 @@ describe('registerServiceWorker', () => {
     registerServiceWorker();
 
     for (const fn of loadListeners) fn();
-    // Let promise resolve
-    await new Promise((r) => setTimeout(r, 10));
+    // Wait for the register promise to settle
+    await vi.waitFor(() => {
+      expect(mockRegistration.addEventListener).toHaveBeenCalled();
+    });
 
     const updateEvents = dispatchSpy.mock.calls.filter((call) => (call[0] as Event).type === 'sw-update-waiting');
     expect(updateEvents).toHaveLength(0);
@@ -122,7 +124,10 @@ describe('registerServiceWorker', () => {
     registerServiceWorker();
 
     for (const fn of loadListeners) fn();
-    await new Promise((r) => setTimeout(r, 10));
+    // Wait for register promise to settle and set up listeners
+    await vi.waitFor(() => {
+      expect(mockRegistration.addEventListener).toHaveBeenCalled();
+    });
 
     // Trigger updatefound
     for (const fn of updateFoundListeners) fn();
@@ -163,7 +168,9 @@ describe('registerServiceWorker', () => {
     registerServiceWorker();
 
     for (const fn of loadListeners) fn();
-    await new Promise((r) => setTimeout(r, 10));
+    await vi.waitFor(() => {
+      expect(mockRegistration.addEventListener).toHaveBeenCalled();
+    });
 
     for (const fn of updateFoundListeners) fn();
 
@@ -203,7 +210,9 @@ describe('registerServiceWorker', () => {
     registerServiceWorker();
 
     for (const fn of loadListeners) fn();
-    await new Promise((r) => setTimeout(r, 10));
+    await vi.waitFor(() => {
+      expect(mockRegistration.addEventListener).toHaveBeenCalled();
+    });
 
     for (const fn of updateFoundListeners) fn();
 
@@ -215,16 +224,19 @@ describe('registerServiceWorker', () => {
   });
 
   it('handles registration errors gracefully', async () => {
+    const registerMock = vi.fn().mockRejectedValue(new Error('SW registration failed'));
     Object.defineProperty(navigator, 'serviceWorker', {
       value: {
-        register: vi.fn().mockRejectedValue(new Error('SW registration failed')),
+        register: registerMock,
       },
       configurable: true,
     });
 
     registerServiceWorker();
     for (const fn of loadListeners) fn();
-    // Should not throw
-    await new Promise((r) => setTimeout(r, 10));
+    // Wait for register to be called and its rejection to be handled
+    await vi.waitFor(() => {
+      expect(registerMock).toHaveBeenCalled();
+    });
   });
 });
