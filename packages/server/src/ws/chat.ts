@@ -119,6 +119,15 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
       try {
         const msg = JSON.parse(raw.toString());
 
+        // Application-level heartbeat — reply immediately so the client
+        // can detect silent connection deaths (common on iOS).
+        if (msg.type === 'ping') {
+          if (socket.readyState === 1) {
+            socket.send(JSON.stringify({ type: 'pong' }));
+          }
+          return;
+        }
+
         if (msg.type === 'save_state') {
           // Update session memory (survives WS drops)
           session!.displayItems = msg.items || [];

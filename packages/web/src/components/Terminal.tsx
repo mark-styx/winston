@@ -32,6 +32,9 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout>>();
   const reconnectDelayRef = useRef(1000);
   const consecutiveFailsRef = useRef(0);
+  const heartbeatIntervalRef = useRef<ReturnType<typeof setInterval>>();
+  const heartbeatTimeoutRef = useRef<ReturnType<typeof setTimeout>>();
+  const lastMessageTimeRef = useRef(0);
 
   useImperativeHandle(ref, () => ({
     writeInput(data: string) {
@@ -149,6 +152,25 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
       ws.onopen = () => {
         consecutiveFailsRef.current = 0;
         reconnectDelayRef.current = 1000;
+        lastMessageTimeRef.current = Date.now();
+
+        // Client-side heartbeat: detect silent iOS connection deaths
+        clearInterval(heartbeatIntervalRef.current);
+        clearTimeout(heartbeatTimeoutRef.current);
+        heartbeatIntervalRef.current = setInterval(() => {
+          if (ws.readyState !== WebSocket.OPEN) return;
+          const idle = Date.now() - lastMessageTimeRef.current;
+          if (idle >= 25000) {
+            ws.send(JSON.stringify({ type: 'ping' }));
+            clearTimeout(heartbeatTimeoutRef.current);
+            heartbeatTimeoutRef.current = setTimeout(() => {
+              if (Date.now() - lastMessageTimeRef.current >= 10000) {
+                ws.close();
+              }
+            }, 10000);
+          }
+        }, 25000);
+
         // Sync PTY dimensions after connect/reconnect to prevent size mismatch
         ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
         term.focus();
@@ -156,7 +178,18 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
 
       ws.onmessage = (event) => {
         receivedData = true;
+        lastMessageTimeRef.current = Date.now();
+        clearTimeout(heartbeatTimeoutRef.current);
         const data = event.data as string;
+
+        // Heartbeat pong — no terminal output needed
+        try {
+          const parsed = JSON.parse(data);
+          if (parsed.type === 'pong') return;
+        } catch {
+          // Not JSON — normal terminal data, continue
+        }
+
         // Detect server-sent exit message
         if (data.includes('[Process exited with code')) {
           // Flush pending writes before the exit message
@@ -178,6 +211,8 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
       };
 
       ws.onclose = () => {
+        clearInterval(heartbeatIntervalRef.current);
+        clearTimeout(heartbeatTimeoutRef.current);
         if (disposed) return;
 
         consecutiveFailsRef.current++;
@@ -189,10 +224,14 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
           return;
         }
 
-        term.write('\r\n\x1b[33m[Reconnecting...]\x1b[0m\r\n');
-        const delay = reconnectDelayRef.current;
-        reconnectTimerRef.current = setTimeout(connect, delay);
-        reconnectDelayRef.current = Math.min(delay * 1.5, 15000);
+        if (navigator.onLine) {
+          term.write('\r\n\x1b[33m[Reconnecting...]\x1b[0m\r\n');
+          const delay = reconnectDelayRef.current;
+          reconnectTimerRef.current = setTimeout(connect, delay);
+          reconnectDelayRef.current = Math.min(delay * 1.5, 15000);
+        } else {
+          term.write('\r\n\x1b[33m[Offline — waiting for network...]\x1b[0m\r\n');
+        }
       };
 
       ws.onerror = () => {
@@ -219,6 +258,23 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
+
+    // Network offline/online detection — avoid pointless reconnects without network
+    const onOffline = () => {
+      clearTimeout(reconnectTimerRef.current);
+    };
+    const onOnline = () => {
+      if (disposed) return;
+      reconnectDelayRef.current = 1000;
+      clearTimeout(reconnectTimerRef.current);
+      consecutiveFailsRef.current = 0;
+      const ws = wsRef.current;
+      if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
+        connect();
+      }
+    };
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
 
     const resizeObserver = new ResizeObserver((entries) => {
       const { width, height } = entries[0]!.contentRect;
@@ -304,7 +360,11 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
       disposed = true;
       if (writeFrame !== null) cancelAnimationFrame(writeFrame);
       clearTimeout(reconnectTimerRef.current);
+      clearInterval(heartbeatIntervalRef.current);
+      clearTimeout(heartbeatTimeoutRef.current);
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
       window.removeEventListener('resize', handleWindowResize);
       if (vpHandler && window.visualViewport) {
         window.visualViewport.removeEventListener('resize', vpHandler);

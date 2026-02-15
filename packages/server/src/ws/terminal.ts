@@ -38,11 +38,19 @@ export function registerTerminalWs(app: FastifyInstance, ptyManager: PtyManager)
     socket.on('message', (message: Buffer | string) => {
       const data = message.toString();
 
-      // Handle resize messages
+      // Handle JSON control messages (resize, ping)
       try {
         const parsed = JSON.parse(data);
         if (parsed.type === 'resize' && parsed.cols && parsed.rows) {
           ptyManager.resize(sessionId, parsed.cols, parsed.rows);
+          return;
+        }
+        // Application-level heartbeat — reply immediately so the client
+        // can detect silent connection deaths (common on iOS).
+        if (parsed.type === 'ping') {
+          if (socket.readyState === 1) {
+            socket.send(JSON.stringify({ type: 'pong' }));
+          }
           return;
         }
       } catch {
