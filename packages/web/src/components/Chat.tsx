@@ -2,6 +2,8 @@ import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import ChatMessage from './ChatMessage';
 import { startHeartbeat, heartbeatOnMessage, stopHeartbeat } from '../hooks/wsHeartbeat';
 import type { HeartbeatRefs } from '../hooks/wsHeartbeat';
+import { handleOffline, handleOnline, shouldReconnectOnClose } from '../hooks/wsOnlineOffline';
+import type { OnlineOfflineRefs } from '../hooks/wsOnlineOffline';
 
 interface TextMessage {
   kind: 'text';
@@ -355,7 +357,7 @@ export default function Chat({
         setStreaming(false);
         stopHeartbeat(heartbeatRef.current);
         onDisconnectRef.current?.(Date.now());
-        if (!disposed && navigator.onLine) {
+        if (shouldReconnectOnClose(olRefs)) {
           // Reconnect with exponential backoff (max 10s for mobile)
           const delay = reconnectDelayRef.current;
           reconnectTimerRef.current = setTimeout(connect, delay);
@@ -469,6 +471,29 @@ export default function Chat({
       };
     }
 
+    // Shared refs for online/offline utility — kept in sync via property getters
+    const olRefs: OnlineOfflineRefs = {
+      get ws() {
+        return wsRef.current;
+      },
+      get reconnectTimer() {
+        return reconnectTimerRef.current;
+      },
+      set reconnectTimer(v) {
+        reconnectTimerRef.current = v;
+      },
+      get reconnectDelay() {
+        return reconnectDelayRef.current;
+      },
+      set reconnectDelay(v) {
+        reconnectDelayRef.current = v;
+      },
+      get disposed() {
+        return disposed;
+      },
+      connect,
+    };
+
     // Set connectFnRef before first call so forceReconnect can use it immediately
     connectFnRef.current = connect;
     connect();
@@ -489,16 +514,10 @@ export default function Chat({
     // Network offline/online detection — avoid pointless reconnects without network
     const onOffline = () => {
       setConnected(false);
-      clearTimeout(reconnectTimerRef.current);
+      handleOffline(olRefs);
     };
     const onOnline = () => {
-      if (disposed) return;
-      reconnectDelayRef.current = 1000;
-      clearTimeout(reconnectTimerRef.current);
-      const ws = wsRef.current;
-      if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
-        connect();
-      }
+      handleOnline(olRefs);
     };
     window.addEventListener('offline', onOffline);
     window.addEventListener('online', onOnline);

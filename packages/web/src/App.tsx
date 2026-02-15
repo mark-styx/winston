@@ -145,6 +145,17 @@ function FileCompareOverlay({
   );
 }
 
+function SwUpdateBanner({ onUpdate }: { onUpdate: () => void }) {
+  return (
+    <div className="sw-update-banner">
+      <span>A new version is available.</span>
+      <button className="sw-update-btn" onClick={onUpdate}>
+        Reload
+      </button>
+    </div>
+  );
+}
+
 function AppInner() {
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [openFiles, setOpenFiles] = useState<string[]>([]);
@@ -487,11 +498,18 @@ function AppInner() {
     }
   }, [chatConnected, isMobile, toast]);
 
-  // Listen for service worker update waiting
+  // Listen for service worker update waiting + manage controllerchange listener
+  const controllerChangeHandler = useRef<(() => void) | null>(null);
   useEffect(() => {
     const handler = () => setSwUpdateWaiting(true);
     window.addEventListener('sw-update-waiting', handler);
-    return () => window.removeEventListener('sw-update-waiting', handler);
+    return () => {
+      window.removeEventListener('sw-update-waiting', handler);
+      if (controllerChangeHandler.current && 'serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('controllerchange', controllerChangeHandler.current);
+        controllerChangeHandler.current = null;
+      }
+    };
   }, []);
 
   const handleSwUpdate = useCallback(() => {
@@ -501,10 +519,10 @@ function AppInner() {
         reg.waiting.postMessage({ type: 'SKIP_WAITING' });
       }
     });
-    // Reload when the new SW takes over
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      window.location.reload();
-    });
+    // Reload when the new SW takes over (cleaned up via ref if component unmounts)
+    const onControllerChange = () => window.location.reload();
+    controllerChangeHandler.current = onControllerChange;
+    navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
     setSwUpdateWaiting(false);
   }, []);
 
@@ -894,14 +912,7 @@ function AppInner() {
   if (isMobile) {
     return (
       <div className={`app mobile ${terminalFullscreen ? 'terminal-fullscreen' : ''}`}>
-        {swUpdateWaiting && (
-          <div className="sw-update-banner">
-            <span>A new version is available.</span>
-            <button className="sw-update-btn" onClick={handleSwUpdate}>
-              Reload
-            </button>
-          </div>
-        )}
+        {swUpdateWaiting && <SwUpdateBanner onUpdate={handleSwUpdate} />}
         {!terminalFullscreen && !chatConnected && disconnectedAt && (
           <div className="disconnect-banner">
             <span className="disconnect-banner-text">
@@ -1144,14 +1155,7 @@ function AppInner() {
 
   return (
     <div className="app">
-      {swUpdateWaiting && (
-        <div className="sw-update-banner">
-          <span>A new version is available.</span>
-          <button className="sw-update-btn" onClick={handleSwUpdate}>
-            Reload
-          </button>
-        </div>
-      )}
+      {swUpdateWaiting && <SwUpdateBanner onUpdate={handleSwUpdate} />}
       <div className="top-bar">
         <div className="top-bar-left">
           <span className="top-bar-title">Winston</span>

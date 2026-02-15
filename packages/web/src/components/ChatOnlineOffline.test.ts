@@ -1,12 +1,15 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { handleOffline, handleOnline, shouldReconnectOnClose } from '../hooks/wsOnlineOffline';
+import type { OnlineOfflineRefs } from '../hooks/wsOnlineOffline';
 
 /**
- * Tests for online/offline network detection logic used in Chat.tsx and Terminal.tsx.
+ * Tests for the shared online/offline network detection utility
+ * used by Chat.tsx and Terminal.tsx.
  *
  * The pattern:
- * - On 'offline' event: clear reconnect timer, don't schedule new reconnect
- * - On 'online' event: reset backoff to 1000ms, clear reconnect timer, connect immediately
- * - ws.onclose: skip scheduling reconnect when navigator.onLine is false
+ * - handleOffline: clear reconnect timer (pointless without network)
+ * - handleOnline: reset backoff to 1000ms, clear timer, connect immediately
+ * - shouldReconnectOnClose: returns false when disposed or navigator.onLine is false
  */
 
 class MockWebSocket {
@@ -17,9 +20,6 @@ class MockWebSocket {
   readyState = MockWebSocket.OPEN;
   sent: string[] = [];
   closed = false;
-  onopen: (() => void) | null = null;
-  onclose: (() => void) | null = null;
-  onmessage: ((event: { data: string }) => void) | null = null;
 
   send(data: string) {
     this.sent.push(data);
@@ -28,78 +28,36 @@ class MockWebSocket {
   close() {
     this.closed = true;
     this.readyState = MockWebSocket.CLOSED;
-    this.onclose?.();
   }
 }
 
-interface ConnectionState {
-  ws: MockWebSocket | null;
-  reconnectTimer: ReturnType<typeof setTimeout> | undefined;
-  reconnectDelay: number;
-  connected: boolean;
-  disposed: boolean;
-  connectCallCount: number;
-}
-
-/**
- * Simulates the ws.onclose handler from Chat.tsx — schedules reconnect only if
- * not disposed AND navigator.onLine
- */
-function handleClose(state: ConnectionState) {
-  state.connected = false;
-  if (!state.disposed && navigator.onLine) {
-    const delay = state.reconnectDelay;
-    state.reconnectTimer = setTimeout(() => {
-      state.connectCallCount++;
-    }, delay);
-    state.reconnectDelay = Math.min(delay * 2, 10000);
-  }
-}
-
-/** Simulates the offline event handler from Chat.tsx */
-function handleOffline(state: ConnectionState) {
-  state.connected = false;
-  clearTimeout(state.reconnectTimer);
-  state.reconnectTimer = undefined;
-}
-
-/** Simulates the online event handler from Chat.tsx */
-function handleOnline(state: ConnectionState) {
-  if (state.disposed) return;
-  state.reconnectDelay = 1000;
-  clearTimeout(state.reconnectTimer);
-  state.reconnectTimer = undefined;
-  const ws = state.ws;
-  if (!ws || ws.readyState === MockWebSocket.CLOSED || ws.readyState === MockWebSocket.CLOSING) {
-    state.connectCallCount++;
-    // In real code this calls connect() which creates a new WS
-  }
-}
-
-function createState(): ConnectionState {
-  return {
-    ws: null,
-    reconnectTimer: undefined,
+function createRefs(overrides?: Partial<OnlineOfflineRefs>): OnlineOfflineRefs & { connectCallCount: number } {
+  const refs = {
+    ws: null as WebSocket | null,
+    reconnectTimer: undefined as ReturnType<typeof setTimeout> | undefined,
     reconnectDelay: 1000,
-    connected: false,
     disposed: false,
     connectCallCount: 0,
+    connect() {
+      refs.connectCallCount++;
+    },
+    ...overrides,
   };
+  return refs;
 }
 
-describe('Online/offline network detection', () => {
-  let state: ConnectionState;
+describe('Online/offline network detection (wsOnlineOffline)', () => {
   let originalOnLine: boolean;
 
   beforeEach(() => {
     vi.useFakeTimers();
-    state = createState();
+    vi.stubGlobal('WebSocket', MockWebSocket);
     originalOnLine = navigator.onLine;
   });
 
   afterEach(() => {
-    clearTimeout(state.reconnectTimer);
     vi.useRealTimers();
+    vi.unstubAllGlobals();
     Object.defineProperty(navigator, 'onLine', {
       value: originalOnLine,
       writable: true,
@@ -107,163 +65,149 @@ describe('Online/offline network detection', () => {
     });
   });
 
-  describe('offline event', () => {
-    it('sets connected to false immediately', () => {
-      state.connected = true;
-      handleOffline(state);
-      expect(state.connected).toBe(false);
-    });
-
+  describe('handleOffline', () => {
     it('clears any pending reconnect timer', () => {
-      // Simulate a pending reconnect
-      state.reconnectTimer = setTimeout(() => {
-        state.connectCallCount++;
+      const refs = createRefs();
+      let timerFired = false;
+      refs.reconnectTimer = setTimeout(() => {
+        timerFired = true;
       }, 2000);
 
-      handleOffline(state);
+      handleOffline(refs);
 
-      // Advance past the timer — it should NOT fire
       vi.advanceTimersByTime(3000);
-      expect(state.connectCallCount).toBe(0);
-      expect(state.reconnectTimer).toBeUndefined();
+      expect(timerFired).toBe(false);
+      expect(refs.reconnectTimer).toBeUndefined();
+    });
+
+    it('is safe to call with no pending timer', () => {
+      const refs = createRefs();
+      expect(() => handleOffline(refs)).not.toThrow();
+      expect(refs.reconnectTimer).toBeUndefined();
     });
   });
 
-  describe('online event', () => {
+  describe('handleOnline', () => {
     it('calls connect immediately when WS is closed', () => {
       const ws = new MockWebSocket();
       ws.readyState = MockWebSocket.CLOSED;
-      state.ws = ws;
+      const refs = createRefs({ ws: ws as unknown as WebSocket });
 
-      handleOnline(state);
-      expect(state.connectCallCount).toBe(1);
+      handleOnline(refs);
+      expect(refs.connectCallCount).toBe(1);
     });
 
     it('calls connect immediately when WS is null (never connected)', () => {
-      state.ws = null;
-      handleOnline(state);
-      expect(state.connectCallCount).toBe(1);
+      const refs = createRefs({ ws: null });
+
+      handleOnline(refs);
+      expect(refs.connectCallCount).toBe(1);
+    });
+
+    it('calls connect when WS is in CLOSING state', () => {
+      const ws = new MockWebSocket();
+      ws.readyState = MockWebSocket.CLOSING;
+      const refs = createRefs({ ws: ws as unknown as WebSocket });
+
+      handleOnline(refs);
+      expect(refs.connectCallCount).toBe(1);
     });
 
     it('does NOT call connect if WS is already open', () => {
       const ws = new MockWebSocket();
       ws.readyState = MockWebSocket.OPEN;
-      state.ws = ws;
+      const refs = createRefs({ ws: ws as unknown as WebSocket });
 
-      handleOnline(state);
-      expect(state.connectCallCount).toBe(0);
+      handleOnline(refs);
+      expect(refs.connectCallCount).toBe(0);
     });
 
     it('resets backoff delay to 1000ms', () => {
-      state.reconnectDelay = 8000;
-      state.ws = null;
+      const refs = createRefs({ ws: null, reconnectDelay: 8000 });
 
-      handleOnline(state);
-      expect(state.reconnectDelay).toBe(1000);
+      handleOnline(refs);
+      expect(refs.reconnectDelay).toBe(1000);
     });
 
     it('clears any pending reconnect timer before connecting', () => {
       let timerFired = false;
-      state.reconnectTimer = setTimeout(() => {
+      const refs = createRefs({ ws: null });
+      refs.reconnectTimer = setTimeout(() => {
         timerFired = true;
       }, 5000);
-      state.ws = null;
 
-      handleOnline(state);
+      handleOnline(refs);
 
       vi.advanceTimersByTime(6000);
       expect(timerFired).toBe(false);
-      // connect was called once directly by handleOnline
-      expect(state.connectCallCount).toBe(1);
+      expect(refs.connectCallCount).toBe(1);
     });
 
     it('does nothing if disposed', () => {
-      state.disposed = true;
-      state.ws = null;
+      const refs = createRefs({ ws: null, disposed: true });
 
-      handleOnline(state);
-      expect(state.connectCallCount).toBe(0);
+      handleOnline(refs);
+      expect(refs.connectCallCount).toBe(0);
     });
   });
 
-  describe('ws.onclose with navigator.onLine', () => {
-    it('schedules reconnect when navigator.onLine is true', () => {
+  describe('shouldReconnectOnClose', () => {
+    it('returns true when not disposed and navigator.onLine', () => {
       Object.defineProperty(navigator, 'onLine', {
         value: true,
         writable: true,
         configurable: true,
       });
+      const refs = createRefs({ disposed: false });
 
-      handleClose(state);
-
-      expect(state.connected).toBe(false);
-      // Advance past reconnect delay
-      vi.advanceTimersByTime(1500);
-      expect(state.connectCallCount).toBe(1);
+      expect(shouldReconnectOnClose(refs)).toBe(true);
     });
 
-    it('does NOT schedule reconnect when navigator.onLine is false', () => {
+    it('returns false when navigator.onLine is false', () => {
       Object.defineProperty(navigator, 'onLine', {
         value: false,
         writable: true,
         configurable: true,
       });
+      const refs = createRefs({ disposed: false });
 
-      handleClose(state);
+      expect(shouldReconnectOnClose(refs)).toBe(false);
+    });
 
-      expect(state.connected).toBe(false);
-      vi.advanceTimersByTime(15000);
-      expect(state.connectCallCount).toBe(0);
+    it('returns false when disposed', () => {
+      Object.defineProperty(navigator, 'onLine', {
+        value: true,
+        writable: true,
+        configurable: true,
+      });
+      const refs = createRefs({ disposed: true });
+
+      expect(shouldReconnectOnClose(refs)).toBe(false);
     });
   });
 
   describe('full offline -> online cycle', () => {
     it('stops reconnect on offline, reconnects immediately on online', () => {
-      Object.defineProperty(navigator, 'onLine', {
-        value: true,
-        writable: true,
-        configurable: true,
-      });
-
-      // Simulate connected state
-      state.connected = true;
+      const refs = createRefs();
       const ws = new MockWebSocket();
-      state.ws = ws;
-
-      // WS closes (e.g. iOS background)
-      Object.defineProperty(navigator, 'onLine', {
-        value: true,
-        writable: true,
-        configurable: true,
-      });
       ws.readyState = MockWebSocket.CLOSED;
-      handleClose(state);
-      expect(state.connected).toBe(false);
+      refs.ws = ws as unknown as WebSocket;
 
-      // Device goes offline before reconnect timer fires
-      Object.defineProperty(navigator, 'onLine', {
-        value: false,
-        writable: true,
-        configurable: true,
-      });
-      handleOffline(state);
+      // Simulate a pending reconnect timer
+      refs.reconnectTimer = setTimeout(() => {
+        refs.connectCallCount++;
+      }, 2000);
+      refs.reconnectDelay = 4000;
 
-      // Timer should NOT fire
+      // Device goes offline — timer should be cleared
+      handleOffline(refs);
       vi.advanceTimersByTime(5000);
-      expect(state.connectCallCount).toBe(0);
+      expect(refs.connectCallCount).toBe(0);
 
-      // Device comes back online
-      Object.defineProperty(navigator, 'onLine', {
-        value: true,
-        writable: true,
-        configurable: true,
-      });
-      handleOnline(state);
-
-      // Should have connected immediately
-      expect(state.connectCallCount).toBe(1);
-      // Backoff should be reset
-      expect(state.reconnectDelay).toBe(1000);
+      // Device comes back online — should connect immediately
+      handleOnline(refs);
+      expect(refs.connectCallCount).toBe(1);
+      expect(refs.reconnectDelay).toBe(1000);
     });
   });
 });

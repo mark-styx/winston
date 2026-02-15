@@ -5,6 +5,8 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import '@xterm/xterm/css/xterm.css';
 import { startHeartbeat, heartbeatOnMessage, stopHeartbeat } from '../hooks/wsHeartbeat';
 import type { HeartbeatRefs } from '../hooks/wsHeartbeat';
+import { handleOffline, handleOnline } from '../hooks/wsOnlineOffline';
+import type { OnlineOfflineRefs } from '../hooks/wsOnlineOffline';
 
 interface TerminalProps {
   sessionId?: string;
@@ -237,19 +239,36 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
     };
     document.addEventListener('visibilitychange', onVisibility);
 
+    // Shared refs for online/offline utility
+    const olRefs: OnlineOfflineRefs = {
+      get ws() {
+        return wsRef.current;
+      },
+      get reconnectTimer() {
+        return reconnectTimerRef.current;
+      },
+      set reconnectTimer(v) {
+        reconnectTimerRef.current = v;
+      },
+      get reconnectDelay() {
+        return reconnectDelayRef.current;
+      },
+      set reconnectDelay(v) {
+        reconnectDelayRef.current = v;
+      },
+      get disposed() {
+        return disposed;
+      },
+      connect,
+    };
+
     // Network offline/online detection — avoid pointless reconnects without network
     const onOffline = () => {
-      clearTimeout(reconnectTimerRef.current);
+      handleOffline(olRefs);
     };
     const onOnline = () => {
-      if (disposed) return;
-      reconnectDelayRef.current = 1000;
-      clearTimeout(reconnectTimerRef.current);
       consecutiveFailsRef.current = 0;
-      const ws = wsRef.current;
-      if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
-        connect();
-      }
+      handleOnline(olRefs);
     };
     window.addEventListener('offline', onOffline);
     window.addEventListener('online', onOnline);
