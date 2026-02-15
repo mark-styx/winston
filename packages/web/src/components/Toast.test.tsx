@@ -1,5 +1,6 @@
+// @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, act, fireEvent } from '@testing-library/react';
+import { render, screen, act, fireEvent, cleanup } from '@testing-library/react';
 import { ToastProvider, useToast } from './Toast';
 
 function ToastTrigger({ text = 'Test toast', type }: { text?: string; type?: 'info' | 'success' | 'error' }) {
@@ -13,6 +14,7 @@ describe('ToastProvider', () => {
   });
 
   afterEach(() => {
+    cleanup();
     vi.useRealTimers();
   });
 

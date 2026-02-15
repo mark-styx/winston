@@ -1,35 +1,26 @@
 import { describe, it, expect, vi } from 'vitest';
+import { handlePing } from './heartbeat.js';
 
 /**
- * Tests for server-side WS heartbeat handler in ws/chat.ts.
+ * Tests for the server-side WS heartbeat handler used by both
+ * ws/chat.ts and ws/terminal.ts.
  *
  * The server should respond to {type:'ping'} messages with {type:'pong'}
  * so the client can detect silent connection deaths.
- *
- * We test the handler logic directly by simulating the message parsing
- * and response, matching the pattern in the actual handler.
  */
 
-describe('Chat WS ping/pong handler', () => {
+describe('handlePing', () => {
   it('responds with {type:"pong"} when receiving {type:"ping"}', () => {
-    const sent: string[] = [];
     const socket = {
       readyState: 1,
-      send: vi.fn((data: string) => sent.push(data)),
+      send: vi.fn(),
     };
 
-    // Simulate the handler logic from ws/chat.ts
-    const raw = JSON.stringify({ type: 'ping' });
-    const msg = JSON.parse(raw);
+    const result = handlePing({ type: 'ping' }, socket);
 
-    if (msg.type === 'ping') {
-      if (socket.readyState === 1) {
-        socket.send(JSON.stringify({ type: 'pong' }));
-      }
-    }
-
+    expect(result).toBe(true);
     expect(socket.send).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(sent[0]!)).toEqual({ type: 'pong' });
+    expect(JSON.parse(socket.send.mock.calls[0][0])).toEqual({ type: 'pong' });
   });
 
   it('does not respond if socket is not open', () => {
@@ -38,38 +29,21 @@ describe('Chat WS ping/pong handler', () => {
       send: vi.fn(),
     };
 
-    const raw = JSON.stringify({ type: 'ping' });
-    const msg = JSON.parse(raw);
+    const result = handlePing({ type: 'ping' }, socket);
 
-    if (msg.type === 'ping') {
-      if (socket.readyState === 1) {
-        socket.send(JSON.stringify({ type: 'pong' }));
-      }
-    }
-
+    expect(result).toBe(true); // still returns true (message was handled)
     expect(socket.send).not.toHaveBeenCalled();
   });
-});
 
-describe('Terminal WS ping/pong handler', () => {
-  it('responds with {type:"pong"} when receiving {type:"ping"}', () => {
-    const sent: string[] = [];
+  it('returns false for non-ping messages', () => {
     const socket = {
       readyState: 1,
-      send: vi.fn((data: string) => sent.push(data)),
+      send: vi.fn(),
     };
 
-    // Simulate the handler logic from ws/terminal.ts
-    const data = JSON.stringify({ type: 'ping' });
-    const parsed = JSON.parse(data);
-
-    if (parsed.type === 'ping') {
-      if (socket.readyState === 1) {
-        socket.send(JSON.stringify({ type: 'pong' }));
-      }
-    }
-
-    expect(socket.send).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(sent[0]!)).toEqual({ type: 'pong' });
+    expect(handlePing({ type: 'message' }, socket)).toBe(false);
+    expect(handlePing({ type: 'resize' }, socket)).toBe(false);
+    expect(handlePing({}, socket)).toBe(false);
+    expect(socket.send).not.toHaveBeenCalled();
   });
 });

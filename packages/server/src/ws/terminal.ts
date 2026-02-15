@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { PtyManager } from '../pty/manager.js';
+import { handlePing } from './heartbeat.js';
 
 export function registerTerminalWs(app: FastifyInstance, ptyManager: PtyManager) {
   app.get('/ws/terminal', { websocket: true }, (socket, req) => {
@@ -47,12 +48,7 @@ export function registerTerminalWs(app: FastifyInstance, ptyManager: PtyManager)
         }
         // Application-level heartbeat — reply immediately so the client
         // can detect silent connection deaths (common on iOS).
-        if (parsed.type === 'ping') {
-          if (socket.readyState === 1) {
-            socket.send(JSON.stringify({ type: 'pong' }));
-          }
-          return;
-        }
+        if (handlePing(parsed, socket)) return;
       } catch {
         // Not JSON, treat as regular input
       }

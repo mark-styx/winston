@@ -6,6 +6,7 @@ import { OpenAICompatibleProvider } from '../llm/openai.js';
 import { AgentEngine } from '../agent/engine.js';
 import { CLIProvider } from '../llm/cli.js';
 import { loadState, saveState } from '../state.js';
+import { handlePing } from './heartbeat.js';
 
 const WS_PING_INTERVAL_MS = 30000;
 
@@ -121,12 +122,7 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
 
         // Application-level heartbeat — reply immediately so the client
         // can detect silent connection deaths (common on iOS).
-        if (msg.type === 'ping') {
-          if (socket.readyState === 1) {
-            socket.send(JSON.stringify({ type: 'pong' }));
-          }
-          return;
-        }
+        if (handlePing(msg, socket)) return;
 
         if (msg.type === 'save_state') {
           // Update session memory (survives WS drops)
