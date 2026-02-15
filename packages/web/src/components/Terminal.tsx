@@ -5,7 +5,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import '@xterm/xterm/css/xterm.css';
 import { startHeartbeat, heartbeatOnMessage, stopHeartbeat } from '../hooks/wsHeartbeat';
 import type { HeartbeatRefs } from '../hooks/wsHeartbeat';
-import { handleOffline, handleOnline } from '../hooks/wsOnlineOffline';
+import { handleOffline, handleOnline, shouldReconnectOnClose } from '../hooks/wsOnlineOffline';
 import type { OnlineOfflineRefs } from '../hooks/wsOnlineOffline';
 
 interface TerminalProps {
@@ -168,8 +168,16 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
         heartbeatOnMessage(heartbeatRef.current);
         const data = event.data as string;
 
-        // Heartbeat pong — exact string match avoids JSON.parse on every '{'-prefixed terminal output
-        if (data === '{"type":"pong"}') return;
+        // Heartbeat pong — only attempt JSON.parse on short '{'-prefixed messages
+        // to avoid parsing overhead on high-volume terminal output
+        if (data.length < 64 && data.charCodeAt(0) === 123) {
+          try {
+            const parsed = JSON.parse(data);
+            if (parsed.type === 'pong') return;
+          } catch {
+            // Not valid JSON — fall through to normal terminal output
+          }
+        }
 
         // Detect server-sent exit message
         if (data.includes('[Process exited with code')) {
@@ -204,7 +212,7 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
           return;
         }
 
-        if (navigator.onLine) {
+        if (shouldReconnectOnClose(olRefs)) {
           term.write('\r\n\x1b[33m[Reconnecting...]\x1b[0m\r\n');
           const delay = reconnectDelayRef.current;
           reconnectTimerRef.current = setTimeout(connect, delay);
