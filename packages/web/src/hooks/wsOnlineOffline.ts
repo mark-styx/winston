@@ -17,7 +17,6 @@ export interface OnlineOfflineRefs {
 /**
  * Handle the browser 'offline' event.
  * Clears any pending reconnect timer (pointless without network).
- * Returns true if connected state should be set to false (caller decides).
  */
 export function handleOffline(refs: OnlineOfflineRefs): void {
   clearTimeout(refs.reconnectTimer);
