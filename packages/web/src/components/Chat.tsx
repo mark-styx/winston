@@ -1,5 +1,7 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import ChatMessage from './ChatMessage';
+import { startHeartbeat, heartbeatOnMessage, stopHeartbeat } from '../hooks/wsHeartbeat';
+import type { HeartbeatRefs } from '../hooks/wsHeartbeat';
 
 interface TextMessage {
   kind: 'text';
@@ -105,9 +107,7 @@ export default function Chat({
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout>>();
   const reconnectDelayRef = useRef(1000);
   const connectFnRef = useRef<(() => void) | null>(null);
-  const heartbeatIntervalRef = useRef<ReturnType<typeof setInterval>>();
-  const heartbeatTimeoutRef = useRef<ReturnType<typeof setTimeout>>();
-  const lastMessageTimeRef = useRef(0);
+  const heartbeatRef = useRef<HeartbeatRefs>({ interval: undefined, timeout: undefined, lastMessageTime: 0 });
   const pendingQueueRef = useRef<PendingMessage[]>([]);
   const notificationPermAsked = useRef(false);
   const messageHistory = useRef<string[]>([]);
@@ -336,25 +336,9 @@ export default function Chat({
         setConnected(true);
         reconnectDelayRef.current = 1000; // Reset backoff on success
         onDisconnectRef.current?.(null); // Clear disconnect timestamp
-        lastMessageTimeRef.current = Date.now();
 
         // Client-side heartbeat: detect silent iOS connection deaths
-        clearInterval(heartbeatIntervalRef.current);
-        clearTimeout(heartbeatTimeoutRef.current);
-        heartbeatIntervalRef.current = setInterval(() => {
-          if (ws.readyState !== WebSocket.OPEN) return;
-          const idle = Date.now() - lastMessageTimeRef.current;
-          if (idle >= 25000) {
-            ws.send(JSON.stringify({ type: 'ping' }));
-            // If no message arrives within 10s, assume connection is dead
-            clearTimeout(heartbeatTimeoutRef.current);
-            heartbeatTimeoutRef.current = setTimeout(() => {
-              if (Date.now() - lastMessageTimeRef.current >= 10000) {
-                ws.close();
-              }
-            }, 10000);
-          }
-        }, 25000);
+        startHeartbeat(ws, heartbeatRef.current);
 
         // Flush offline message queue
         const queue = pendingQueueRef.current;
@@ -369,8 +353,7 @@ export default function Chat({
       ws.onclose = () => {
         setConnected(false);
         setStreaming(false);
-        clearInterval(heartbeatIntervalRef.current);
-        clearTimeout(heartbeatTimeoutRef.current);
+        stopHeartbeat(heartbeatRef.current);
         onDisconnectRef.current?.(Date.now());
         if (!disposed && navigator.onLine) {
           // Reconnect with exponential backoff (max 10s for mobile)
@@ -381,9 +364,7 @@ export default function Chat({
       };
 
       ws.onmessage = (event) => {
-        lastMessageTimeRef.current = Date.now();
-        // Clear heartbeat timeout — connection is alive
-        clearTimeout(heartbeatTimeoutRef.current);
+        heartbeatOnMessage(heartbeatRef.current);
         const msg = JSON.parse(event.data);
 
         // Heartbeat pong — no further processing needed
@@ -525,8 +506,7 @@ export default function Chat({
     return () => {
       disposed = true;
       clearTimeout(reconnectTimerRef.current);
-      clearInterval(heartbeatIntervalRef.current);
-      clearTimeout(heartbeatTimeoutRef.current);
+      stopHeartbeat(heartbeatRef.current);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('online', onOnline);

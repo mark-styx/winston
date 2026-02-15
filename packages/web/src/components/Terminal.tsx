@@ -3,6 +3,8 @@ import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import '@xterm/xterm/css/xterm.css';
+import { startHeartbeat, heartbeatOnMessage, stopHeartbeat } from '../hooks/wsHeartbeat';
+import type { HeartbeatRefs } from '../hooks/wsHeartbeat';
 
 interface TerminalProps {
   sessionId?: string;
@@ -32,9 +34,7 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout>>();
   const reconnectDelayRef = useRef(1000);
   const consecutiveFailsRef = useRef(0);
-  const heartbeatIntervalRef = useRef<ReturnType<typeof setInterval>>();
-  const heartbeatTimeoutRef = useRef<ReturnType<typeof setTimeout>>();
-  const lastMessageTimeRef = useRef(0);
+  const heartbeatRef = useRef<HeartbeatRefs>({ interval: undefined, timeout: undefined, lastMessageTime: 0 });
 
   useImperativeHandle(ref, () => ({
     writeInput(data: string) {
@@ -152,24 +152,9 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
       ws.onopen = () => {
         consecutiveFailsRef.current = 0;
         reconnectDelayRef.current = 1000;
-        lastMessageTimeRef.current = Date.now();
 
         // Client-side heartbeat: detect silent iOS connection deaths
-        clearInterval(heartbeatIntervalRef.current);
-        clearTimeout(heartbeatTimeoutRef.current);
-        heartbeatIntervalRef.current = setInterval(() => {
-          if (ws.readyState !== WebSocket.OPEN) return;
-          const idle = Date.now() - lastMessageTimeRef.current;
-          if (idle >= 25000) {
-            ws.send(JSON.stringify({ type: 'ping' }));
-            clearTimeout(heartbeatTimeoutRef.current);
-            heartbeatTimeoutRef.current = setTimeout(() => {
-              if (Date.now() - lastMessageTimeRef.current >= 10000) {
-                ws.close();
-              }
-            }, 10000);
-          }
-        }, 25000);
+        startHeartbeat(ws, heartbeatRef.current);
 
         // Sync PTY dimensions after connect/reconnect to prevent size mismatch
         ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
@@ -178,17 +163,11 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
 
       ws.onmessage = (event) => {
         receivedData = true;
-        lastMessageTimeRef.current = Date.now();
-        clearTimeout(heartbeatTimeoutRef.current);
+        heartbeatOnMessage(heartbeatRef.current);
         const data = event.data as string;
 
-        // Heartbeat pong — no terminal output needed
-        try {
-          const parsed = JSON.parse(data);
-          if (parsed.type === 'pong') return;
-        } catch {
-          // Not JSON — normal terminal data, continue
-        }
+        // Heartbeat pong — skip without JSON.parse for terminal throughput
+        if (data === '{"type":"pong"}') return;
 
         // Detect server-sent exit message
         if (data.includes('[Process exited with code')) {
@@ -211,8 +190,7 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
       };
 
       ws.onclose = () => {
-        clearInterval(heartbeatIntervalRef.current);
-        clearTimeout(heartbeatTimeoutRef.current);
+        stopHeartbeat(heartbeatRef.current);
         if (disposed) return;
 
         consecutiveFailsRef.current++;
@@ -360,8 +338,7 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
       disposed = true;
       if (writeFrame !== null) cancelAnimationFrame(writeFrame);
       clearTimeout(reconnectTimerRef.current);
-      clearInterval(heartbeatIntervalRef.current);
-      clearTimeout(heartbeatTimeoutRef.current);
+      stopHeartbeat(heartbeatRef.current);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('online', onOnline);
