@@ -4,6 +4,8 @@ import { startHeartbeat, heartbeatOnMessage, stopHeartbeat } from '../hooks/wsHe
 import type { HeartbeatRefs } from '../hooks/wsHeartbeat';
 import { handleOffline, handleOnline, shouldReconnectOnClose } from '../hooks/wsOnlineOffline';
 import type { OnlineOfflineRefs } from '../hooks/wsOnlineOffline';
+import { setupWakeLockEffect } from '../hooks/wakeLock';
+import type { WakeLockRefs } from '../hooks/wakeLock';
 
 interface TextMessage {
   kind: 'text';
@@ -115,7 +117,7 @@ export default function Chat({
   const messageHistory = useRef<string[]>([]);
   const fileListCache = useRef<string[]>([]);
   const inputDraft = useRef('');
-  const wakeLockRef = useRef<WakeLockSentinel | null>(null);
+  const wakeLockRef = useRef<WakeLockRefs>({ sentinel: null });
 
   // Keep refs in sync so WS handler always sees latest callbacks
   const onNewMessageRef = useRef(onNewMessage);
@@ -145,38 +147,7 @@ export default function Chat({
   // Screen Wake Lock — keep screen on during active streaming (long LLM responses)
   useEffect(() => {
     if (!('wakeLock' in navigator)) return;
-
-    const acquireWakeLock = async () => {
-      try {
-        wakeLockRef.current = await navigator.wakeLock.request('screen');
-      } catch {
-        // Wake lock request can fail (e.g. low battery, unsupported context)
-      }
-    };
-
-    const releaseWakeLock = () => {
-      wakeLockRef.current?.release();
-      wakeLockRef.current = null;
-    };
-
-    // iOS releases wake lock when page goes to background; re-acquire on visible
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible' && streaming) {
-        acquireWakeLock();
-      }
-    };
-
-    if (streaming) {
-      acquireWakeLock();
-      document.addEventListener('visibilitychange', onVisibilityChange);
-    } else {
-      releaseWakeLock();
-    }
-
-    return () => {
-      releaseWakeLock();
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-    };
+    return setupWakeLockEffect(wakeLockRef.current, streaming);
   }, [streaming]);
 
   useEffect(() => {

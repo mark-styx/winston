@@ -1,21 +1,18 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { acquireWakeLock, releaseWakeLock, setupWakeLockEffect } from '../hooks/wakeLock';
+import type { WakeLockRefs } from '../hooks/wakeLock';
 
 /**
- * Tests for Screen Wake Lock logic used in Chat.tsx.
+ * Tests for the extracted Screen Wake Lock utility (hooks/wakeLock.ts).
  *
- * The pattern:
- * - When streaming starts, call navigator.wakeLock.request('screen')
- * - Store the WakeLockSentinel in a ref
- * - When streaming stops, release the wake lock
- * - On visibilitychange to 'visible' while still streaming, re-acquire the lock
- *   (iOS releases wake lock when page goes to background)
- * - Gracefully handle unsupported browsers (no-op)
+ * These tests exercise the actual exported functions used by Chat.tsx,
+ * so any change to the real implementation is caught by the test suite.
  */
 
 interface MockWakeLockSentinel {
   released: boolean;
-  release: () => Promise<void>;
+  release: ReturnType<typeof vi.fn>;
 }
 
 function createMockSentinel(): MockWakeLockSentinel {
@@ -28,200 +25,175 @@ function createMockSentinel(): MockWakeLockSentinel {
   };
 }
 
-interface WakeLockState {
-  wakeLock: MockWakeLockSentinel | null;
-  streaming: boolean;
-  visibilityHandler: (() => void) | null;
+function installMockWakeLock(requestFn: ReturnType<typeof vi.fn>) {
+  Object.defineProperty(navigator, 'wakeLock', {
+    value: { request: requestFn },
+    writable: true,
+    configurable: true,
+  });
 }
 
-/** Mirrors the wake lock acquire logic from Chat.tsx */
-async function acquireWakeLock(state: WakeLockState, requestFn: (type: string) => Promise<MockWakeLockSentinel>) {
-  try {
-    state.wakeLock = await requestFn('screen');
-  } catch {
-    // Wake lock request can fail
-  }
-}
-
-/** Mirrors the wake lock release logic from Chat.tsx */
-function releaseWakeLock(state: WakeLockState) {
-  state.wakeLock?.release();
-  state.wakeLock = null;
-}
-
-/**
- * Simulates the useEffect that runs when `streaming` changes.
- * Returns a cleanup function (like the useEffect return).
- */
-function setupWakeLockEffect(
-  state: WakeLockState,
-  requestFn: (type: string) => Promise<MockWakeLockSentinel>,
-): () => void {
-  const onVisibilityChange = () => {
-    if (document.visibilityState === 'visible' && state.streaming) {
-      acquireWakeLock(state, requestFn);
-    }
-  };
-  state.visibilityHandler = onVisibilityChange;
-
-  if (state.streaming) {
-    acquireWakeLock(state, requestFn);
-    document.addEventListener('visibilitychange', onVisibilityChange);
-  } else {
-    releaseWakeLock(state);
-  }
-
-  return () => {
-    releaseWakeLock(state);
-    document.removeEventListener('visibilitychange', onVisibilityChange);
-    state.visibilityHandler = null;
-  };
+function removeMockWakeLock() {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  delete (navigator as any).wakeLock;
 }
 
 describe('Screen Wake Lock', () => {
-  let state: WakeLockState;
+  let refs: WakeLockRefs;
   let requestFn: ReturnType<typeof vi.fn>;
   let sentinel: MockWakeLockSentinel;
   let cleanup: (() => void) | null;
 
   beforeEach(() => {
-    state = { wakeLock: null, streaming: false, visibilityHandler: null };
+    refs = { sentinel: null };
     sentinel = createMockSentinel();
     requestFn = vi.fn().mockResolvedValue(sentinel);
+    installMockWakeLock(requestFn);
     cleanup = null;
   });
 
   afterEach(() => {
     cleanup?.();
+    removeMockWakeLock();
   });
 
-  it('requests wake lock when streaming starts', async () => {
-    state.streaming = true;
-    cleanup = setupWakeLockEffect(state, requestFn);
+  describe('acquireWakeLock', () => {
+    it('calls navigator.wakeLock.request("screen") and stores sentinel', async () => {
+      await acquireWakeLock(refs);
 
-    // Let the async request resolve
-    await vi.waitFor(() => expect(requestFn).toHaveBeenCalledTimes(1));
-    expect(requestFn).toHaveBeenCalledWith('screen');
-    expect(state.wakeLock).toBe(sentinel);
-  });
-
-  it('does NOT request wake lock when not streaming', () => {
-    state.streaming = false;
-    cleanup = setupWakeLockEffect(state, requestFn);
-
-    expect(requestFn).not.toHaveBeenCalled();
-    expect(state.wakeLock).toBeNull();
-  });
-
-  it('releases wake lock when streaming stops', async () => {
-    // Start streaming
-    state.streaming = true;
-    cleanup = setupWakeLockEffect(state, requestFn);
-    await vi.waitFor(() => expect(state.wakeLock).toBe(sentinel));
-
-    // Stop streaming — run cleanup then re-setup with streaming=false
-    cleanup();
-    expect(sentinel.release).toHaveBeenCalledTimes(1);
-
-    state.streaming = false;
-    cleanup = setupWakeLockEffect(state, requestFn);
-    expect(state.wakeLock).toBeNull();
-  });
-
-  it('releases wake lock on effect cleanup (unmount)', async () => {
-    state.streaming = true;
-    cleanup = setupWakeLockEffect(state, requestFn);
-    await vi.waitFor(() => expect(state.wakeLock).toBe(sentinel));
-
-    cleanup();
-    cleanup = null;
-    expect(sentinel.release).toHaveBeenCalledTimes(1);
-    expect(state.wakeLock).toBeNull();
-  });
-
-  it('re-acquires wake lock on visibilitychange to visible while streaming', async () => {
-    state.streaming = true;
-    cleanup = setupWakeLockEffect(state, requestFn);
-    await vi.waitFor(() => expect(requestFn).toHaveBeenCalledTimes(1));
-
-    // Create a second sentinel for the re-acquire
-    const sentinel2 = createMockSentinel();
-    requestFn.mockResolvedValueOnce(sentinel2);
-
-    // Simulate page becoming visible
-    Object.defineProperty(document, 'visibilityState', {
-      value: 'visible',
-      writable: true,
-      configurable: true,
+      expect(requestFn).toHaveBeenCalledWith('screen');
+      expect(refs.sentinel).toBe(sentinel);
     });
-    document.dispatchEvent(new Event('visibilitychange'));
 
-    await vi.waitFor(() => expect(requestFn).toHaveBeenCalledTimes(2));
-    expect(state.wakeLock).toBe(sentinel2);
-  });
+    it('does not throw when request fails', async () => {
+      requestFn.mockRejectedValueOnce(new Error('Low battery'));
 
-  it('does NOT re-acquire on visibilitychange when not streaming', async () => {
-    // Start streaming, then simulate the effect cleanup + re-setup as not streaming
-    state.streaming = true;
-    cleanup = setupWakeLockEffect(state, requestFn);
-    await vi.waitFor(() => expect(requestFn).toHaveBeenCalledTimes(1));
+      await acquireWakeLock(refs);
 
-    // Simulate stopping streaming
-    cleanup();
-    state.streaming = false;
-    cleanup = setupWakeLockEffect(state, requestFn);
-
-    // Simulate page becoming visible
-    Object.defineProperty(document, 'visibilityState', {
-      value: 'visible',
-      writable: true,
-      configurable: true,
+      expect(refs.sentinel).toBeNull();
     });
-    document.dispatchEvent(new Event('visibilitychange'));
-
-    // Still only 1 call from the initial streaming start
-    expect(requestFn).toHaveBeenCalledTimes(1);
   });
 
-  it('does NOT re-acquire on visibilitychange to hidden', async () => {
-    state.streaming = true;
-    cleanup = setupWakeLockEffect(state, requestFn);
-    await vi.waitFor(() => expect(requestFn).toHaveBeenCalledTimes(1));
+  describe('releaseWakeLock', () => {
+    it('calls release() on sentinel and clears it', async () => {
+      await acquireWakeLock(refs);
+      expect(refs.sentinel).toBe(sentinel);
 
-    // Simulate page going hidden
-    Object.defineProperty(document, 'visibilityState', {
-      value: 'hidden',
-      writable: true,
-      configurable: true,
+      releaseWakeLock(refs);
+
+      expect(sentinel.release).toHaveBeenCalledTimes(1);
+      expect(refs.sentinel).toBeNull();
     });
-    document.dispatchEvent(new Event('visibilitychange'));
 
-    // No additional calls
-    expect(requestFn).toHaveBeenCalledTimes(1);
+    it('is a no-op when no sentinel exists', () => {
+      expect(refs.sentinel).toBeNull();
+      releaseWakeLock(refs); // should not throw
+      expect(refs.sentinel).toBeNull();
+    });
   });
 
-  it('handles wake lock request failure gracefully', async () => {
-    requestFn.mockRejectedValueOnce(new Error('Low battery'));
+  describe('setupWakeLockEffect', () => {
+    it('acquires wake lock when streaming is true', async () => {
+      cleanup = setupWakeLockEffect(refs, true);
 
-    state.streaming = true;
-    cleanup = setupWakeLockEffect(state, requestFn);
+      await vi.waitFor(() => expect(requestFn).toHaveBeenCalledTimes(1));
+      expect(requestFn).toHaveBeenCalledWith('screen');
+      expect(refs.sentinel).toBe(sentinel);
+    });
 
-    await vi.waitFor(() => expect(requestFn).toHaveBeenCalledTimes(1));
-    // Should not throw, wakeLock remains null
-    expect(state.wakeLock).toBeNull();
-  });
+    it('does NOT acquire wake lock when streaming is false', () => {
+      cleanup = setupWakeLockEffect(refs, false);
 
-  it('removes visibilitychange listener on cleanup', async () => {
-    const removeSpy = vi.spyOn(document, 'removeEventListener');
+      expect(requestFn).not.toHaveBeenCalled();
+      expect(refs.sentinel).toBeNull();
+    });
 
-    state.streaming = true;
-    cleanup = setupWakeLockEffect(state, requestFn);
-    await vi.waitFor(() => expect(requestFn).toHaveBeenCalledTimes(1));
+    it('releases wake lock when transitioning from streaming to not streaming', async () => {
+      // Start streaming
+      cleanup = setupWakeLockEffect(refs, true);
+      await vi.waitFor(() => expect(refs.sentinel).toBe(sentinel));
 
-    cleanup();
-    cleanup = null;
+      // Simulate useEffect cleanup + re-run with streaming=false
+      cleanup();
+      expect(sentinel.release).toHaveBeenCalledTimes(1);
 
-    expect(removeSpy).toHaveBeenCalledWith('visibilitychange', expect.any(Function));
-    removeSpy.mockRestore();
+      cleanup = setupWakeLockEffect(refs, false);
+      expect(refs.sentinel).toBeNull();
+    });
+
+    it('releases wake lock on effect cleanup (component unmount)', async () => {
+      cleanup = setupWakeLockEffect(refs, true);
+      await vi.waitFor(() => expect(refs.sentinel).toBe(sentinel));
+
+      cleanup();
+      cleanup = null;
+
+      expect(sentinel.release).toHaveBeenCalledTimes(1);
+      expect(refs.sentinel).toBeNull();
+    });
+
+    it('re-acquires wake lock on visibilitychange to visible while streaming', async () => {
+      cleanup = setupWakeLockEffect(refs, true);
+      await vi.waitFor(() => expect(requestFn).toHaveBeenCalledTimes(1));
+
+      const sentinel2 = createMockSentinel();
+      requestFn.mockResolvedValueOnce(sentinel2);
+
+      Object.defineProperty(document, 'visibilityState', {
+        value: 'visible',
+        writable: true,
+        configurable: true,
+      });
+      document.dispatchEvent(new Event('visibilitychange'));
+
+      await vi.waitFor(() => expect(requestFn).toHaveBeenCalledTimes(2));
+      expect(refs.sentinel).toBe(sentinel2);
+    });
+
+    it('does NOT re-acquire on visibilitychange when not streaming', async () => {
+      cleanup = setupWakeLockEffect(refs, true);
+      await vi.waitFor(() => expect(requestFn).toHaveBeenCalledTimes(1));
+
+      // Stop streaming
+      cleanup();
+      cleanup = setupWakeLockEffect(refs, false);
+
+      Object.defineProperty(document, 'visibilityState', {
+        value: 'visible',
+        writable: true,
+        configurable: true,
+      });
+      document.dispatchEvent(new Event('visibilitychange'));
+
+      // Still only 1 call from the initial streaming start
+      expect(requestFn).toHaveBeenCalledTimes(1);
+    });
+
+    it('does NOT re-acquire on visibilitychange to hidden', async () => {
+      cleanup = setupWakeLockEffect(refs, true);
+      await vi.waitFor(() => expect(requestFn).toHaveBeenCalledTimes(1));
+
+      Object.defineProperty(document, 'visibilityState', {
+        value: 'hidden',
+        writable: true,
+        configurable: true,
+      });
+      document.dispatchEvent(new Event('visibilitychange'));
+
+      expect(requestFn).toHaveBeenCalledTimes(1);
+    });
+
+    it('removes visibilitychange listener on cleanup', async () => {
+      const removeSpy = vi.spyOn(document, 'removeEventListener');
+
+      cleanup = setupWakeLockEffect(refs, true);
+      await vi.waitFor(() => expect(requestFn).toHaveBeenCalledTimes(1));
+
+      cleanup();
+      cleanup = null;
+
+      expect(removeSpy).toHaveBeenCalledWith('visibilitychange', expect.any(Function));
+      removeSpy.mockRestore();
+    });
   });
 });
