@@ -113,6 +113,7 @@ export default function Chat({
   const messageHistory = useRef<string[]>([]);
   const fileListCache = useRef<string[]>([]);
   const inputDraft = useRef('');
+  const wakeLockRef = useRef<WakeLockSentinel | null>(null);
 
   // Keep refs in sync so WS handler always sees latest callbacks
   const onNewMessageRef = useRef(onNewMessage);
@@ -138,6 +139,44 @@ export default function Chat({
     const interval = setInterval(() => setElapsed(Math.floor((Date.now() - streamStart) / 1000)), 1000);
     return () => clearInterval(interval);
   }, [streamStart]);
+
+  // Screen Wake Lock — keep screen on during active streaming (long LLM responses)
+  useEffect(() => {
+    if (!('wakeLock' in navigator)) return;
+
+    const acquireWakeLock = async () => {
+      try {
+        wakeLockRef.current = await navigator.wakeLock.request('screen');
+      } catch {
+        // Wake lock request can fail (e.g. low battery, unsupported context)
+      }
+    };
+
+    const releaseWakeLock = () => {
+      wakeLockRef.current?.release();
+      wakeLockRef.current = null;
+    };
+
+    // iOS releases wake lock when page goes to background; re-acquire on visible
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && streaming) {
+        acquireWakeLock();
+      }
+    };
+
+    if (streaming) {
+      acquireWakeLock();
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    } else {
+      releaseWakeLock();
+    }
+
+    return () => {
+      releaseWakeLock();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [streaming]);
+
   useEffect(() => {
     itemsRef.current = items;
   }, [items]);
@@ -243,14 +282,14 @@ export default function Chat({
   // Fetch available agents, then restore selectedAgent from persisted state
   useEffect(() => {
     let stateData: Record<string, unknown> = {};
-    fetch('/api/state')
+    fetch('/api/state', { signal: AbortSignal.timeout(10000) })
       .then((r) => (r.ok ? r.json() : {}))
       .then((data) => {
         stateData = data;
       })
       .catch(() => {})
       .finally(() => {
-        fetch('/api/agents')
+        fetch('/api/agents', { signal: AbortSignal.timeout(10000) })
           .then((r) => r.json())
           .then((data: AgentInfo[]) => {
             setAgents(data);
