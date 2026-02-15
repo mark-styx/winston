@@ -168,8 +168,15 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
         heartbeatOnMessage(heartbeatRef.current);
         const data = event.data as string;
 
-        // Heartbeat pong — skip without JSON.parse for terminal throughput
-        if (data === '{"type":"pong"}') return;
+        // Heartbeat pong — only attempt JSON.parse when data looks like JSON
+        if (data[0] === '{') {
+          try {
+            const parsed = JSON.parse(data);
+            if (parsed.type === 'pong') return;
+          } catch {
+            // Not valid JSON — fall through to terminal output
+          }
+        }
 
         // Detect server-sent exit message
         if (data.includes('[Process exited with code')) {
