@@ -50,6 +50,7 @@ type FetchListener = (event: {
   respondWith: (r: Response | Promise<Response>) => void;
   waitUntil: (p: Promise<unknown>) => void;
 }) => void;
+type MessageListener = (event: { data: unknown }) => void;
 
 function loadServiceWorker(precacheManifest?: string[], cacheVersion?: string) {
   const listeners: Record<string, EventListener | FetchListener> = {};
@@ -133,11 +134,11 @@ describe('sw.js service worker', () => {
       expect(cache.addAll).toHaveBeenCalledWith(manifest);
     });
 
-    it('calls skipWaiting on install', () => {
+    it('does NOT call skipWaiting on install', () => {
       const { listeners, swScope } = loadServiceWorker(manifest, version);
       const installHandler = listeners['install'] as EventListener;
       installHandler({ waitUntil: () => {} });
-      expect(swScope.skipWaiting).toHaveBeenCalled();
+      expect(swScope.skipWaiting).not.toHaveBeenCalled();
     });
   });
 
@@ -259,6 +260,34 @@ describe('sw.js service worker', () => {
       await new Promise((r) => setTimeout(r, 10));
       const cache = await mockCaches.open(version);
       expect(cache.put).toHaveBeenCalled();
+    });
+  });
+
+  describe('message event (SKIP_WAITING)', () => {
+    it('registers a message listener', () => {
+      const { swScope } = loadServiceWorker();
+      expect(swScope.addEventListener).toHaveBeenCalledWith('message', expect.any(Function));
+    });
+
+    it('calls skipWaiting when receiving SKIP_WAITING message', () => {
+      const { listeners, swScope } = loadServiceWorker();
+      const messageHandler = listeners['message'] as MessageListener;
+      messageHandler({ data: { type: 'SKIP_WAITING' } });
+      expect(swScope.skipWaiting).toHaveBeenCalled();
+    });
+
+    it('does NOT call skipWaiting for other message types', () => {
+      const { listeners, swScope } = loadServiceWorker();
+      const messageHandler = listeners['message'] as MessageListener;
+      messageHandler({ data: { type: 'OTHER' } });
+      expect(swScope.skipWaiting).not.toHaveBeenCalled();
+    });
+
+    it('does NOT call skipWaiting for messages without data', () => {
+      const { listeners, swScope } = loadServiceWorker();
+      const messageHandler = listeners['message'] as MessageListener;
+      messageHandler({ data: null });
+      expect(swScope.skipWaiting).not.toHaveBeenCalled();
     });
   });
 });

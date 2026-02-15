@@ -19,7 +19,6 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS))
   );
-  self.skipWaiting();
 });
 
 // Activate: purge old caches (any cache not matching current version)
@@ -77,4 +76,11 @@ self.addEventListener('fetch', (event) => {
         caches.match(event.request).then((cached) => cached || caches.match('/'))
       )
   );
+});
+
+// Allow the client to trigger skipWaiting when the user accepts an update
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });

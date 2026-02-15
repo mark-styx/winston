@@ -4056,6 +4056,37 @@ button, a, [role="button"], select,
   background: rgba(255, 255, 255, 0.35);
 }
 
+/* ========== SW Update Banner ========== */
+.sw-update-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background: var(--blue, #2563eb);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  z-index: 101;
+  flex-shrink: 0;
+}
+
+.sw-update-btn {
+  background: rgba(255, 255, 255, 0.2);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: 4px;
+  padding: 4px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  margin-left: 12px;
+}
+
+.sw-update-btn:active {
+  background: rgba(255, 255, 255, 0.35);
+}
+
 /* ========== Connection Status Dot ========== */
 .connection-dot {
   width: 8px;

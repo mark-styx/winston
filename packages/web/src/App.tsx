@@ -198,6 +198,7 @@ function AppInner() {
     }
   });
   const [compareFiles, setCompareFiles] = useState<{ left: string; right: string } | null>(null);
+  const [swUpdateWaiting, setSwUpdateWaiting] = useState(false);
   const [diagnostics, setDiagnostics] = useState<
     Array<{ file: string; line: number; message: string; severity: string }>
   >([]);
@@ -296,7 +297,7 @@ function AppInner() {
   }, [theme]);
 
   const fetchProjectDir = useCallback(() => {
-    fetch('/api/config')
+    fetch('/api/config', { signal: AbortSignal.timeout(10000) })
       .then((r) => r.json())
       .then((data) => {
         if (data.project?.directory) {
@@ -346,7 +347,7 @@ function AppInner() {
   // Fetch git branch periodically
   useEffect(() => {
     const fetchBranch = () => {
-      fetch('/api/git/status')
+      fetch('/api/git/status', { signal: AbortSignal.timeout(10000) })
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
           if (d?.branch) setGitBranch(d.branch);
@@ -375,7 +376,7 @@ function AppInner() {
   // Restore full UI state from server whenever project changes
   useEffect(() => {
     if (!projectDir) return;
-    fetch('/api/state')
+    fetch('/api/state', { signal: AbortSignal.timeout(10000) })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (!data) return;
@@ -485,6 +486,27 @@ function AppInner() {
       toast('Reconnected', 'success');
     }
   }, [chatConnected, isMobile, toast]);
+
+  // Listen for service worker update waiting
+  useEffect(() => {
+    const handler = () => setSwUpdateWaiting(true);
+    window.addEventListener('sw-update-waiting', handler);
+    return () => window.removeEventListener('sw-update-waiting', handler);
+  }, []);
+
+  const handleSwUpdate = useCallback(() => {
+    if (!('serviceWorker' in navigator)) return;
+    navigator.serviceWorker.getRegistration().then((reg) => {
+      if (reg?.waiting) {
+        reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+      }
+    });
+    // Reload when the new SW takes over
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      window.location.reload();
+    });
+    setSwUpdateWaiting(false);
+  }, []);
 
   // Listen for search events from editor floating toolbar
   useEffect(() => {
@@ -872,6 +894,14 @@ function AppInner() {
   if (isMobile) {
     return (
       <div className={`app mobile ${terminalFullscreen ? 'terminal-fullscreen' : ''}`}>
+        {swUpdateWaiting && (
+          <div className="sw-update-banner">
+            <span>A new version is available.</span>
+            <button className="sw-update-btn" onClick={handleSwUpdate}>
+              Reload
+            </button>
+          </div>
+        )}
         {!terminalFullscreen && !chatConnected && disconnectedAt && (
           <div className="disconnect-banner">
             <span className="disconnect-banner-text">
@@ -1114,6 +1144,14 @@ function AppInner() {
 
   return (
     <div className="app">
+      {swUpdateWaiting && (
+        <div className="sw-update-banner">
+          <span>A new version is available.</span>
+          <button className="sw-update-btn" onClick={handleSwUpdate}>
+            Reload
+          </button>
+        </div>
+      )}
       <div className="top-bar">
         <div className="top-bar-left">
           <span className="top-bar-title">Winston</span>
