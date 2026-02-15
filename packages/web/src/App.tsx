@@ -164,6 +164,9 @@ function AppInner() {
   const mobileContentRef = useRef<HTMLDivElement>(null);
   const [overflowOpen, setOverflowOpen] = useState(false);
   const [chatConnected, setChatConnected] = useState(false);
+  const [disconnectedAt, setDisconnectedAt] = useState<number | null>(null);
+  const [disconnectElapsed, setDisconnectElapsed] = useState(0);
+  const forceReconnectRef = useRef<(() => void) | null>(null);
   const [sharedText, setSharedText] = useState('');
   const [theme, setTheme] = useState(() => localStorage.getItem('winston-theme') || 'tokyo-night');
   const [activeTerminalTab, setActiveTerminalTab] = useState('');
@@ -454,6 +457,34 @@ function AppInner() {
     }, 3000);
     return () => clearInterval(interval);
   }, []);
+
+  // Track elapsed time since disconnect for the banner
+  useEffect(() => {
+    if (!disconnectedAt) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- reset counter when reconnected
+      setDisconnectElapsed(0);
+      return;
+    }
+    setDisconnectElapsed(Math.floor((Date.now() - disconnectedAt) / 1000));
+    const interval = setInterval(() => {
+      setDisconnectElapsed(Math.floor((Date.now() - disconnectedAt) / 1000));
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [disconnectedAt]);
+
+  // Desktop toast on disconnect/reconnect
+  const prevConnected = useRef(chatConnected);
+  useEffect(() => {
+    if (prevConnected.current === chatConnected) return;
+    const wasConnected = prevConnected.current;
+    prevConnected.current = chatConnected;
+    if (isMobile) return; // Mobile uses the banner instead
+    if (!chatConnected && wasConnected) {
+      toast('Connection lost — reconnecting...', 'error');
+    } else if (chatConnected && !wasConnected) {
+      toast('Reconnected', 'success');
+    }
+  }, [chatConnected, isMobile, toast]);
 
   // Listen for search events from editor floating toolbar
   useEffect(() => {
@@ -841,6 +872,16 @@ function AppInner() {
   if (isMobile) {
     return (
       <div className={`app mobile ${terminalFullscreen ? 'terminal-fullscreen' : ''}`}>
+        {!terminalFullscreen && !chatConnected && disconnectedAt && (
+          <div className="disconnect-banner">
+            <span className="disconnect-banner-text">
+              Reconnecting...{disconnectElapsed > 0 && ` (${disconnectElapsed}s)`}
+            </span>
+            <button className="disconnect-banner-btn" onClick={() => forceReconnectRef.current?.()}>
+              Retry Now
+            </button>
+          </div>
+        )}
         {!terminalFullscreen && (
           <div className="mobile-header">
             <ProjectSwitcher currentDir={projectDir} onSwitch={handleProjectSwitch} />
@@ -954,6 +995,8 @@ function AppInner() {
                 onApplyCode={selectedFile ? handleApplyCode : undefined}
                 chatInputRef={chatInputRef}
                 onConnectionChange={setChatConnected}
+                onDisconnect={setDisconnectedAt}
+                forceReconnectRef={forceReconnectRef}
                 initialInput={sharedText}
                 onUiSync={handleUiSync}
                 sendUiSyncRef={sendUiSyncRef}
@@ -1245,6 +1288,8 @@ function AppInner() {
               onApplyCode={selectedFile ? handleApplyCode : undefined}
               chatInputRef={chatInputRef}
               onConnectionChange={setChatConnected}
+              onDisconnect={setDisconnectedAt}
+              forceReconnectRef={forceReconnectRef}
               initialInput={sharedText}
               onUiSync={handleUiSync}
               sendUiSyncRef={sendUiSyncRef}

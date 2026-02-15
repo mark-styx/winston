@@ -79,7 +79,7 @@ main() {
     check_dev_server
     DEV_STATUS=$?
 
-    if [ $GREPAI_STATUS -eq 0 ]; then
+    if [ $GREPAI_STATUS -eq 0 ] && [ $DEV_STATUS -eq 0 ]; then
         log "=== Health check complete: All services healthy ==="
     else
         log "=== Health check complete: Some services need attention ==="

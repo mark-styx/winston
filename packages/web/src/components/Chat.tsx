@@ -29,6 +29,8 @@ interface ChatProps {
   onApplyCode?: (code: string, language: string) => void;
   chatInputRef?: React.RefObject<HTMLTextAreaElement>;
   onConnectionChange?: (connected: boolean) => void;
+  onDisconnect?: (disconnectedAt: number | null) => void;
+  forceReconnectRef?: React.MutableRefObject<(() => void) | null>;
   initialInput?: string;
   onUiSync?: (data: Record<string, unknown>) => void;
   sendUiSyncRef?: React.MutableRefObject<((data: Record<string, unknown>) => void) | null>;
@@ -64,6 +66,8 @@ export default function Chat({
   onApplyCode,
   chatInputRef,
   onConnectionChange,
+  onDisconnect,
+  forceReconnectRef,
   initialInput,
   onUiSync,
   sendUiSyncRef,
@@ -100,6 +104,7 @@ export default function Chat({
   const itemsRef = useRef(items);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout>>();
   const reconnectDelayRef = useRef(1000);
+  const connectFnRef = useRef<(() => void) | null>(null);
   const pendingQueueRef = useRef<PendingMessage[]>([]);
   const notificationPermAsked = useRef(false);
   const messageHistory = useRef<string[]>([]);
@@ -111,6 +116,8 @@ export default function Chat({
   onNewMessageRef.current = onNewMessage;
   const onUiSyncRef = useRef(onUiSync);
   onUiSyncRef.current = onUiSync;
+  const onDisconnectRef = useRef(onDisconnect);
+  onDisconnectRef.current = onDisconnect;
   useEffect(() => {
     selectedAgentRef.current = selectedAgent;
   }, [selectedAgent]);
@@ -154,6 +161,23 @@ export default function Chat({
       if (sendUiSyncRef) sendUiSyncRef.current = null;
     };
   }, [sendUiSyncRef]);
+
+  // Expose forceReconnect so App can trigger immediate WS reconnection
+  useEffect(() => {
+    if (forceReconnectRef) {
+      forceReconnectRef.current = () => {
+        clearTimeout(reconnectTimerRef.current);
+        reconnectDelayRef.current = 1000;
+        const ws = wsRef.current;
+        if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
+          connectFnRef.current?.();
+        }
+      };
+    }
+    return () => {
+      if (forceReconnectRef) forceReconnectRef.current = null;
+    };
+  }, [forceReconnectRef]);
 
   // Auto-resize textarea
   const autoResize = useCallback((el: HTMLTextAreaElement | null) => {
@@ -269,6 +293,7 @@ export default function Chat({
       ws.onopen = () => {
         setConnected(true);
         reconnectDelayRef.current = 1000; // Reset backoff on success
+        onDisconnectRef.current?.(null); // Clear disconnect timestamp
         // Flush offline message queue
         const queue = pendingQueueRef.current;
         if (queue.length > 0) {
@@ -282,11 +307,12 @@ export default function Chat({
       ws.onclose = () => {
         setConnected(false);
         setStreaming(false);
+        onDisconnectRef.current?.(Date.now());
         if (!disposed) {
-          // Reconnect with exponential backoff
+          // Reconnect with exponential backoff (max 10s for mobile)
           const delay = reconnectDelayRef.current;
           reconnectTimerRef.current = setTimeout(connect, delay);
-          reconnectDelayRef.current = Math.min(delay * 2, 30000);
+          reconnectDelayRef.current = Math.min(delay * 2, 10000);
         }
       };
 
@@ -392,6 +418,8 @@ export default function Chat({
       };
     }
 
+    // Set connectFnRef before first call so forceReconnect can use it immediately
+    connectFnRef.current = connect;
     connect();
 
     // Reconnect immediately when app returns to foreground (iOS suspends WS)
