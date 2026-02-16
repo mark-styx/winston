@@ -143,4 +143,22 @@ export class PtyManager {
       this.destroy(id);
     }
   }
+
+  /** Get buffered scrollback for a session. Returns last 1000 lines. */
+  getBuffer(sessionId: string): string {
+    const buf = this.buffers.get(sessionId) || '';
+    if (!buf) return '';
+
+    // Return last 1000 lines
+    const lines = buf.split('\n');
+    return lines.slice(-1000).join('\n');
+  }
+
+  /** Get working directory for a session. Currently returns the initial projectDir.
+   * Future: Parse OSC 7 escape sequences for real-time CWD tracking.
+   */
+  getCwd(sessionId: string): string | null {
+    const session = this.sessions.get(sessionId);
+    return session?.projectDir || null;
+  }
 }

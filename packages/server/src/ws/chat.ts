@@ -132,10 +132,14 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
           if (!session!.isStreaming) {
             session!.streamBuffer = [];
           }
-          saveState(projectDir, {
-            chatItems: msg.items,
-            selectedAgent: msg.selectedAgent,
-          });
+          await saveState(
+            projectDir,
+            {
+              chatItems: msg.items,
+              selectedAgent: msg.selectedAgent,
+            },
+            config,
+          );
           return;
         }
 
@@ -214,10 +218,14 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
               session!.messages.push({ role: 'assistant', content: cliAssistantContent });
             }
 
-            saveState(projectDir, {
-              chatMessages: session!.messages,
-              agentMode: session!.agentMode,
-            });
+            await saveState(
+              projectDir,
+              {
+                chatMessages: session!.messages,
+                agentMode: session!.agentMode,
+              },
+              config,
+            );
 
             // Send done BEFORE clearing isStreaming so it gets buffered
             sessionSend(session!, { type: 'done' });
@@ -290,10 +298,14 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
             }
           }
 
-          saveState(projectDir, {
-            chatMessages: session!.messages,
-            agentMode: session!.agentMode,
-          });
+          await saveState(
+            projectDir,
+            {
+              chatMessages: session!.messages,
+              agentMode: session!.agentMode,
+            },
+            config,
+          );
 
           sessionSend(session!, { type: 'done' });
           session!.isStreaming = false;
@@ -301,7 +313,7 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
 
         if (msg.type === 'toggle_agent') {
           session!.agentMode = !session!.agentMode;
-          saveState(projectDir, { agentMode: session!.agentMode });
+          await saveState(projectDir, { agentMode: session!.agentMode }, config);
           for (const sock of session!.sockets) {
             if (sock.readyState === 1) {
               sock.send(JSON.stringify({ type: 'agent_mode', enabled: session!.agentMode }));
@@ -310,7 +322,7 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
         }
 
         if (msg.type === 'clear_display') {
-          saveState(projectDir, { chatItems: [] });
+          await saveState(projectDir, { chatItems: [] }, config);
           for (const sock of session!.sockets) {
             if (sock.readyState === 1) {
               sock.send(JSON.stringify({ type: 'display_cleared' }));
@@ -334,7 +346,7 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
             if (msg[key] !== undefined) updates[key] = msg[key];
           }
           if (Object.keys(updates).length > 0) {
-            saveState(projectDir, updates);
+            await saveState(projectDir, updates, config);
             // Broadcast to all OTHER sockets
             const broadcast = JSON.stringify({ type: 'ui_sync', ...updates });
             for (const sock of session!.sockets) {
@@ -354,11 +366,15 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
           session!.cliProviders.clear();
           session!.streamBuffer = [];
           session!.isStreaming = false;
-          saveState(projectDir, {
-            chatMessages: [],
-            chatItems: [],
-            agentMode: session!.agentMode,
-          });
+          await saveState(
+            projectDir,
+            {
+              chatMessages: [],
+              chatItems: [],
+              agentMode: session!.agentMode,
+            },
+            config,
+          );
           for (const sock of session!.sockets) {
             if (sock.readyState === 1) {
               sock.send(JSON.stringify({ type: 'cleared' }));

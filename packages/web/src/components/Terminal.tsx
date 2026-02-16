@@ -260,6 +260,23 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
 
         // Sync PTY dimensions after connect/reconnect to prevent size mismatch
         ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+
+        // Try to restore scrollback from previous session
+        if (!receivedData && sessionId) {
+          fetch(`/api/terminals/${sessionId}/scrollback`)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((data) => {
+              if (data?.scrollback) {
+                term.write('\x1b[90m[Restored session from previous run]\x1b[0m\r\n');
+                term.write(data.scrollback);
+                term.write('\r\n\x1b[90m[--- End of restored output ---]\x1b[0m\r\n\r\n');
+              }
+            })
+            .catch(() => {
+              // Silently ignore - likely no saved scrollback
+            });
+        }
+
         term.focus();
       };
 

@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import type { ChatMessage } from './llm/provider.js';
+import type { WinstonConfig } from './config.js';
+import { archiveChat } from './chat/archive.js';
 
 export interface ProjectState {
   projectDir: string;
@@ -18,6 +20,14 @@ export interface ProjectState {
   activeTerminalTab: string;
   chatInputDraft: string;
   theme: string;
+  // Terminal session persistence
+  terminalSessions?: {
+    [sessionId: string]: {
+      scrollback: string;
+      cwd: string;
+      lastActivity: number;
+    };
+  };
 }
 
 const WINSTON_DIR = path.join(os.homedir(), '.winston');
@@ -99,10 +109,11 @@ export function loadState(projectDir: string): ProjectState {
   }
 }
 
-const MAX_CHAT_ITEMS = 200;
-const MAX_CHAT_MESSAGES = 200;
-
-export function saveState(projectDir: string, partial: Partial<ProjectState>): void {
+export async function saveState(
+  projectDir: string,
+  partial: Partial<ProjectState>,
+  config?: WinstonConfig,
+): Promise<void> {
   const filePath = getStatePath(projectDir);
   const dir = path.dirname(filePath);
   if (!fs.existsSync(dir)) {
@@ -119,17 +130,64 @@ export function saveState(projectDir: string, partial: Partial<ProjectState>): v
 
   const merged = { ...existing, ...partial, projectDir };
 
-  // Cap history to prevent unbounded growth
-  if (merged.chatItems.length > MAX_CHAT_ITEMS) {
-    merged.chatItems = merged.chatItems.slice(-MAX_CHAT_ITEMS);
+  // Auto-archive and cap history when config is provided
+  if (config) {
+    const { maxMessages, maxDisplayItems, archiveThreshold } = config.chat;
+
+    // Archive if exceeding threshold
+    if (merged.chatMessages.length > archiveThreshold) {
+      try {
+        await archiveChat(projectDir, merged, config);
+        // Trim to maxMessages after archiving
+        const firstMsg = merged.chatMessages[0];
+        if (firstMsg?.role === 'system') {
+          merged.chatMessages = [firstMsg, ...merged.chatMessages.slice(-(maxMessages - 1))];
+        } else {
+          merged.chatMessages = merged.chatMessages.slice(-maxMessages);
+        }
+        merged.chatItems = merged.chatItems.slice(-maxDisplayItems);
+      } catch (err) {
+        console.error('Failed to archive chat:', err);
+      }
+    }
+
+    // Cap history to prevent unbounded growth (even if not archiving)
+    if (merged.chatItems.length > maxDisplayItems) {
+      merged.chatItems = merged.chatItems.slice(-maxDisplayItems);
+    }
+    if (merged.chatMessages.length > maxMessages) {
+      // Keep system prompt at index 0 if present
+      const firstMsg = merged.chatMessages[0];
+      if (firstMsg?.role === 'system') {
+        merged.chatMessages = [firstMsg, ...merged.chatMessages.slice(-(maxMessages - 1))];
+      } else {
+        merged.chatMessages = merged.chatMessages.slice(-maxMessages);
+      }
+    }
+  } else {
+    // Fallback to hard-coded limits when config not provided (backward compatibility)
+    const MAX_ITEMS = 500;
+    const MAX_MESSAGES = 500;
+    if (merged.chatItems.length > MAX_ITEMS) {
+      merged.chatItems = merged.chatItems.slice(-MAX_ITEMS);
+    }
+    if (merged.chatMessages.length > MAX_MESSAGES) {
+      const firstMsg = merged.chatMessages[0];
+      if (firstMsg?.role === 'system') {
+        merged.chatMessages = [firstMsg, ...merged.chatMessages.slice(-(MAX_MESSAGES - 1))];
+      } else {
+        merged.chatMessages = merged.chatMessages.slice(-MAX_MESSAGES);
+      }
+    }
   }
-  if (merged.chatMessages.length > MAX_CHAT_MESSAGES) {
-    // Keep system prompt at index 0 if present
-    const firstMsg = merged.chatMessages[0];
-    if (firstMsg?.role === 'system') {
-      merged.chatMessages = [firstMsg, ...merged.chatMessages.slice(-(MAX_CHAT_MESSAGES - 1))];
-    } else {
-      merged.chatMessages = merged.chatMessages.slice(-MAX_CHAT_MESSAGES);
+
+  // Clean up terminal sessions older than 7 days
+  if (merged.terminalSessions) {
+    const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    for (const [id, data] of Object.entries(merged.terminalSessions)) {
+      if (data.lastActivity < sevenDaysAgo) {
+        delete merged.terminalSessions[id];
+      }
     }
   }
 

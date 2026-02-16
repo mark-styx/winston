@@ -12,6 +12,7 @@ import { registerChatWs } from './ws/chat.js';
 import { registerConfigApi } from './api/config.js';
 import { registerGitApi } from './api/git.js';
 import { registerTerminalsApi } from './api/terminals.js';
+import { saveState } from './state.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -63,8 +64,29 @@ export async function createServer(config: WinstonConfig) {
     return reply.sendFile('index.html');
   });
 
-  // Graceful shutdown
+  // Graceful shutdown - capture terminal state before destroying PTYs
   const shutdown = async () => {
+    const projectDir = config.project.directory;
+    const sessions = ptyManager.listSessions(projectDir);
+    const terminalSessions: Record<string, { scrollback: string; cwd: string; lastActivity: number }> = {};
+
+    // Capture scrollback and CWD for each session
+    for (const session of sessions) {
+      const scrollback = ptyManager.getBuffer(session.id);
+      const cwd = ptyManager.getCwd(session.id) || projectDir;
+
+      terminalSessions[session.id] = {
+        scrollback,
+        cwd,
+        lastActivity: Date.now(),
+      };
+    }
+
+    // Save terminal state to disk before destroying
+    if (Object.keys(terminalSessions).length > 0) {
+      await saveState(projectDir, { terminalSessions }, config);
+    }
+
     ptyManager.destroyAll();
     await app.close();
   };

@@ -145,7 +145,7 @@ export function registerConfigApi(app: FastifyInstance, config: WinstonConfig) {
         updates[key] = req.body[key];
       }
     }
-    saveState(config.project.directory, updates);
+    await saveState(config.project.directory, updates, config);
     return { success: true };
   });
 

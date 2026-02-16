@@ -29,6 +29,13 @@ export interface WinstonConfig {
     claudePath: string;
     cursorPath: string;
   };
+  chat: {
+    maxMessages: number;
+    maxDisplayItems: number;
+    archiveThreshold: number;
+    compressionEnabled: boolean;
+    archiveDirectory: string;
+  };
 }
 
 const defaults: WinstonConfig = {
@@ -56,6 +63,13 @@ const defaults: WinstonConfig = {
   cli: {
     claudePath: '',
     cursorPath: '',
+  },
+  chat: {
+    maxMessages: 500,
+    maxDisplayItems: 500,
+    archiveThreshold: 1000,
+    compressionEnabled: true,
+    archiveDirectory: path.join(os.homedir(), '.winston', 'archives'),
   },
 };
 
