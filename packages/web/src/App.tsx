@@ -16,7 +16,9 @@ const LazyDiffEditor = lazy(() => import('@monaco-editor/react').then((m) => ({ 
 import KeyboardHelp from './components/KeyboardHelp';
 import StatusBar from './components/StatusBar';
 import SymbolOutline from './components/SymbolOutline';
+import { SwUpdateBanner } from './components/SwUpdateBanner';
 import { ToastProvider, useToast } from './components/Toast';
+import { useSwUpdate } from './hooks/useSwUpdate';
 
 import type { SelectionInfo } from './components/Editor';
 
@@ -145,17 +147,6 @@ function FileCompareOverlay({
   );
 }
 
-export function SwUpdateBanner({ onUpdate }: { onUpdate: () => void }) {
-  return (
-    <div className="sw-update-banner">
-      <span>A new version is available.</span>
-      <button className="sw-update-btn" onClick={onUpdate}>
-        Reload
-      </button>
-    </div>
-  );
-}
-
 function AppInner() {
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [openFiles, setOpenFiles] = useState<string[]>([]);
@@ -209,7 +200,7 @@ function AppInner() {
     }
   });
   const [compareFiles, setCompareFiles] = useState<{ left: string; right: string } | null>(null);
-  const [swUpdateWaiting, setSwUpdateWaiting] = useState(false);
+  const { swUpdateWaiting, handleSwUpdate } = useSwUpdate();
   const [diagnostics, setDiagnostics] = useState<
     Array<{ file: string; line: number; message: string; severity: string }>
   >([]);
@@ -497,34 +488,6 @@ function AppInner() {
       toast('Reconnected', 'success');
     }
   }, [chatConnected, isMobile, toast]);
-
-  // Listen for service worker update waiting + manage controllerchange listener
-  const controllerChangeHandler = useRef<(() => void) | null>(null);
-  useEffect(() => {
-    const handler = () => setSwUpdateWaiting(true);
-    window.addEventListener('sw-update-waiting', handler);
-    return () => {
-      window.removeEventListener('sw-update-waiting', handler);
-      if (controllerChangeHandler.current && navigator.serviceWorker) {
-        navigator.serviceWorker.removeEventListener('controllerchange', controllerChangeHandler.current);
-        controllerChangeHandler.current = null;
-      }
-    };
-  }, []);
-
-  const handleSwUpdate = useCallback(() => {
-    if (!('serviceWorker' in navigator)) return;
-    navigator.serviceWorker.getRegistration().then((reg) => {
-      if (reg?.waiting) {
-        reg.waiting.postMessage({ type: 'SKIP_WAITING' });
-      }
-    });
-    // Reload when the new SW takes over (cleaned up via ref if component unmounts)
-    const onControllerChange = () => window.location.reload();
-    controllerChangeHandler.current = onControllerChange;
-    navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
-    setSwUpdateWaiting(false);
-  }, []);
 
   // Listen for search events from editor floating toolbar
   useEffect(() => {

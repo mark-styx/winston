@@ -1,49 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, act } from '@testing-library/react';
-import { useState, useEffect, useCallback, useRef } from 'react';
-import { SwUpdateBanner } from '../App';
+import { render, screen, fireEvent, act, renderHook } from '@testing-library/react';
+import { SwUpdateBanner } from './SwUpdateBanner';
+import { useSwUpdate } from '../hooks/useSwUpdate';
 
 /**
- * Tests for the SwUpdateBanner component (imported from App.tsx) and the
- * handleSwUpdate logic that drives it.
+ * Tests for SwUpdateBanner (pure component) and useSwUpdate (hook that
+ * was extracted from AppInner). The hook tests exercise the actual
+ * production code path — no duplicated logic in test harnesses.
  */
-
-function SwUpdateHarness() {
-  const [swUpdateWaiting, setSwUpdateWaiting] = useState(false);
-  const controllerChangeHandler = useRef<(() => void) | null>(null);
-
-  useEffect(() => {
-    const handler = () => setSwUpdateWaiting(true);
-    window.addEventListener('sw-update-waiting', handler);
-    return () => {
-      window.removeEventListener('sw-update-waiting', handler);
-      if (controllerChangeHandler.current && navigator.serviceWorker) {
-        navigator.serviceWorker.removeEventListener('controllerchange', controllerChangeHandler.current);
-        controllerChangeHandler.current = null;
-      }
-    };
-  }, []);
-
-  const handleSwUpdate = useCallback(() => {
-    if (!('serviceWorker' in navigator)) return;
-    navigator.serviceWorker.getRegistration().then((reg) => {
-      if (reg?.waiting) {
-        reg.waiting.postMessage({ type: 'SKIP_WAITING' });
-      }
-    });
-    const onControllerChange = () => window.location.reload();
-    controllerChangeHandler.current = onControllerChange;
-    navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
-    setSwUpdateWaiting(false);
-  }, []);
-
-  return (
-    <div>
-      {swUpdateWaiting && <SwUpdateBanner onUpdate={handleSwUpdate} />}
-      <div>App Content</div>
-    </div>
-  );
-}
 
 describe('SwUpdateBanner', () => {
   it('renders banner text and reload button', () => {
@@ -63,7 +27,7 @@ describe('SwUpdateBanner', () => {
   });
 });
 
-describe('SwUpdateBanner integration with App logic', () => {
+describe('useSwUpdate hook', () => {
   let originalServiceWorker: ServiceWorkerContainer;
 
   beforeEach(() => {
@@ -72,12 +36,161 @@ describe('SwUpdateBanner integration with App logic', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
-    // Always restore serviceWorker — some tests delete it
     Object.defineProperty(navigator, 'serviceWorker', {
       value: originalServiceWorker,
       configurable: true,
     });
   });
+
+  it('starts with swUpdateWaiting=false', () => {
+    const { result } = renderHook(() => useSwUpdate());
+    expect(result.current.swUpdateWaiting).toBe(false);
+  });
+
+  it('sets swUpdateWaiting=true when sw-update-waiting event fires', () => {
+    const { result } = renderHook(() => useSwUpdate());
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent('sw-update-waiting'));
+    });
+
+    expect(result.current.swUpdateWaiting).toBe(true);
+  });
+
+  it('sets swUpdateWaiting=false after handleSwUpdate is called', () => {
+    Object.defineProperty(navigator, 'serviceWorker', {
+      value: {
+        getRegistration: vi.fn().mockResolvedValue({ waiting: null }),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      },
+      configurable: true,
+    });
+
+    const { result } = renderHook(() => useSwUpdate());
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent('sw-update-waiting'));
+    });
+    expect(result.current.swUpdateWaiting).toBe(true);
+
+    act(() => {
+      result.current.handleSwUpdate();
+    });
+    expect(result.current.swUpdateWaiting).toBe(false);
+  });
+
+  it('posts SKIP_WAITING to waiting SW when handleSwUpdate is called', async () => {
+    const postMessageFn = vi.fn();
+    Object.defineProperty(navigator, 'serviceWorker', {
+      value: {
+        getRegistration: vi.fn().mockResolvedValue({
+          waiting: { postMessage: postMessageFn },
+        }),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      },
+      configurable: true,
+    });
+
+    const { result } = renderHook(() => useSwUpdate());
+
+    act(() => {
+      result.current.handleSwUpdate();
+    });
+
+    await vi.waitFor(() => {
+      expect(postMessageFn).toHaveBeenCalledWith({ type: 'SKIP_WAITING' });
+    });
+  });
+
+  it('registers controllerchange listener when handleSwUpdate is called', () => {
+    const addEventSpy = vi.fn();
+    Object.defineProperty(navigator, 'serviceWorker', {
+      value: {
+        getRegistration: vi.fn().mockResolvedValue({ waiting: null }),
+        addEventListener: addEventSpy,
+        removeEventListener: vi.fn(),
+      },
+      configurable: true,
+    });
+
+    const { result } = renderHook(() => useSwUpdate());
+
+    act(() => {
+      result.current.handleSwUpdate();
+    });
+
+    expect(addEventSpy).toHaveBeenCalledWith('controllerchange', expect.any(Function));
+  });
+
+  it('cleans up controllerchange listener on unmount', () => {
+    const removeEventSpy = vi.fn();
+    const addEventSpy = vi.fn();
+    Object.defineProperty(navigator, 'serviceWorker', {
+      value: {
+        getRegistration: vi.fn().mockResolvedValue({ waiting: null }),
+        addEventListener: addEventSpy,
+        removeEventListener: removeEventSpy,
+      },
+      configurable: true,
+    });
+
+    const { result, unmount } = renderHook(() => useSwUpdate());
+
+    act(() => {
+      result.current.handleSwUpdate();
+    });
+
+    const controllerChangeHandler = addEventSpy.mock.calls.find((call) => call[0] === 'controllerchange')?.[1];
+    expect(controllerChangeHandler).toBeDefined();
+
+    unmount();
+
+    expect(removeEventSpy).toHaveBeenCalledWith('controllerchange', controllerChangeHandler);
+  });
+
+  it('does nothing when serviceWorker is not supported', () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    delete (navigator as any).serviceWorker;
+
+    const { result } = renderHook(() => useSwUpdate());
+
+    // Should not throw
+    act(() => {
+      result.current.handleSwUpdate();
+    });
+  });
+});
+
+describe('SwUpdateBanner + useSwUpdate integration', () => {
+  let originalServiceWorker: ServiceWorkerContainer;
+
+  beforeEach(() => {
+    originalServiceWorker = navigator.serviceWorker;
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    Object.defineProperty(navigator, 'serviceWorker', {
+      value: originalServiceWorker,
+      configurable: true,
+    });
+  });
+
+  /**
+   * Uses the actual hook (no duplicated logic) in a minimal harness
+   * to test the component + hook wiring together.
+   */
+  function SwUpdateHarness() {
+    const { swUpdateWaiting, handleSwUpdate } = useSwUpdate();
+    return (
+      <div>
+        {swUpdateWaiting && <SwUpdateBanner onUpdate={handleSwUpdate} />}
+        <div>App Content</div>
+      </div>
+    );
+  }
 
   it('does not show banner initially', () => {
     render(<SwUpdateHarness />);
@@ -96,17 +209,14 @@ describe('SwUpdateBanner integration with App logic', () => {
     expect(screen.getByText('Reload')).toBeInTheDocument();
   });
 
-  it('hides banner after Reload is clicked', async () => {
-    const postMessageFn = vi.fn();
-    const addEventSpy = vi.fn();
+  it('hides banner after Reload is clicked', () => {
     Object.defineProperty(navigator, 'serviceWorker', {
       value: {
         getRegistration: vi.fn().mockResolvedValue({
-          waiting: { postMessage: postMessageFn },
+          waiting: { postMessage: vi.fn() },
         }),
-        addEventListener: addEventSpy,
+        addEventListener: vi.fn(),
         removeEventListener: vi.fn(),
-        controller: {},
       },
       configurable: true,
     });
@@ -119,74 +229,6 @@ describe('SwUpdateBanner integration with App logic', () => {
     expect(screen.getByText('A new version is available.')).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('Reload'));
-
-    // Banner should be hidden after clicking Reload
     expect(screen.queryByText('A new version is available.')).toBeNull();
-  });
-
-  it('posts SKIP_WAITING to waiting SW when Reload is clicked', async () => {
-    const postMessageFn = vi.fn();
-    Object.defineProperty(navigator, 'serviceWorker', {
-      value: {
-        getRegistration: vi.fn().mockResolvedValue({
-          waiting: { postMessage: postMessageFn },
-        }),
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-        controller: {},
-      },
-      configurable: true,
-    });
-
-    render(<SwUpdateHarness />);
-
-    act(() => {
-      window.dispatchEvent(new CustomEvent('sw-update-waiting'));
-    });
-    fireEvent.click(screen.getByText('Reload'));
-
-    // Wait for the async getRegistration().then() to resolve
-    await vi.waitFor(() => {
-      expect(postMessageFn).toHaveBeenCalledWith({ type: 'SKIP_WAITING' });
-    });
-  });
-
-  it('registers controllerchange listener when Reload is clicked', () => {
-    const addEventSpy = vi.fn();
-    Object.defineProperty(navigator, 'serviceWorker', {
-      value: {
-        getRegistration: vi.fn().mockResolvedValue({ waiting: null }),
-        addEventListener: addEventSpy,
-        removeEventListener: vi.fn(),
-        controller: {},
-      },
-      configurable: true,
-    });
-
-    render(<SwUpdateHarness />);
-
-    act(() => {
-      window.dispatchEvent(new CustomEvent('sw-update-waiting'));
-    });
-    fireEvent.click(screen.getByText('Reload'));
-
-    expect(addEventSpy).toHaveBeenCalledWith('controllerchange', expect.any(Function));
-  });
-
-  it('does nothing on Reload when serviceWorker is not supported', () => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    delete (navigator as any).serviceWorker;
-
-    render(
-      <SwUpdateBanner
-        onUpdate={() => {
-          // Mirrors handleSwUpdate guard
-          if (!('serviceWorker' in navigator)) return;
-        }}
-      />,
-    );
-
-    // Should not throw
-    fireEvent.click(screen.getByText('Reload'));
   });
 });
