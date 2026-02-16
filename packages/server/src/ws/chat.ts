@@ -10,6 +10,18 @@ import { handlePing } from './heartbeat.js';
 
 const WS_PING_INTERVAL_MS = 30000;
 
+interface ActiveStreamState {
+  sessionId: string;
+  startedAt: number;
+  userMessage: string;
+  agentId: string;
+  agentMode: boolean;
+  partialResponse: string;
+  toolCalls: Array<{ name: string; args: string; result?: string }>;
+  messageHistory: ChatMessage[];
+  streamPosition: number;
+}
+
 interface ChatSession {
   messages: ChatMessage[];
   agentMode: boolean;
@@ -24,6 +36,12 @@ interface ChatSession {
   // Display state in memory — survives WS drops, always up-to-date
   displayItems: unknown[];
   displaySelectedAgent: string;
+  // Active stream state for interruption recovery
+  activeStreamState?: ActiveStreamState;
+  // Token counter for periodic saves during streaming
+  streamTokenCount: number;
+  // Interrupted stream from previous session
+  interruptedStream?: ActiveStreamState;
 }
 
 // Sessions persist across WS reconnects, keyed by project directory
@@ -38,6 +56,17 @@ function sessionSend(session: ChatSession, msg: object) {
   }
   for (const sock of session.sockets) {
     if (sock.readyState === 1) sock.send(json);
+  }
+}
+
+function isStreamInterrupted(stream: ActiveStreamState): boolean {
+  // Stream is interrupted if it started >30s ago
+  return stream.startedAt < Date.now() - 30000;
+}
+
+async function saveStreamState(projectDir: string, session: ChatSession, config: WinstonConfig): Promise<void> {
+  if (session.activeStreamState) {
+    await saveState(projectDir, { activeStream: session.activeStreamState }, config);
   }
 }
 
@@ -59,6 +88,10 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
             ? [{ role: 'system', content: config.llm.systemPrompt }]
             : [];
 
+      // Check for interrupted stream from previous server run
+      const interruptedStream =
+        state.activeStream && isStreamInterrupted(state.activeStream) ? state.activeStream : undefined;
+
       session = {
         messages,
         agentMode: state.agentMode,
@@ -69,6 +102,8 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
         activeCLIProvider: null,
         displayItems: state.chatItems || [],
         displaySelectedAgent: state.selectedAgent || '',
+        streamTokenCount: 0,
+        interruptedStream,
       };
       sessions.set(projectDir, session);
     }
@@ -84,6 +119,18 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
           items: session.displayItems,
           agentMode: session.agentMode,
           selectedAgent: session.displaySelectedAgent,
+        }),
+      );
+    }
+
+    // If there's an interrupted stream, notify the client
+    if (session.interruptedStream) {
+      socket.send(
+        JSON.stringify({
+          type: 'streaming_interrupted',
+          userMessage: session.interruptedStream.userMessage,
+          agentId: session.interruptedStream.agentId,
+          partialResponse: session.interruptedStream.partialResponse,
         }),
       );
     }
@@ -124,6 +171,32 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
         // can detect silent connection deaths (common on iOS).
         if (handlePing(msg, socket)) return;
 
+        if (msg.type === 'restart_interrupted_stream') {
+          // User wants to retry the interrupted stream
+          if (session!.interruptedStream) {
+            const interrupted = session!.interruptedStream;
+            session!.interruptedStream = undefined; // Clear it
+            await saveState(projectDir, { activeStream: undefined }, config);
+
+            // Re-send the message to trigger a new stream
+            socket.send(
+              JSON.stringify({
+                type: 'restart_stream',
+                content: interrupted.userMessage,
+                agent: interrupted.agentId,
+              }),
+            );
+          }
+          return;
+        }
+
+        if (msg.type === 'discard_interrupted_stream') {
+          // User wants to discard the interrupted stream
+          session!.interruptedStream = undefined;
+          await saveState(projectDir, { activeStream: undefined }, config);
+          return;
+        }
+
         if (msg.type === 'save_state') {
           // Update session memory (survives WS drops)
           session!.displayItems = msg.items || [];
@@ -161,6 +234,20 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
           // Begin streaming — buffer all output for replay resilience
           session!.isStreaming = true;
           session!.streamBuffer = [];
+          session!.streamTokenCount = 0;
+
+          // Initialize stream state for interruption recovery
+          session!.activeStreamState = {
+            sessionId: projectDir,
+            startedAt: Date.now(),
+            userMessage: content,
+            agentId: selectedAgent || 'default',
+            agentMode: useAgent,
+            partialResponse: '',
+            toolCalls: [],
+            messageHistory: [...session!.messages],
+            streamPosition: 0,
+          };
 
           // CLI agents (claude, cursor)
           if (selectedAgent === 'claude' || selectedAgent === 'cursor') {
@@ -190,12 +277,37 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
                   case 'text':
                     cliAssistantContent += event.content || '';
                     sessionSend(session!, { type: 'token', content: event.content });
+
+                    // Track tokens for periodic state saving
+                    session!.streamTokenCount++;
+                    if (session!.activeStreamState) {
+                      session!.activeStreamState.partialResponse = cliAssistantContent;
+                      session!.activeStreamState.streamPosition = session!.streamTokenCount;
+                    }
+                    // Save every 10 tokens
+                    if (session!.streamTokenCount % 10 === 0) {
+                      await saveStreamState(projectDir, session!, config);
+                    }
                     break;
                   case 'tool_call':
                     sessionSend(session!, { type: 'tool_call', name: event.toolName, args: event.toolArgs });
+                    // Track tool call
+                    if (session!.activeStreamState) {
+                      session!.activeStreamState.toolCalls.push({
+                        name: event.toolName || '',
+                        args: event.toolArgs || '',
+                      });
+                      await saveStreamState(projectDir, session!, config);
+                    }
                     break;
                   case 'tool_result':
                     sessionSend(session!, { type: 'tool_result', name: event.toolName, result: event.toolResult });
+                    // Update tool call result
+                    if (session!.activeStreamState) {
+                      const toolCall = session!.activeStreamState.toolCalls.find((t) => t.name === event.toolName);
+                      if (toolCall) toolCall.result = event.toolResult || '';
+                      await saveStreamState(projectDir, session!, config);
+                    }
                     break;
                   case 'error':
                     sessionSend(session!, { type: 'error', content: event.content });
@@ -218,11 +330,15 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
               session!.messages.push({ role: 'assistant', content: cliAssistantContent });
             }
 
+            // Clear stream state on successful completion
+            session!.activeStreamState = undefined;
+
             await saveState(
               projectDir,
               {
                 chatMessages: session!.messages,
                 agentMode: session!.agentMode,
+                activeStream: undefined, // Clear from disk
               },
               config,
             );
@@ -243,12 +359,37 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
                 switch (event.type) {
                   case 'text':
                     sessionSend(session!, { type: 'token', content: event.content });
+
+                    // Track tokens for periodic state saving
+                    session!.streamTokenCount++;
+                    if (session!.activeStreamState) {
+                      session!.activeStreamState.partialResponse += event.content || '';
+                      session!.activeStreamState.streamPosition = session!.streamTokenCount;
+                    }
+                    // Save every 10 tokens
+                    if (session!.streamTokenCount % 10 === 0) {
+                      await saveStreamState(projectDir, session!, config);
+                    }
                     break;
                   case 'tool_call':
                     sessionSend(session!, { type: 'tool_call', name: event.toolName, args: event.toolArgs });
+                    // Track tool call
+                    if (session!.activeStreamState) {
+                      session!.activeStreamState.toolCalls.push({
+                        name: event.toolName || '',
+                        args: event.toolArgs || '',
+                      });
+                      await saveStreamState(projectDir, session!, config);
+                    }
                     break;
                   case 'tool_result':
                     sessionSend(session!, { type: 'tool_result', name: event.toolName, result: event.toolResult });
+                    // Update tool call result
+                    if (session!.activeStreamState) {
+                      const toolCall = session!.activeStreamState.toolCalls.find((t) => t.name === event.toolName);
+                      if (toolCall) toolCall.result = event.toolResult || '';
+                      await saveStreamState(projectDir, session!, config);
+                    }
                     break;
                   case 'error':
                     sessionSend(session!, { type: 'error', content: event.content });
@@ -276,6 +417,17 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
               for await (const token of provider.chat(session!.messages, ollamaModel)) {
                 assistantContent += token;
                 sessionSend(session!, { type: 'token', content: token });
+
+                // Track tokens for periodic state saving
+                session!.streamTokenCount++;
+                if (session!.activeStreamState) {
+                  session!.activeStreamState.partialResponse = assistantContent;
+                  session!.activeStreamState.streamPosition = session!.streamTokenCount;
+                }
+                // Save every 10 tokens
+                if (session!.streamTokenCount % 10 === 0) {
+                  await saveStreamState(projectDir, session!, config);
+                }
               }
             } catch (err: unknown) {
               const msg = err instanceof Error ? err.message : 'LLM request failed';
@@ -298,11 +450,15 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
             }
           }
 
+          // Clear stream state on successful completion
+          session!.activeStreamState = undefined;
+
           await saveState(
             projectDir,
             {
               chatMessages: session!.messages,
               agentMode: session!.agentMode,
+              activeStream: undefined, // Clear from disk
             },
             config,
           );

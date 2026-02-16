@@ -98,6 +98,11 @@ export default function Chat({
   const [historyIdx, setHistoryIdx] = useState(-1);
   const [streamStart, setStreamStart] = useState<number | null>(null);
   const [elapsed, setElapsed] = useState(0);
+  const [interruptedStream, setInterruptedStream] = useState<{
+    userMessage: string;
+    agentId: string;
+    partialResponse: string;
+  } | null>(null);
   const [chatSearch, setChatSearch] = useState('');
   const [showChatSearch, setShowChatSearch] = useState(false);
   const [autoScroll, setAutoScroll] = useState(true);
@@ -362,6 +367,30 @@ export default function Chat({
         if (msg.type === 'streaming_resume') {
           setStreaming(true);
           streamingContentRef.current = '';
+          return;
+        }
+
+        // Server detected an interrupted stream from previous session
+        if (msg.type === 'streaming_interrupted') {
+          setInterruptedStream({
+            userMessage: msg.userMessage,
+            agentId: msg.agentId,
+            partialResponse: msg.partialResponse || '',
+          });
+          return;
+        }
+
+        // Restart button clicked — server sends this to re-trigger the message
+        if (msg.type === 'restart_stream') {
+          setInterruptedStream(null);
+          // Send the message again
+          wsRef.current?.send(
+            JSON.stringify({
+              type: 'message',
+              content: msg.content,
+              agent: msg.agent,
+            }),
+          );
           return;
         }
 
@@ -940,6 +969,42 @@ export default function Chat({
         </div>
       )}
       <div className="chat-messages" ref={chatMessagesRef} onScroll={handleMessagesScroll}>
+        {/* Interrupted stream banner */}
+        {interruptedStream && (
+          <div className="interrupted-stream-banner">
+            <div className="interrupted-stream-content">
+              <div className="interrupted-stream-icon">⚠️</div>
+              <div className="interrupted-stream-text">
+                <div className="interrupted-stream-title">Previous stream was interrupted</div>
+                <div className="interrupted-stream-message">"{interruptedStream.userMessage.slice(0, 80)}"</div>
+                {interruptedStream.partialResponse && (
+                  <div className="interrupted-stream-partial">
+                    Partial response ({interruptedStream.partialResponse.length} chars)
+                  </div>
+                )}
+              </div>
+            </div>
+            <div className="interrupted-stream-actions">
+              <button
+                className="interrupted-stream-btn restart"
+                onClick={() => {
+                  wsRef.current?.send(JSON.stringify({ type: 'restart_interrupted_stream' }));
+                }}
+              >
+                Restart
+              </button>
+              <button
+                className="interrupted-stream-btn discard"
+                onClick={() => {
+                  wsRef.current?.send(JSON.stringify({ type: 'discard_interrupted_stream' }));
+                  setInterruptedStream(null);
+                }}
+              >
+                Discard
+              </button>
+            </div>
+          </div>
+        )}
         {items.length === 0 && (
           <div className="chat-empty">
             Send a message to chat with {selectedAgentName}.

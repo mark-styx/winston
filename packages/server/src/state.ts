@@ -28,6 +28,18 @@ export interface ProjectState {
       lastActivity: number;
     };
   };
+  // Active streaming state for recovery
+  activeStream?: {
+    sessionId: string;
+    startedAt: number;
+    userMessage: string;
+    agentId: string;
+    agentMode: boolean;
+    partialResponse: string;
+    toolCalls: Array<{ name: string; args: string; result?: string }>;
+    messageHistory: ChatMessage[];
+    streamPosition: number;
+  };
 }
 
 const WINSTON_DIR = path.join(os.homedir(), '.winston');
