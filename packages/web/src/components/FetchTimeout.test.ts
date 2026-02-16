@@ -1,12 +1,44 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { readFileSync } from 'fs';
+import { resolve } from 'path';
 
 /**
  * Tests that critical fetch calls use AbortSignal timeouts to prevent
- * indefinite hangs on mobile. Behavioral tests — no source file reading.
+ * indefinite hangs on mobile.
  *
+ * Part 1: Source verification — ensures AbortSignal.timeout is present on
+ * all critical fetch URLs in production code.
+ *
+ * Part 2: Behavioral tests — proves the timeout pattern works correctly.
  * Uses real timers with short durations because AbortSignal.timeout() uses
  * a native internal timer that vitest fake timers cannot control.
  */
+
+describe('fetch timeout source verification', () => {
+  // Read actual source files to ensure AbortSignal.timeout is used on critical fetches
+  const srcDir = resolve(__dirname, '..');
+  const appSrc = readFileSync(resolve(srcDir, 'App.tsx'), 'utf-8');
+  const chatSrc = readFileSync(resolve(srcDir, 'components/Chat.tsx'), 'utf-8');
+
+  // For each critical URL, find the fetch() call and verify it includes AbortSignal.timeout
+  // We match lines containing both fetch('/api/...') and AbortSignal.timeout
+  const criticalUrls = [
+    { file: 'App.tsx', src: appSrc, url: '/api/config' },
+    { file: 'App.tsx', src: appSrc, url: '/api/git/status' },
+    { file: 'App.tsx', src: appSrc, url: '/api/state' },
+    { file: 'Chat.tsx', src: chatSrc, url: '/api/state' },
+    { file: 'Chat.tsx', src: chatSrc, url: '/api/agents' },
+  ];
+
+  for (const { file, src, url } of criticalUrls) {
+    it(`${file}: fetch('${url}') uses AbortSignal.timeout`, () => {
+      // Find lines containing both the fetch URL and AbortSignal.timeout
+      const lines = src.split('\n');
+      const hasTimeout = lines.some((line) => line.includes(`'${url}'`) && line.includes('AbortSignal.timeout('));
+      expect(hasTimeout).toBe(true);
+    });
+  }
+});
 
 describe('fetch timeout behavior', () => {
   let originalFetch: typeof globalThis.fetch;
