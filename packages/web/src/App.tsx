@@ -976,6 +976,7 @@ function AppInner() {
                 onActiveTabChange={setActiveTerminalTab}
                 isFullscreen={terminalFullscreen}
                 onToggleFullscreen={() => setTerminalFullscreen((f) => !f)}
+                onToast={toast}
                 onSendToChat={(text) => {
                   if (chatInputRef.current) {
                     const nativeSetter = Object.getOwnPropertyDescriptor(
@@ -1282,6 +1283,7 @@ function AppInner() {
                       chatInputRef.current.focus();
                     }
                   }}
+                  onToast={toast}
                 />
               </Allotment.Pane>
             </Allotment>

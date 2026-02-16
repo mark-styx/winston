@@ -1,4 +1,4 @@
-import { useEffect, useRef, useImperativeHandle, forwardRef } from 'react';
+import { useEffect, useRef, useImperativeHandle, forwardRef, useState, useCallback } from 'react';
 import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
@@ -7,6 +7,7 @@ import { startHeartbeat, heartbeatOnMessage, stopHeartbeat } from '../hooks/wsHe
 import type { HeartbeatRefs } from '../hooks/wsHeartbeat';
 import { handleOffline, handleOnline, shouldReconnectOnClose } from '../hooks/wsOnlineOffline';
 import type { OnlineOfflineRefs } from '../hooks/wsOnlineOffline';
+import { useLongPress } from '../hooks/useLongPress';
 
 interface TerminalProps {
   sessionId?: string;
@@ -15,6 +16,7 @@ interface TerminalProps {
   fontSize?: number;
   onDied?: () => void;
   onFontSizeChange?: (size: number) => void;
+  onToast?: (msg: string, type: 'success' | 'error') => void;
 }
 
 export interface TerminalHandle {
@@ -26,7 +28,7 @@ export interface TerminalHandle {
 }
 
 const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
-  { sessionId = 'default', projectDir, isMobile, fontSize, onDied, onFontSizeChange },
+  { sessionId = 'default', projectDir, isMobile, fontSize, onDied, onFontSizeChange, onToast },
   ref,
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -40,6 +42,10 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
   const wasAtBottomRef = useRef(true); // Track if user was at bottom
   const viewportRef = useRef<HTMLElement | null>(null); // Cache viewport
   const scrollCleanupRef = useRef<(() => void) | null>(null); // Cleanup function
+
+  // Context menu state
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied'>('idle');
 
   useImperativeHandle(ref, () => ({
     writeInput(data: string) {
@@ -72,6 +78,82 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
       return result.join('\n');
     },
   }));
+
+  // Haptic feedback helper
+  function haptic(ms = 10) {
+    try {
+      navigator.vibrate?.(ms);
+    } catch {
+      /* no-op on iOS */
+    }
+  }
+
+  // Copy selection handler
+  const handleCopySelection = useCallback(async () => {
+    const selection = termRef.current?.getSelection();
+    if (!selection || !selection.trim()) {
+      onToast?.('No text selected', 'error');
+      return;
+    }
+
+    try {
+      await navigator.clipboard.writeText(selection);
+      haptic();
+      setCopyStatus('copied');
+      setTimeout(() => {
+        setCopyStatus('idle');
+        setContextMenu(null);
+      }, 1500);
+      onToast?.('Copied to clipboard', 'success');
+    } catch {
+      onToast?.('Failed to copy', 'error');
+    }
+  }, [onToast]);
+
+  // Copy all terminal content handler
+  const handleCopyAll = useCallback(async () => {
+    const term = termRef.current;
+    if (!term) return;
+
+    // Get all buffer content (visible + scrollback)
+    const buffer = term.buffer.active;
+    const lines: string[] = [];
+    for (let i = 0; i < buffer.length; i++) {
+      const line = buffer.getLine(i);
+      if (line) lines.push(line.translateToString(true));
+    }
+
+    // Trim trailing empty lines
+    while (lines.length > 0 && lines[lines.length - 1]!.trim() === '') {
+      lines.pop();
+    }
+
+    const text = lines.join('\n');
+    if (!text.trim()) {
+      onToast?.('Terminal is empty', 'error');
+      return;
+    }
+
+    try {
+      await navigator.clipboard.writeText(text);
+      haptic();
+      setCopyStatus('copied');
+      setTimeout(() => {
+        setCopyStatus('idle');
+        setContextMenu(null);
+      }, 1500);
+      onToast?.(`Copied ${lines.length} lines to clipboard`, 'success');
+    } catch {
+      onToast?.('Failed to copy', 'error');
+    }
+  }, [onToast]);
+
+  // Long-press handler
+  const handleLongPress = useCallback((x: number, y: number) => {
+    setContextMenu({ x, y });
+  }, []);
+
+  const longPressHandlers = useLongPress(handleLongPress, 500);
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -443,7 +525,57 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
     }
   }, [fontSize]);
 
-  return <div ref={containerRef} className="terminal-container" />;
+  return (
+    <>
+      <div
+        ref={containerRef}
+        className="terminal-container"
+        onTouchStart={isMobile ? longPressHandlers.onTouchStart : undefined}
+        onTouchMove={isMobile ? longPressHandlers.onTouchMove : undefined}
+        onTouchEnd={isMobile ? longPressHandlers.onTouchEnd : undefined}
+      />
+
+      {contextMenu && isMobile && (
+        <>
+          {/* Backdrop to dismiss menu */}
+          <div
+            className="terminal-context-backdrop"
+            onClick={() => setContextMenu(null)}
+            onTouchStart={() => setContextMenu(null)}
+          />
+
+          {/* Context menu */}
+          <div
+            className="terminal-context-menu"
+            style={{
+              left: Math.min(contextMenu.x, window.innerWidth - 180),
+              top: Math.min(contextMenu.y, window.innerHeight - 150),
+            }}
+          >
+            <button
+              className="terminal-context-item"
+              onClick={handleCopySelection}
+              disabled={!termRef.current?.getSelection()?.trim()}
+            >
+              {copyStatus === 'copied' ? '✓ Copied!' : 'Copy Selection'}
+            </button>
+
+            <div className="terminal-context-separator" />
+
+            <button className="terminal-context-item" onClick={handleCopyAll}>
+              {copyStatus === 'copied' ? '✓ Copied!' : 'Copy All'}
+            </button>
+
+            <div className="terminal-context-separator" />
+
+            <button className="terminal-context-item terminal-context-cancel" onClick={() => setContextMenu(null)}>
+              Cancel
+            </button>
+          </div>
+        </>
+      )}
+    </>
+  );
 });
 
 export default Terminal;

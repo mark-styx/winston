@@ -9,6 +9,7 @@ interface TerminalTabsProps {
   isFullscreen?: boolean;
   onToggleFullscreen?: () => void;
   onSendToChat?: (text: string) => void;
+  onToast?: (msg: string, type: 'success' | 'error') => void;
 }
 
 interface TabInfo {
@@ -31,6 +32,7 @@ export default function TerminalTabs({
   isFullscreen,
   onToggleFullscreen,
   onSendToChat,
+  onToast,
 }: TerminalTabsProps) {
   const [tabs, setTabs] = useState<TabInfo[]>([]);
   const [activeTab, setActiveTab] = useState('');
@@ -635,6 +637,7 @@ export default function TerminalTabs({
                 fontSize={isMobile ? fontSize : undefined}
                 onDied={() => handleTerminalDied(tab.id)}
                 onFontSizeChange={isMobile ? handleFontSizeChange : undefined}
+                onToast={onToast}
               />
             )}
           </div>

@@ -607,6 +607,82 @@ button, a, [role="button"], select,
   background: var(--scrollbar-hover);
 }
 
+/* Terminal context menu */
+.terminal-context-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1199;
+  background: transparent;
+}
+
+.terminal-context-menu {
+  position: fixed;
+  z-index: 1200;
+  min-width: 170px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 4px;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  animation: dropdown-in 0.1s ease-out;
+}
+
+.terminal-context-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 8px 12px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-primary);
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.1s;
+  min-height: 36px;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+.terminal-context-item:hover,
+.terminal-context-item:active {
+  background: var(--bg-active);
+}
+
+.terminal-context-item:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.terminal-context-item:disabled:hover {
+  background: transparent;
+}
+
+.terminal-context-cancel {
+  color: var(--text-muted);
+}
+
+.terminal-context-separator {
+  height: 1px;
+  background: var(--border);
+  margin: 4px 0;
+}
+
+@keyframes dropdown-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 /* Chat Panel */
 .chat-panel {
   height: 100%;
