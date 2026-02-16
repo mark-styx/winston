@@ -150,6 +150,43 @@ describe('useSwUpdate hook', () => {
     expect(removeEventSpy).toHaveBeenCalledWith('controllerchange', controllerChangeHandler);
   });
 
+  it('removes previous controllerchange listener when handleSwUpdate is called again', () => {
+    const removeEventSpy = vi.fn();
+    const addEventSpy = vi.fn();
+    Object.defineProperty(navigator, 'serviceWorker', {
+      value: {
+        getRegistration: vi.fn().mockResolvedValue({ waiting: null }),
+        addEventListener: addEventSpy,
+        removeEventListener: removeEventSpy,
+      },
+      configurable: true,
+    });
+
+    const { result } = renderHook(() => useSwUpdate());
+
+    // First call — registers listener
+    act(() => {
+      result.current.handleSwUpdate();
+    });
+
+    const firstHandler = addEventSpy.mock.calls.find((call) => call[0] === 'controllerchange')?.[1];
+    expect(firstHandler).toBeDefined();
+
+    // Second call — should remove the first listener before adding a new one
+    act(() => {
+      window.dispatchEvent(new CustomEvent('sw-update-waiting'));
+    });
+    act(() => {
+      result.current.handleSwUpdate();
+    });
+
+    expect(removeEventSpy).toHaveBeenCalledWith('controllerchange', firstHandler);
+
+    // Should have registered two controllerchange listeners total
+    const controllerChangeCalls = addEventSpy.mock.calls.filter((call) => call[0] === 'controllerchange');
+    expect(controllerChangeCalls).toHaveLength(2);
+  });
+
   it('does nothing when serviceWorker is not supported', () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     delete (navigator as any).serviceWorker;

@@ -30,6 +30,10 @@ export function useSwUpdate() {
         reg.waiting.postMessage({ type: 'SKIP_WAITING' });
       }
     });
+    // Remove any previously registered controllerchange listener to avoid duplicates
+    if (controllerChangeHandler.current) {
+      navigator.serviceWorker.removeEventListener('controllerchange', controllerChangeHandler.current);
+    }
     // Reload when the new SW takes over (cleaned up via ref if component unmounts)
     const onControllerChange = () => window.location.reload();
     controllerChangeHandler.current = onControllerChange;
