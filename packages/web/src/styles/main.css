@@ -572,7 +572,8 @@ button, a, [role="button"], select,
 }
 
 .terminal-container .xterm-viewport {
-  overflow-y: auto !important;
+  overflow-y: scroll !important;  /* Force scrollbar → enables momentum */
+  overscroll-behavior-y: contain;
 }
 
 /* On mobile: allow native vertical scroll (momentum) but prevent browser zoom/horizontal gestures */
@@ -581,8 +582,10 @@ button, a, [role="button"], select,
 }
 
 .app.mobile .terminal-container .xterm-viewport {
+  -webkit-overflow-scrolling: touch;  /* iOS momentum scrolling */
   overscroll-behavior: contain;
-  scroll-behavior: smooth;
+  will-change: scroll-position;  /* GPU optimization */
+  /* Removed scroll-behavior: smooth - conflicts with instant scrolling */
 }
 
 /* Scrollbar styling */
@@ -1433,6 +1436,7 @@ button, a, [role="button"], select,
   width: 100%;
   height: 100%;
   overflow: hidden;
+  padding-bottom: env(safe-area-inset-bottom, 0px);  /* iPhone home indicator */
 }
 
 .mobile-tabs {

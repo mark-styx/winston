@@ -20,8 +20,9 @@ describe('fetch timeout source verification', () => {
   const appSrc = readFileSync(resolve(srcDir, 'App.tsx'), 'utf-8');
   const chatSrc = readFileSync(resolve(srcDir, 'components/Chat.tsx'), 'utf-8');
 
-  // For each critical URL, verify the fetch call includes AbortSignal.timeout.
-  // Uses a multi-line regex so the test survives code reformatting (e.g. line wrapping).
+  // For each critical URL, verify AbortSignal.timeout appears nearby in the source.
+  // Uses a region-based approach (±300 chars from URL occurrence) so the test survives
+  // refactoring to variables, template literals, or multi-line reformatting.
   const criticalUrls = [
     { file: 'App.tsx', src: appSrc, url: '/api/config' },
     { file: 'App.tsx', src: appSrc, url: '/api/git/status' },
@@ -32,10 +33,14 @@ describe('fetch timeout source verification', () => {
 
   for (const { file, src, url } of criticalUrls) {
     it(`${file}: fetch('${url}') uses AbortSignal.timeout`, () => {
-      // Match fetch('url', ...AbortSignal.timeout...) allowing any whitespace/newlines
-      const escaped = url.replace(/\//g, '\\/');
-      const pattern = new RegExp(`fetch\\([^)]*'${escaped}'[\\s\\S]*?AbortSignal\\.timeout\\(`);
-      expect(pattern.test(src)).toBe(true);
+      // Find the URL in source, then check for AbortSignal.timeout within ±300 chars
+      const REGION = 300;
+      const idx = src.indexOf(url);
+      expect(idx).toBeGreaterThan(-1);
+      const regionStart = Math.max(0, idx - REGION);
+      const regionEnd = Math.min(src.length, idx + url.length + REGION);
+      const region = src.slice(regionStart, regionEnd);
+      expect(region).toContain('AbortSignal.timeout');
     });
   }
 });

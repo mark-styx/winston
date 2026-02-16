@@ -37,6 +37,9 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
   const reconnectDelayRef = useRef(1000);
   const consecutiveFailsRef = useRef(0);
   const heartbeatRef = useRef<HeartbeatRefs>({ interval: undefined, timeout: undefined, lastMessageTime: 0 });
+  const wasAtBottomRef = useRef(true); // Track if user was at bottom
+  const viewportRef = useRef<HTMLElement | null>(null); // Cache viewport
+  const scrollCleanupRef = useRef<(() => void) | null>(null); // Cleanup function
 
   useImperativeHandle(ref, () => ({
     writeInput(data: string) {
@@ -143,6 +146,21 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
       writeFrame = null;
     }
 
+    function isScrolledToBottom(viewport: HTMLElement): boolean {
+      const scrollBottom = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
+      return scrollBottom < 30; // 30px tolerance for fractional pixels
+    }
+
+    function scrollTerminalToBottom(instant = false) {
+      const viewport = viewportRef.current;
+      if (!viewport) return;
+      if (instant) {
+        termRef.current?.scrollToBottom(); // xterm API - instant
+      } else {
+        viewport.scrollTop = viewport.scrollHeight; // Native - smooth
+      }
+    }
+
     function connect() {
       if (disposed) return;
 
@@ -222,6 +240,23 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
 
     // Fit the terminal BEFORE connecting so the PTY gets correct dimensions
     requestAnimationFrame(() => {
+      const viewport = containerRef.current?.querySelector('.xterm-viewport') as HTMLElement;
+      if (viewport) {
+        viewportRef.current = viewport;
+
+        // Track user scroll position (mobile only)
+        if (isMobile) {
+          const handleScroll = () => {
+            wasAtBottomRef.current = isScrolledToBottom(viewport);
+          };
+          viewport.addEventListener('scroll', handleScroll, { passive: true });
+
+          scrollCleanupRef.current = () => {
+            viewport.removeEventListener('scroll', handleScroll);
+          };
+        }
+      }
+
       fitAddon.fit();
       connect();
     });
@@ -295,9 +330,33 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
     if (isMobile && window.visualViewport) {
       vpHandler = () => {
         const el = containerRef.current;
-        if (el && el.offsetWidth > 0 && el.offsetHeight > 0) {
-          fitAddon.fit();
-        }
+        const viewport = viewportRef.current;
+        if (!el || el.offsetWidth <= 0 || el.offsetHeight <= 0) return;
+
+        // Get cursor position BEFORE resize (dimensions change after fit)
+        const term = termRef.current;
+        const buffer = term?.buffer.active;
+        const cursorY = buffer?.cursorY ?? 0;
+        const viewportY = buffer?.viewportY ?? 0;
+        const rows = term?.rows ?? 24;
+
+        // Check if cursor was visible before resize
+        const cursorWasVisible = cursorY >= viewportY && cursorY < viewportY + rows;
+
+        // Resize terminal dimensions
+        fitAddon.fit();
+
+        // Smart scroll logic after resize
+        requestAnimationFrame(() => {
+          if (!viewport) return;
+
+          // Auto-scroll if: (1) user was at bottom OR (2) cursor was visible
+          if (wasAtBottomRef.current || cursorWasVisible) {
+            scrollTerminalToBottom(true); // Instant scroll
+            wasAtBottomRef.current = true; // Reset to bottom state
+          }
+          // Otherwise: maintain scroll position (do nothing)
+        });
       };
       window.visualViewport.addEventListener('resize', vpHandler);
     }
@@ -366,6 +425,7 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
       if (vpHandler && window.visualViewport) {
         window.visualViewport.removeEventListener('resize', vpHandler);
       }
+      scrollCleanupRef.current?.(); // Clean up scroll listener
       pinchCleanup?.();
       resizeObserver.disconnect();
       onData.dispose();
