@@ -49,13 +49,16 @@ export function setupWakeLockEffect(refs: WakeLockRefs, streaming: boolean): () 
   };
 
   if (streaming) {
+    // Fire-and-forget: acquire is best-effort; failures are silently caught inside
     acquireWakeLock(refs);
     document.addEventListener('visibilitychange', onVisibilityChange);
   } else {
+    // Fire-and-forget: release is best-effort; the sentinel ref is cleared synchronously inside
     releaseWakeLock(refs);
   }
 
   return () => {
+    // Fire-and-forget: cleanup release — ref is cleared synchronously, async release is best-effort
     releaseWakeLock(refs);
     document.removeEventListener('visibilitychange', onVisibilityChange);
   };
