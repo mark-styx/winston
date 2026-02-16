@@ -24,22 +24,32 @@ function createMockSentinel(): WakeLockSentinel {
   };
 }
 
-function mockWakeLockAPI(requestFn: () => Promise<WakeLockSentinel>) {
+function installMockWakeLock(requestFn: ReturnType<typeof vi.fn>) {
   Object.defineProperty(navigator, 'wakeLock', {
-    value: { request: vi.fn(requestFn) },
+    value: { request: requestFn },
     writable: true,
     configurable: true,
   });
 }
 
 describe('Wake Lock utilities', () => {
+  let refs: WakeLockRefs;
+  let requestFn: ReturnType<typeof vi.fn>;
+  let sentinel: WakeLockSentinel;
+  let cleanup: (() => void) | null;
   let originalWakeLock: unknown;
 
   beforeEach(() => {
     originalWakeLock = (navigator as Record<string, unknown>).wakeLock;
+    refs = { sentinel: null };
+    sentinel = createMockSentinel();
+    requestFn = vi.fn().mockResolvedValue(sentinel);
+    installMockWakeLock(requestFn);
+    cleanup = null;
   });
 
   afterEach(() => {
+    cleanup?.();
     if (originalWakeLock !== undefined) {
       Object.defineProperty(navigator, 'wakeLock', {
         value: originalWakeLock,
@@ -47,105 +57,102 @@ describe('Wake Lock utilities', () => {
         configurable: true,
       });
     } else {
-      // Remove the property if it didn't exist originally
       delete (navigator as Record<string, unknown>).wakeLock;
     }
   });
 
   describe('acquireWakeLock', () => {
-    it('calls navigator.wakeLock.request("screen")', async () => {
-      const sentinel = createMockSentinel();
-      mockWakeLockAPI(async () => sentinel);
-
-      const refs: WakeLockRefs = { sentinel: null };
+    it('calls navigator.wakeLock.request("screen") and stores sentinel', async () => {
       await acquireWakeLock(refs);
 
-      expect(navigator.wakeLock.request).toHaveBeenCalledWith('screen');
+      expect(requestFn).toHaveBeenCalledWith('screen');
       expect(refs.sentinel).toBe(sentinel);
     });
 
-    it('does not throw if request fails (e.g. low battery)', async () => {
-      mockWakeLockAPI(async () => {
-        throw new Error('Low battery');
-      });
+    it('does not throw when request fails (e.g. low battery)', async () => {
+      requestFn.mockRejectedValueOnce(new Error('Low battery'));
 
-      const refs: WakeLockRefs = { sentinel: null };
-      await expect(acquireWakeLock(refs)).resolves.toBeUndefined();
+      await acquireWakeLock(refs);
+
       expect(refs.sentinel).toBeNull();
     });
   });
 
   describe('releaseWakeLock', () => {
     it('calls release() on the sentinel and clears the ref', async () => {
-      const sentinel = createMockSentinel();
-      const refs: WakeLockRefs = { sentinel };
+      await acquireWakeLock(refs);
+      expect(refs.sentinel).toBe(sentinel);
 
       await releaseWakeLock(refs);
 
-      expect(sentinel.release).toHaveBeenCalled();
+      expect(sentinel.release).toHaveBeenCalledTimes(1);
       expect(refs.sentinel).toBeNull();
     });
 
     it('is a no-op when sentinel is null', async () => {
-      const refs: WakeLockRefs = { sentinel: null };
-      await expect(releaseWakeLock(refs)).resolves.toBeUndefined();
+      expect(refs.sentinel).toBeNull();
+      await releaseWakeLock(refs); // should not throw
+      expect(refs.sentinel).toBeNull();
     });
 
-    it('does not throw if release() fails (already released)', async () => {
-      const sentinel = createMockSentinel();
-      (sentinel.release as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('Already released'));
-      const refs: WakeLockRefs = { sentinel };
+    it('clears sentinel ref even when release() rejects', async () => {
+      await acquireWakeLock(refs);
+      (sentinel.release as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('Already released'));
 
-      await expect(releaseWakeLock(refs)).resolves.toBeUndefined();
+      await releaseWakeLock(refs);
+
       expect(refs.sentinel).toBeNull();
+      expect(sentinel.release).toHaveBeenCalledTimes(1);
     });
   });
 
   describe('setupWakeLockEffect', () => {
     it('acquires wake lock when streaming is true', async () => {
-      const sentinel = createMockSentinel();
-      mockWakeLockAPI(async () => sentinel);
+      cleanup = setupWakeLockEffect(refs, true);
 
-      const refs: WakeLockRefs = { sentinel: null };
-      const cleanup = setupWakeLockEffect(refs, true);
+      await vi.waitFor(() => expect(requestFn).toHaveBeenCalledTimes(1));
+      expect(requestFn).toHaveBeenCalledWith('screen');
+      expect(refs.sentinel).toBe(sentinel);
+    });
 
-      // acquireWakeLock is async (fire-and-forget), flush microtasks
+    it('does NOT acquire wake lock when streaming is false', () => {
+      cleanup = setupWakeLockEffect(refs, false);
+
+      expect(requestFn).not.toHaveBeenCalled();
+      expect(refs.sentinel).toBeNull();
+    });
+
+    it('releases wake lock when transitioning from streaming to not streaming', async () => {
+      // Start streaming
+      cleanup = setupWakeLockEffect(refs, true);
+      await vi.waitFor(() => expect(refs.sentinel).toBe(sentinel));
+
+      // Simulate useEffect cleanup + re-run with streaming=false
+      cleanup();
+      expect(sentinel.release).toHaveBeenCalledTimes(1);
+
+      cleanup = setupWakeLockEffect(refs, false);
+      expect(refs.sentinel).toBeNull();
+    });
+
+    it('releases wake lock on effect cleanup (component unmount)', async () => {
+      cleanup = setupWakeLockEffect(refs, true);
       await vi.waitFor(() => expect(refs.sentinel).toBe(sentinel));
 
       cleanup();
+      cleanup = null;
+
+      expect(sentinel.release).toHaveBeenCalledTimes(1);
+      expect(refs.sentinel).toBeNull();
     });
 
-    it('releases wake lock when streaming is false', async () => {
-      const sentinel = createMockSentinel();
-      const refs: WakeLockRefs = { sentinel };
+    it('re-acquires wake lock on visibilitychange to visible while streaming', async () => {
+      cleanup = setupWakeLockEffect(refs, true);
+      await vi.waitFor(() => expect(requestFn).toHaveBeenCalledTimes(1));
 
-      // No need for wakeLock API mock since we're releasing, not acquiring
-      const cleanup = setupWakeLockEffect(refs, false);
-
-      await vi.waitFor(() => expect(refs.sentinel).toBeNull());
-      expect(sentinel.release).toHaveBeenCalled();
-
-      cleanup();
-    });
-
-    it('re-acquires wake lock on visibilitychange when streaming', async () => {
-      const sentinel1 = createMockSentinel();
       const sentinel2 = createMockSentinel();
-      let callCount = 0;
-      mockWakeLockAPI(async () => {
-        callCount++;
-        return callCount === 1 ? sentinel1 : sentinel2;
-      });
+      requestFn.mockResolvedValueOnce(sentinel2);
 
-      const refs: WakeLockRefs = { sentinel: null };
-      const cleanup = setupWakeLockEffect(refs, true);
-
-      // Wait for initial acquisition
-      await vi.waitFor(() => expect(refs.sentinel).toBe(sentinel1));
-      expect(callCount).toBe(1);
-
-      // Simulate iOS releasing the lock when page goes to background,
-      // then user returns to the app
       Object.defineProperty(document, 'visibilityState', {
         value: 'visible',
         writable: true,
@@ -153,27 +160,33 @@ describe('Wake Lock utilities', () => {
       });
       document.dispatchEvent(new Event('visibilitychange'));
 
-      // Should re-acquire
-      await vi.waitFor(() => expect(callCount).toBe(2));
+      await vi.waitFor(() => expect(requestFn).toHaveBeenCalledTimes(2));
       expect(refs.sentinel).toBe(sentinel2);
-
-      cleanup();
     });
 
-    it('does NOT re-acquire on visibilitychange when hidden', async () => {
-      const sentinel = createMockSentinel();
-      let callCount = 0;
-      mockWakeLockAPI(async () => {
-        callCount++;
-        return sentinel;
+    it('does NOT re-acquire on visibilitychange when not streaming', async () => {
+      cleanup = setupWakeLockEffect(refs, true);
+      await vi.waitFor(() => expect(requestFn).toHaveBeenCalledTimes(1));
+
+      // Stop streaming
+      cleanup();
+      cleanup = setupWakeLockEffect(refs, false);
+
+      Object.defineProperty(document, 'visibilityState', {
+        value: 'visible',
+        writable: true,
+        configurable: true,
       });
+      document.dispatchEvent(new Event('visibilitychange'));
 
-      const refs: WakeLockRefs = { sentinel: null };
-      const cleanup = setupWakeLockEffect(refs, true);
+      // Still only 1 call from the initial streaming start
+      expect(requestFn).toHaveBeenCalledTimes(1);
+    });
 
-      await vi.waitFor(() => expect(callCount).toBe(1));
+    it('does NOT re-acquire on visibilitychange to hidden', async () => {
+      cleanup = setupWakeLockEffect(refs, true);
+      await vi.waitFor(() => expect(requestFn).toHaveBeenCalledTimes(1));
 
-      // Page goes hidden — should NOT try to acquire
       Object.defineProperty(document, 'visibilityState', {
         value: 'hidden',
         writable: true,
@@ -183,40 +196,20 @@ describe('Wake Lock utilities', () => {
 
       // Small delay to ensure no async acquisition happens
       await new Promise((r) => setTimeout(r, 50));
-      expect(callCount).toBe(1);
-
-      cleanup();
+      expect(requestFn).toHaveBeenCalledTimes(1);
     });
 
     it('removes visibilitychange listener on cleanup', async () => {
-      const sentinel = createMockSentinel();
-      mockWakeLockAPI(async () => sentinel);
+      const removeSpy = vi.spyOn(document, 'removeEventListener');
 
-      const refs: WakeLockRefs = { sentinel: null };
-      const removeListenerSpy = vi.spyOn(document, 'removeEventListener');
-      const cleanup = setupWakeLockEffect(refs, true);
-
-      await vi.waitFor(() => expect(refs.sentinel).toBe(sentinel));
+      cleanup = setupWakeLockEffect(refs, true);
+      await vi.waitFor(() => expect(requestFn).toHaveBeenCalledTimes(1));
 
       cleanup();
+      cleanup = null;
 
-      expect(removeListenerSpy.mock.calls.some(([event]) => event === 'visibilitychange')).toBe(true);
-      removeListenerSpy.mockRestore();
-    });
-
-    it('releases wake lock on cleanup even when streaming', async () => {
-      const sentinel = createMockSentinel();
-      mockWakeLockAPI(async () => sentinel);
-
-      const refs: WakeLockRefs = { sentinel: null };
-      const cleanup = setupWakeLockEffect(refs, true);
-
-      await vi.waitFor(() => expect(refs.sentinel).toBe(sentinel));
-
-      cleanup();
-
-      await vi.waitFor(() => expect(refs.sentinel).toBeNull());
-      expect(sentinel.release).toHaveBeenCalled();
+      expect(removeSpy).toHaveBeenCalledWith('visibilitychange', expect.any(Function));
+      removeSpy.mockRestore();
     });
   });
 });
