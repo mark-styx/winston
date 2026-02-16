@@ -20,8 +20,8 @@ describe('fetch timeout source verification', () => {
   const appSrc = readFileSync(resolve(srcDir, 'App.tsx'), 'utf-8');
   const chatSrc = readFileSync(resolve(srcDir, 'components/Chat.tsx'), 'utf-8');
 
-  // For each critical URL, find the fetch() call and verify it includes AbortSignal.timeout
-  // We match lines containing both fetch('/api/...') and AbortSignal.timeout
+  // For each critical URL, verify the fetch call includes AbortSignal.timeout.
+  // Uses a multi-line regex so the test survives code reformatting (e.g. line wrapping).
   const criticalUrls = [
     { file: 'App.tsx', src: appSrc, url: '/api/config' },
     { file: 'App.tsx', src: appSrc, url: '/api/git/status' },
@@ -32,10 +32,10 @@ describe('fetch timeout source verification', () => {
 
   for (const { file, src, url } of criticalUrls) {
     it(`${file}: fetch('${url}') uses AbortSignal.timeout`, () => {
-      // Find lines containing both the fetch URL and AbortSignal.timeout
-      const lines = src.split('\n');
-      const hasTimeout = lines.some((line) => line.includes(`'${url}'`) && line.includes('AbortSignal.timeout('));
-      expect(hasTimeout).toBe(true);
+      // Match fetch('url', ...AbortSignal.timeout...) allowing any whitespace/newlines
+      const escaped = url.replace(/\//g, '\\/');
+      const pattern = new RegExp(`fetch\\([^)]*'${escaped}'[\\s\\S]*?AbortSignal\\.timeout\\(`);
+      expect(pattern.test(src)).toBe(true);
     });
   }
 });

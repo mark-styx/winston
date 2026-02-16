@@ -1,5 +1,7 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, act, renderHook } from '@testing-library/react';
+import { render, screen, fireEvent, act, renderHook, cleanup } from '@testing-library/react';
 import { SwUpdateBanner } from './SwUpdateBanner';
 import { useSwUpdate } from '../hooks/useSwUpdate';
 
@@ -10,6 +12,8 @@ import { useSwUpdate } from '../hooks/useSwUpdate';
  */
 
 describe('SwUpdateBanner', () => {
+  afterEach(cleanup);
+
   it('renders banner text and reload button', () => {
     const onUpdate = vi.fn();
     render(<SwUpdateBanner onUpdate={onUpdate} />);
@@ -35,6 +39,7 @@ describe('useSwUpdate hook', () => {
   });
 
   afterEach(() => {
+    cleanup();
     vi.restoreAllMocks();
     Object.defineProperty(navigator, 'serviceWorker', {
       value: originalServiceWorker,
@@ -208,6 +213,7 @@ describe('SwUpdateBanner + useSwUpdate integration', () => {
   });
 
   afterEach(() => {
+    cleanup();
     vi.restoreAllMocks();
     Object.defineProperty(navigator, 'serviceWorker', {
       value: originalServiceWorker,

@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { acquireWakeLock, releaseWakeLock, setupWakeLockEffect } from './wakeLock';
 import type { WakeLockRefs } from './wakeLock';
