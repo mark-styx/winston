@@ -168,16 +168,9 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
         heartbeatOnMessage(heartbeatRef.current);
         const data = event.data as string;
 
-        // Heartbeat pong — only attempt JSON.parse on short '{'-prefixed messages
-        // to avoid parsing overhead on high-volume terminal output
-        if (data.length < 64 && data.charCodeAt(0) === 123) {
-          try {
-            const parsed = JSON.parse(data);
-            if (parsed.type === 'pong') return;
-          } catch {
-            // Not valid JSON — fall through to normal terminal output
-          }
-        }
+        // Heartbeat pong — exact string match avoids JSON.parse overhead
+        // on high-volume terminal output
+        if (data === '{"type":"pong"}') return;
 
         // Detect server-sent exit message
         if (data.includes('[Process exited with code')) {
