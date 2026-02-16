@@ -145,7 +145,7 @@ function FileCompareOverlay({
   );
 }
 
-function SwUpdateBanner({ onUpdate }: { onUpdate: () => void }) {
+export function SwUpdateBanner({ onUpdate }: { onUpdate: () => void }) {
   return (
     <div className="sw-update-banner">
       <span>A new version is available.</span>
@@ -505,7 +505,7 @@ function AppInner() {
     window.addEventListener('sw-update-waiting', handler);
     return () => {
       window.removeEventListener('sw-update-waiting', handler);
-      if (controllerChangeHandler.current && 'serviceWorker' in navigator) {
+      if (controllerChangeHandler.current && navigator.serviceWorker) {
         navigator.serviceWorker.removeEventListener('controllerchange', controllerChangeHandler.current);
         controllerChangeHandler.current = null;
       }

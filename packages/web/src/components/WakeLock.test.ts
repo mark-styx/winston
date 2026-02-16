@@ -74,20 +74,30 @@ describe('Screen Wake Lock', () => {
   });
 
   describe('releaseWakeLock', () => {
-    it('calls release() on sentinel and clears it', async () => {
+    it('awaits release() on sentinel and clears it', async () => {
       await acquireWakeLock(refs);
       expect(refs.sentinel).toBe(sentinel);
 
-      releaseWakeLock(refs);
+      await releaseWakeLock(refs);
 
       expect(sentinel.release).toHaveBeenCalledTimes(1);
       expect(refs.sentinel).toBeNull();
     });
 
-    it('is a no-op when no sentinel exists', () => {
+    it('is a no-op when no sentinel exists', async () => {
       expect(refs.sentinel).toBeNull();
-      releaseWakeLock(refs); // should not throw
+      await releaseWakeLock(refs); // should not throw
       expect(refs.sentinel).toBeNull();
+    });
+
+    it('clears sentinel ref even when release() rejects', async () => {
+      await acquireWakeLock(refs);
+      sentinel.release.mockRejectedValueOnce(new Error('Already released'));
+
+      await releaseWakeLock(refs);
+
+      expect(refs.sentinel).toBeNull();
+      expect(sentinel.release).toHaveBeenCalledTimes(1);
     });
   });
 

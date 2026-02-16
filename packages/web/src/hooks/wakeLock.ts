@@ -20,9 +20,17 @@ export async function acquireWakeLock(refs: WakeLockRefs): Promise<void> {
 }
 
 /** Release the current wake lock, if any. */
-export function releaseWakeLock(refs: WakeLockRefs): void {
-  refs.sentinel?.release();
-  refs.sentinel = null;
+export async function releaseWakeLock(refs: WakeLockRefs): Promise<void> {
+  if (refs.sentinel) {
+    const s = refs.sentinel;
+    refs.sentinel = null;
+    try {
+      await s.release();
+    } catch {
+      // Release can fail if the lock was already released (e.g. by the browser
+      // when the page went to background on iOS). Safe to ignore.
+    }
+  }
 }
 
 /**
