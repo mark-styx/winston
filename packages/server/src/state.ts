@@ -7,6 +7,7 @@ import { archiveChat } from './chat/archive.js';
 
 export interface ProjectState {
   projectDir: string;
+  stateVersion: number; // Incremented on every save for version tracking
   chatMessages: ChatMessage[];
   chatItems: unknown[];
   agentMode: boolean;
@@ -57,6 +58,7 @@ function getStatePath(projectDir: string): string {
 function defaultState(projectDir: string): ProjectState {
   return {
     projectDir,
+    stateVersion: 0,
     chatMessages: [],
     chatItems: [],
     agentMode: false,
@@ -141,6 +143,9 @@ export async function saveState(
   }
 
   const merged = { ...existing, ...partial, projectDir };
+
+  // Increment state version for change tracking
+  merged.stateVersion = (merged.stateVersion || 0) + 1;
 
   // Auto-archive and cap history when config is provided
   if (config) {

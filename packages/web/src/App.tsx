@@ -226,13 +226,21 @@ function AppInner() {
   const syncTimer = useRef<ReturnType<typeof setTimeout>>();
 
   // Debounced UI state sync — sends changes through chat WS to other devices
-  const syncUiState = useCallback((updates: Record<string, unknown>) => {
-    if (isRemoteUpdate.current) return; // don't echo back remote changes
-    clearTimeout(syncTimer.current);
-    syncTimer.current = setTimeout(() => {
-      sendUiSyncRef.current?.(updates);
-    }, 300);
-  }, []);
+  // Dynamic debounce based on event type for optimal cross-device UX
+  const syncUiState = useCallback(
+    (updates: Record<string, unknown>, priority: 'instant' | 'fast' | 'normal' | 'slow' = 'normal') => {
+      if (isRemoteUpdate.current) return; // don't echo back remote changes
+      clearTimeout(syncTimer.current);
+
+      const delays = { instant: 0, fast: 100, normal: 300, slow: 1000 };
+      const delay = delays[priority];
+
+      syncTimer.current = setTimeout(() => {
+        sendUiSyncRef.current?.(updates);
+      }, delay);
+    },
+    [],
+  );
 
   // Handle incoming UI sync from another device
   const handleUiSync = useCallback((data: Record<string, unknown>) => {
@@ -403,22 +411,22 @@ function AppInner() {
 
   // Sync UI state to other devices on change
   useEffect(() => {
-    syncUiState({ sidebarTab });
+    syncUiState({ sidebarTab }, 'instant'); // Tab switches - instant
   }, [sidebarTab, syncUiState]);
   useEffect(() => {
-    syncUiState({ activeTab });
+    syncUiState({ activeTab }, 'instant'); // Tab switches - instant
   }, [activeTab, syncUiState]);
   useEffect(() => {
-    syncUiState({ theme });
+    syncUiState({ theme }, 'instant'); // Theme changes - instant
   }, [theme, syncUiState]);
   useEffect(() => {
-    syncUiState({ activeTerminalTab });
+    syncUiState({ activeTerminalTab }, 'instant'); // Terminal tab switches - instant
   }, [activeTerminalTab, syncUiState]);
   useEffect(() => {
-    syncUiState({ openFiles });
+    syncUiState({ openFiles }, 'slow'); // Large arrays - slow (1s debounce)
   }, [openFiles, syncUiState]);
   useEffect(() => {
-    syncUiState({ presenceFile: selectedFile });
+    syncUiState({ presenceFile: selectedFile }, 'fast'); // File selection - fast
   }, [selectedFile, syncUiState]);
 
   // Persist font size
@@ -554,7 +562,7 @@ function AppInner() {
       setOpenFiles((prev) => (prev.includes(path) ? prev : [...prev, path]));
       setRecentFiles((prev) => [path, ...prev.filter((f) => f !== path)].slice(0, 15));
       if (isMobile) setActiveTab('editor');
-      syncUiState({ selectedFile: path });
+      syncUiState({ selectedFile: path }, 'fast'); // File selection - fast
       fetch('/api/state', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },

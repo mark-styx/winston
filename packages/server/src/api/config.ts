@@ -6,6 +6,8 @@ import type { FastifyInstance } from 'fastify';
 import { type WinstonConfig, saveConfig } from '../config.js';
 import { getCLIAgentIds, getCLIAgentConfig } from '../llm/cli.js';
 import { loadState, saveState, listRecentProjects, removeProject } from '../state.js';
+import { exportToJSON, exportToMarkdown, validateImportJSON } from '../chat/export.js';
+import type { ChatMessage } from '../llm/provider.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -158,5 +160,59 @@ export function registerConfigApi(app: FastifyInstance, config: WinstonConfig) {
     if (!directory) return { success: false, error: 'Missing directory' };
     const ok = removeProject(directory);
     return { success: ok };
+  });
+
+  // Chat export endpoint
+  app.get<{ Params: { format: string } }>('/api/chat/export/:format', async (req, reply) => {
+    const { format } = req.params;
+    const state = loadState(config.project.directory);
+    const agentName = state.selectedAgent || 'AI';
+
+    if (format === 'json') {
+      const data = exportToJSON(state, agentName);
+      const filename = `winston-chat-${Date.now()}.json`;
+      return { success: true, data, filename };
+    } else if (format === 'markdown') {
+      const data = exportToMarkdown(state, agentName);
+      const filename = `winston-chat-${Date.now()}.md`;
+      return { success: true, data, filename };
+    }
+
+    return reply.status(400).send({ success: false, error: 'Invalid format. Use json or markdown.' });
+  });
+
+  // Chat import endpoint
+  app.post<{ Body: { data: unknown; mergeStrategy: string } }>('/api/chat/import', async (req, reply) => {
+    const { data, mergeStrategy } = req.body;
+
+    // Validate imported data
+    const validation = validateImportJSON(data);
+    if (!validation.valid) {
+      return reply.status(400).send({ success: false, error: validation.error });
+    }
+
+    const importedChat = data as { messages: ChatMessage[]; artifacts?: unknown[] };
+    const state = loadState(config.project.directory);
+
+    // Apply merge strategy
+    if (mergeStrategy === 'replace') {
+      state.chatMessages = importedChat.messages;
+      state.chatItems = importedChat.artifacts || [];
+    } else if (mergeStrategy === 'append') {
+      state.chatMessages.push(...importedChat.messages);
+      if (importedChat.artifacts) {
+        state.chatItems.push(...importedChat.artifacts);
+      }
+    } else if (mergeStrategy === 'prepend') {
+      state.chatMessages.unshift(...importedChat.messages);
+      if (importedChat.artifacts) {
+        state.chatItems.unshift(...importedChat.artifacts);
+      }
+    } else {
+      return reply.status(400).send({ success: false, error: 'Invalid merge strategy' });
+    }
+
+    await saveState(config.project.directory, state, config);
+    return { success: true, imported: importedChat.messages.length };
   });
 }
