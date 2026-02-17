@@ -195,82 +195,10 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
     let disposed = false;
     let receivedData = false;
 
-    // Snapshot restore: if we have a canvas screenshot from the previous page
-    // load, display it as an image overlay so the terminal appears populated
-    // before the WebSocket reconnects. serializeAddon.serialize() returns empty
-    // for tmux-backed terminals (alternate buffer issue), so we capture the
-    // actual rendered pixels instead.
-    const snapshotKey = `winston-term-snapshot-${sessionId}`;
-    const snapshot = sessionStorage.getItem(snapshotKey);
-    let restoredFromSnapshot = false;
-    let screenshotEl: HTMLImageElement | null = null;
-
-    if (snapshot && snapshot.startsWith('data:image/')) {
-      sessionStorage.removeItem(snapshotKey);
-      restoredFromSnapshot = true;
-
-      // Remove the CSS-level opacity override once no snapshots remain.
-      let hasMore = false;
-      for (let i = 0; i < sessionStorage.length; i++) {
-        if ((sessionStorage.key(i) || '').indexOf('winston-term-snapshot-') === 0) {
-          hasMore = true;
-          break;
-        }
-      }
-      if (!hasMore) {
-        document.documentElement.classList.remove('has-term-snapshot');
-      }
-
-      // Insert screenshot as an image overlay on top of the xterm canvas.
-      // The .xterm element (position:relative) is our positioning context.
-      const xtermEl = containerRef.current?.querySelector('.xterm');
-      if (xtermEl && snapshot) {
-        screenshotEl = document.createElement('img');
-        screenshotEl.src = snapshot;
-        screenshotEl.style.cssText =
-          'position:absolute;top:0;left:0;width:100%;height:100%;z-index:5;pointer-events:none;';
-        xtermEl.appendChild(screenshotEl);
-      }
-    }
-
-    // Save terminal canvas screenshot to sessionStorage on page unload so the
-    // next page load can display it instantly as a visual placeholder.
-    const handleBeforeUnload = () => {
-      try {
-        const screenEl = containerRef.current?.querySelector('.xterm-screen');
-        if (!screenEl) return;
-        const canvases = Array.from(screenEl.querySelectorAll('canvas'));
-        if (canvases.length === 0) return;
-
-        // Composite all xterm canvas layers into one image
-        const first = canvases[0]!;
-        const composite = document.createElement('canvas');
-        composite.width = first.width;
-        composite.height = first.height;
-        const ctx = composite.getContext('2d');
-        if (!ctx) return;
-
-        for (const c of canvases) {
-          ctx.drawImage(c, 0, 0);
-        }
-
-        sessionStorage.setItem(snapshotKey, composite.toDataURL('image/png'));
-      } catch {
-        // Canvas capture can fail if terminal is in a bad state — ignore
-      }
-    };
-    window.addEventListener('beforeunload', handleBeforeUnload);
-
-    // Smooth reveal: hide terminal during initial data burst (scrollback + tmux redraw),
-    // then fade in once data settles. Prevents the flash of colorless scrollback
-    // followed by tmux's screen redraw.
-    // When restored from snapshot, skip the fade — terminal already has content.
-    let revealed = restoredFromSnapshot;
-    if (restoredFromSnapshot) {
-      containerRef.current?.classList.add('terminal-ready');
-    } else {
-      containerRef.current?.classList.remove('terminal-ready');
-    }
+    // Smooth reveal: hide terminal during initial data burst, then fade in
+    // once data settles. Prevents flash during xterm initialization.
+    containerRef.current?.classList.remove('terminal-ready');
+    let revealed = false;
     let revealTimer: ReturnType<typeof setTimeout>;
     let revealDeadline = 0;
 
@@ -279,15 +207,6 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
       revealed = true;
       clearTimeout(revealTimer);
       containerRef.current?.classList.add('terminal-ready');
-      // Fade out screenshot overlay once real terminal content is visible
-      if (screenshotEl) {
-        screenshotEl.style.transition = 'opacity 80ms ease-out';
-        screenshotEl.style.opacity = '0';
-        setTimeout(() => {
-          screenshotEl?.remove();
-          screenshotEl = null;
-        }, 80);
-      }
     }
 
     function scheduleReveal() {
@@ -636,8 +555,6 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
       clearTimeout(revealTimer);
       clearTimeout(reconnectTimerRef.current);
       stopHeartbeat(heartbeatRef.current);
-      screenshotEl?.remove();
-      window.removeEventListener('beforeunload', handleBeforeUnload);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('online', onOnline);

@@ -62,9 +62,9 @@ export async function createServer(config: WinstonConfig) {
     return reply.sendFile('index.html');
   });
 
-  // Graceful shutdown — detach bridge PTYs, tmux sessions survive independently
+  // Graceful shutdown — kill bridges + headless instances, tmux sessions survive
   const shutdown = async () => {
-    ptyManager.detachAllBridges();
+    ptyManager.shutdownAll();
     await app.close();
   };
 

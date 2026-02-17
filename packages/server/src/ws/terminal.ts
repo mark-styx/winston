@@ -9,35 +9,15 @@ export function registerTerminalWs(app: FastifyInstance, ptyManager: PtyManager)
     const cols = parseInt(url.searchParams.get('cols') || '80', 10);
     const rows = parseInt(url.searchParams.get('rows') || '24', 10);
 
-    let bridgeId: string | null = null;
-
     try {
       // Step 1: Ensure tmux session exists (idempotent)
       ptyManager.ensureSession(sessionId, cols, rows);
 
-      // Step 2: Attach a bridge PTY and capture scrollback
-      const result = ptyManager.attachBridge(sessionId, cols, rows);
-      bridgeId = result.bridgeId;
+      // Step 2: Connect WS to VTE (creates bridge + headless if needed,
+      // serializes buffer and sends to client for instant restore)
+      ptyManager.connectWs(sessionId, socket, cols, rows);
 
-      // Step 3: Send captured scrollback to client (history from before this connection)
-      if (result.scrollback) {
-        socket.send(result.scrollback);
-      }
-
-      // Step 4: Wire bridge PTY output → WebSocket
-      result.bridge.onData((data: string) => {
-        if (socket.readyState === 1) socket.send(data);
-      });
-
-      // Step 5: Handle bridge PTY exit (shell exited inside tmux)
-      result.bridge.onExit(({ exitCode }) => {
-        if (socket.readyState === 1) {
-          socket.send(`\r\n\x1b[33m[Process exited with code ${exitCode}]\x1b[0m\r\n`);
-          socket.close();
-        }
-      });
-
-      // Step 6: Wire WebSocket input → bridge PTY
+      // Step 3: Wire WebSocket input → bridge PTY
       socket.on('message', (message: Buffer | string) => {
         const data = message.toString();
 
@@ -46,14 +26,6 @@ export function registerTerminalWs(app: FastifyInstance, ptyManager: PtyManager)
           const parsed = JSON.parse(data);
           if (parsed.type === 'resize' && parsed.cols && parsed.rows) {
             ptyManager.resize(sessionId, parsed.cols, parsed.rows);
-            // Also resize the bridge PTY so tmux sees the new size
-            if (bridgeId) {
-              try {
-                result.bridge.resize(parsed.cols, parsed.rows);
-              } catch {
-                // Bridge may be dead
-              }
-            }
             return;
           }
           if (handlePing(parsed, socket)) return;
@@ -61,7 +33,7 @@ export function registerTerminalWs(app: FastifyInstance, ptyManager: PtyManager)
           // Not JSON, treat as regular input
         }
 
-        result.bridge.write(data);
+        ptyManager.writeToSession(sessionId, data);
       });
     } catch (err: unknown) {
       req.log.error(err, 'Failed to attach to tmux session');
@@ -71,11 +43,9 @@ export function registerTerminalWs(app: FastifyInstance, ptyManager: PtyManager)
       return;
     }
 
-    // Step 7: On WS close — kill bridge PTY, tmux session survives
+    // Step 4: On WS close — disconnect WS, bridge + headless survive
     socket.on('close', () => {
-      if (bridgeId) {
-        ptyManager.detachBridge(bridgeId);
-      }
+      ptyManager.disconnectWs(sessionId);
     });
   });
 }

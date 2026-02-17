@@ -573,13 +573,6 @@ button, a, [role="button"], select,
   opacity: 1;
 }
 
-/* When a snapshot exists, skip the opacity:0 default from the very first CSS paint.
-   The inline <head> script adds this class synchronously, before this stylesheet loads. */
-html.has-term-snapshot .terminal-container {
-  opacity: 1;
-  transition: none;
-}
-
 .terminal-container .xterm {
   height: 100%;
 }

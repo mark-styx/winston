@@ -40,18 +40,6 @@
         var s = document.createElement('style');
         s.textContent = 'html,body,#root{background:' + bg + '}';
         document.head.appendChild(s);
-
-        // If a terminal snapshot exists from a previous page load, mark <html>
-        // so CSS can start .terminal-container at opacity:1 from the very first
-        // paint — before React mounts and useEffect runs.
-        try {
-          for (var i = 0; i < sessionStorage.length; i++) {
-            if ((sessionStorage.key(i) || '').indexOf('winston-term-snapshot-') === 0) {
-              document.documentElement.classList.add('has-term-snapshot');
-              break;
-            }
-          }
-        } catch(e) {}
       })();
     </script>
   </head>

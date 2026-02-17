@@ -2,6 +2,9 @@ import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import pty from 'node-pty';
 import type { IPty } from 'node-pty';
+import { Terminal } from '@xterm/headless';
+import { SerializeAddon } from '@xterm/addon-serialize';
+import type { WebSocket } from 'ws';
 import type { WinstonConfig } from '../config.js';
 
 /** Hash a project directory into an 8-char hex prefix for tmux session naming. */
@@ -14,18 +17,22 @@ function tmuxName(projectDir: string, sessionId: string): string {
   return `w_${projectHash(projectDir)}_${sessionId}`;
 }
 
-export interface BridgePty {
-  pty: IPty;
-  sessionId: string;
+/** Persistent virtual terminal emulator state for a session. */
+interface VTEState {
+  bridge: IPty;
+  headless: Terminal;
+  serializeAddon: SerializeAddon;
+  ws: WebSocket | null;
+  cols: number;
+  rows: number;
 }
 
 export class PtyManager {
   private config: WinstonConfig;
-  /** Active bridge PTYs keyed by a unique bridge ID (one per WS connection). */
-  private bridges = new Map<string, BridgePty>();
+  /** Persistent VTE state per session (bridge + headless xterm + WS ref). */
+  private vtes = new Map<string, VTEState>();
   /** Tab name overrides (UI-only). */
   private tabNames = new Map<string, string>();
-  private nextBridgeId = 1;
 
   constructor(config: WinstonConfig) {
     this.config = config;
@@ -89,65 +96,55 @@ export class PtyManager {
   }
 
   /**
-   * Spawn a bridge PTY that attaches to the tmux session.
-   * Returns the bridge ID, IPty, and captured scrollback.
+   * Connect a WebSocket to a session's VTE. If no VTE exists yet
+   * (first connect, or server restarted), creates bridge + headless xterm.
+   * Serializes the headless buffer and sends it to the client for instant restore.
    */
-  attachBridge(
-    sessionId: string,
-    cols: number,
-    rows: number,
-    opts?: { projectDir?: string },
-  ): { bridgeId: string; bridge: IPty; scrollback: string } {
+  connectWs(sessionId: string, ws: WebSocket, cols: number, rows: number, opts?: { projectDir?: string }): void {
     const projectDir = opts?.projectDir || this.config.project.directory;
-    const name = tmuxName(projectDir, sessionId);
+    let vte = this.vtes.get(sessionId);
 
-    // Detach any stale bridges for this session (e.g., old WS close not yet processed)
-    for (const [id, entry] of this.bridges) {
-      if (entry.sessionId === sessionId) {
-        this.detachBridge(id);
+    if (vte) {
+      // VTE exists — resize if needed, then wire up the new WS
+      if (vte.cols !== cols || vte.rows !== rows) {
+        this.resize(sessionId, cols, rows, { projectDir });
       }
+    } else {
+      // No VTE — create bridge + headless xterm
+      vte = this.initVTE(sessionId, cols, rows, { projectDir });
     }
 
-    // Capture existing scrollback before attaching
-    const scrollback = this.captureScrollback(sessionId, 1000, {
-      projectDir,
-    });
-
-    // Resize the tmux window to match the client before attaching
+    // Serialize the headless buffer and send to client for instant restore
     try {
-      execFileSync('tmux', ['resize-window', '-t', name, '-x', String(cols), '-y', String(rows)], { timeout: 5000 });
+      const serialized = vte.serializeAddon.serialize();
+      if (serialized) {
+        ws.send(serialized);
+      }
     } catch {
-      // May fail if no window — non-fatal
+      // Serialization failed — client will see tmux redraw naturally
     }
 
-    // Spawn bridge PTY attached to tmux session
-    const bridge = pty.spawn('tmux', ['attach-session', '-t', name], {
-      name: 'xterm-256color',
-      cols,
-      rows,
-      env: {
-        ...globalThis.process.env,
-        TERM: 'xterm-256color',
-        COLORTERM: 'truecolor',
-      },
-    });
-
-    const bridgeId = `bridge-${this.nextBridgeId++}`;
-    this.bridges.set(bridgeId, { pty: bridge, sessionId });
-
-    return { bridgeId, bridge, scrollback };
+    // Replace the WS ref (only one active WS per session)
+    vte.ws = ws;
   }
 
-  /** Kill a bridge PTY. The tmux session survives. */
-  detachBridge(bridgeId: string): void {
-    const entry = this.bridges.get(bridgeId);
-    if (entry) {
-      try {
-        entry.pty.kill();
-      } catch {
-        // Already dead
-      }
-      this.bridges.delete(bridgeId);
+  /**
+   * Disconnect a WebSocket from a session. Bridge + headless keep running.
+   */
+  disconnectWs(sessionId: string): void {
+    const vte = this.vtes.get(sessionId);
+    if (vte) {
+      vte.ws = null;
+    }
+  }
+
+  /**
+   * Write input data to a session's bridge PTY.
+   */
+  writeToSession(sessionId: string, data: string): void {
+    const vte = this.vtes.get(sessionId);
+    if (vte) {
+      vte.bridge.write(data);
     }
   }
 
@@ -156,11 +153,17 @@ export class PtyManager {
     const projectDir = opts?.projectDir || this.config.project.directory;
     const name = tmuxName(projectDir, sessionId);
 
-    // Kill any bridges attached to this session
-    for (const [bridgeId, entry] of this.bridges) {
-      if (entry.sessionId === sessionId) {
-        this.detachBridge(bridgeId);
+    // Clean up VTE state
+    const vte = this.vtes.get(sessionId);
+    if (vte) {
+      vte.ws = null;
+      try {
+        vte.bridge.kill();
+      } catch {
+        // Already dead
       }
+      vte.headless.dispose();
+      this.vtes.delete(sessionId);
     }
 
     try {
@@ -220,7 +223,7 @@ export class PtyManager {
     return sessions;
   }
 
-  /** Resize a tmux session window. */
+  /** Resize a session: tmux window + bridge PTY + headless xterm. */
   resize(sessionId: string, cols: number, rows: number, opts?: { projectDir?: string }): void {
     const projectDir = opts?.projectDir || this.config.project.directory;
     const name = tmuxName(projectDir, sessionId);
@@ -229,13 +232,36 @@ export class PtyManager {
     } catch {
       // Session may not exist
     }
+
+    const vte = this.vtes.get(sessionId);
+    if (vte) {
+      try {
+        vte.bridge.resize(cols, rows);
+      } catch {
+        // Bridge may be dead
+      }
+      vte.headless.resize(cols, rows);
+      vte.cols = cols;
+      vte.rows = rows;
+    }
   }
 
   /**
    * Capture scrollback from a tmux session using capture-pane.
-   * Returns the text content.
+   * Uses headless xterm serialization when a VTE exists (more accurate),
+   * falls back to tmux capture-pane for sessions without a VTE
+   * (e.g., after server restart before first WS connect).
    */
   captureScrollback(sessionId: string, lines = 1000, opts?: { projectDir?: string }): string {
+    const vte = this.vtes.get(sessionId);
+    if (vte) {
+      try {
+        return vte.serializeAddon.serialize();
+      } catch {
+        // Fall through to tmux capture
+      }
+    }
+
     const projectDir = opts?.projectDir || this.config.project.directory;
     const name = tmuxName(projectDir, sessionId);
     try {
@@ -279,10 +305,17 @@ export class PtyManager {
     }
   }
 
-  /** Kill all bridge PTYs (for graceful shutdown). tmux sessions survive. */
-  detachAllBridges(): void {
-    for (const bridgeId of [...this.bridges.keys()]) {
-      this.detachBridge(bridgeId);
+  /** Kill all bridges, dispose all headless instances (for graceful shutdown). tmux sessions survive. */
+  shutdownAll(): void {
+    for (const [sessionId, vte] of this.vtes) {
+      vte.ws = null;
+      try {
+        vte.bridge.kill();
+      } catch {
+        // Already dead
+      }
+      vte.headless.dispose();
+      this.vtes.delete(sessionId);
     }
   }
 
@@ -292,5 +325,87 @@ export class PtyManager {
     for (const s of sessions) {
       this.destroySession(s.id);
     }
+  }
+
+  /**
+   * Create a persistent VTE: bridge PTY + headless xterm + serialize addon.
+   * Wires bridge output to headless (always) and WS (when connected).
+   * Seeds headless with tmux scrollback for server-restart recovery.
+   */
+  private initVTE(sessionId: string, cols: number, rows: number, opts: { projectDir?: string }): VTEState {
+    const projectDir = opts.projectDir || this.config.project.directory;
+    const name = tmuxName(projectDir, sessionId);
+
+    // Capture existing scrollback before attaching (for server restart recovery)
+    let scrollback = '';
+    try {
+      scrollback = execFileSync('tmux', ['capture-pane', '-t', name, '-p', '-e', '-S', '-1000'], {
+        encoding: 'utf-8',
+        timeout: 5000,
+      });
+    } catch {
+      // No scrollback available
+    }
+
+    // Resize tmux window to match client dimensions
+    try {
+      execFileSync('tmux', ['resize-window', '-t', name, '-x', String(cols), '-y', String(rows)], { timeout: 5000 });
+    } catch {
+      // May fail if no window — non-fatal
+    }
+
+    // Create headless xterm + serialize addon
+    const headless = new Terminal({ cols, rows, scrollback: 10000 });
+    const serializeAddon = new SerializeAddon();
+    headless.loadAddon(serializeAddon);
+
+    // Seed headless with captured scrollback (server restart recovery)
+    if (scrollback) {
+      headless.write(scrollback);
+    }
+
+    // Spawn bridge PTY attached to tmux session
+    const bridge = pty.spawn('tmux', ['attach-session', '-t', name], {
+      name: 'xterm-256color',
+      cols,
+      rows,
+      env: {
+        ...globalThis.process.env,
+        TERM: 'xterm-256color',
+        COLORTERM: 'truecolor',
+      },
+    });
+
+    const vte: VTEState = {
+      bridge,
+      headless,
+      serializeAddon,
+      ws: null,
+      cols,
+      rows,
+    };
+
+    this.vtes.set(sessionId, vte);
+
+    // Wire bridge output → headless (always) + WS (when connected)
+    bridge.onData((data: string) => {
+      headless.write(data);
+      if (vte.ws?.readyState === 1) {
+        vte.ws.send(data);
+      }
+    });
+
+    // Handle bridge exit (tmux detached or session killed)
+    bridge.onExit(({ exitCode }) => {
+      if (vte.ws?.readyState === 1) {
+        vte.ws.send(`\r\n\x1b[33m[Process exited with code ${exitCode}]\x1b[0m\r\n`);
+        vte.ws.close();
+      }
+      // Clean up VTE state — next connectWs will create a fresh one
+      vte.headless.dispose();
+      this.vtes.delete(sessionId);
+    });
+
+    return vte;
   }
 }
