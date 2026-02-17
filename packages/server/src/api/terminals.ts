@@ -4,10 +4,16 @@ import type { WinstonConfig } from '../config.js';
 import { saveState, loadState } from '../state.js';
 
 export function registerTerminalsApi(app: FastifyInstance, ptyManager: PtyManager, config: WinstonConfig) {
-  /** List active terminal sessions for the current project, with alive status. */
+  // Load persisted tab names on startup so discovered sessions get their names back
+  const projectDir = config.project.directory;
+  const initialState = loadState(projectDir);
+  if (initialState.terminalTabs?.length) {
+    ptyManager.loadTabNames(initialState.terminalTabs);
+  }
+
+  /** List terminal sessions — discovers surviving tmux sessions + merges tab names. */
   app.get('/api/terminals', async () => {
-    const projectDir = config.project.directory;
-    const sessions = ptyManager.listSessions(projectDir);
+    const sessions = ptyManager.discoverSessions(projectDir);
     return sessions.map((s) => ({
       id: s.id,
       name: s.name,
@@ -15,58 +21,53 @@ export function registerTerminalsApi(app: FastifyInstance, ptyManager: PtyManage
     }));
   });
 
-  /** Create a new terminal session for the current project. */
+  /** Create a new terminal session (tmux). */
   app.post<{ Body: { name?: string; id?: string } }>('/api/terminals', async (req) => {
-    const projectDir = config.project.directory;
     const id = req.body?.id || ptyManager.generateId();
-    const existing = ptyManager.listSessions(projectDir);
+    const existing = ptyManager.discoverSessions(projectDir);
     const name = req.body?.name || `Terminal ${existing.length + 1}`;
-    const session = ptyManager.create(id, 80, 24, { name, projectDir });
+    ptyManager.ensureSession(id, 80, 24, { name, projectDir });
 
     // Persist tab list
-    const allTabs = ptyManager.listSessions(projectDir).map((s) => ({ id: s.id, name: s.name }));
+    const allTabs = ptyManager.discoverSessions(projectDir).map((s) => ({ id: s.id, name: s.name }));
     await saveState(projectDir, { terminalTabs: allTabs }, config);
 
-    return { id: session.id, name: session.name, alive: true };
+    return { id, name, alive: true };
   });
 
   /** Rename a terminal session. */
   app.patch<{ Params: { id: string }; Body: { name: string } }>('/api/terminals/:id', async (req, reply) => {
-    const projectDir = config.project.directory;
-    const session = ptyManager.get(req.params.id);
-    if (!session) return reply.status(404).send({ error: 'not found' });
-    session.name = req.body.name;
-    const allTabs = ptyManager.listSessions(projectDir).map((s) => ({ id: s.id, name: s.name }));
+    if (!ptyManager.isAlive(req.params.id)) {
+      return reply.status(404).send({ error: 'not found' });
+    }
+    ptyManager.setTabName(req.params.id, req.body.name);
+    const allTabs = ptyManager.discoverSessions(projectDir).map((s) => ({ id: s.id, name: s.name }));
     await saveState(projectDir, { terminalTabs: allTabs }, config);
     return { success: true };
   });
 
-  /** Destroy a terminal session. */
+  /** Destroy a terminal session (kills tmux session). */
   app.delete<{ Params: { id: string } }>('/api/terminals/:id', async (req) => {
-    const projectDir = config.project.directory;
-    ptyManager.destroy(req.params.id);
+    ptyManager.destroySession(req.params.id, { projectDir });
 
     // Persist tab list
-    const allTabs = ptyManager.listSessions(projectDir).map((s) => ({ id: s.id, name: s.name }));
+    const allTabs = ptyManager.discoverSessions(projectDir).map((s) => ({ id: s.id, name: s.name }));
     await saveState(projectDir, { terminalTabs: allTabs }, config);
 
     return { success: true };
   });
 
-  /** Get saved scrollback for a terminal session (for restoration after server restart). */
+  /** Get scrollback for a terminal session (live from tmux). */
   app.get<{ Params: { id: string } }>('/api/terminals/:id/scrollback', async (req, reply) => {
-    const projectDir = config.project.directory;
-    const state = loadState(projectDir);
-    const sessionData = state.terminalSessions?.[req.params.id];
-
-    if (!sessionData) {
-      return reply.status(404).send({ error: 'No saved scrollback for this session' });
+    if (!ptyManager.isAlive(req.params.id)) {
+      return reply.status(404).send({ error: 'No active session' });
     }
 
+    const scrollback = ptyManager.captureScrollback(req.params.id, 1000, { projectDir });
     return {
-      scrollback: sessionData.scrollback,
-      cwd: sessionData.cwd,
-      lastActivity: sessionData.lastActivity,
+      scrollback,
+      cwd: projectDir,
+      lastActivity: Date.now(),
     };
   });
 }

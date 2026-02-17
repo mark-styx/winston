@@ -9,56 +9,73 @@ export function registerTerminalWs(app: FastifyInstance, ptyManager: PtyManager)
     const cols = parseInt(url.searchParams.get('cols') || '80', 10);
     const rows = parseInt(url.searchParams.get('rows') || '24', 10);
 
-    let session;
+    let bridgeId: string | null = null;
+
     try {
-      session = ptyManager.create(sessionId, cols, rows);
+      // Step 1: Ensure tmux session exists (idempotent)
+      ptyManager.ensureSession(sessionId, cols, rows);
+
+      // Step 2: Attach a bridge PTY and capture scrollback
+      const result = ptyManager.attachBridge(sessionId, cols, rows);
+      bridgeId = result.bridgeId;
+
+      // Step 3: Send captured scrollback to client (history from before this connection)
+      if (result.scrollback) {
+        socket.send(result.scrollback);
+      }
+
+      // Step 4: Wire bridge PTY output → WebSocket
+      result.bridge.onData((data: string) => {
+        if (socket.readyState === 1) socket.send(data);
+      });
+
+      // Step 5: Handle bridge PTY exit (shell exited inside tmux)
+      result.bridge.onExit(({ exitCode }) => {
+        if (socket.readyState === 1) {
+          socket.send(`\r\n\x1b[33m[Process exited with code ${exitCode}]\x1b[0m\r\n`);
+          socket.close();
+        }
+      });
+
+      // Step 6: Wire WebSocket input → bridge PTY
+      socket.on('message', (message: Buffer | string) => {
+        const data = message.toString();
+
+        // Handle JSON control messages (resize, ping)
+        try {
+          const parsed = JSON.parse(data);
+          if (parsed.type === 'resize' && parsed.cols && parsed.rows) {
+            ptyManager.resize(sessionId, parsed.cols, parsed.rows);
+            // Also resize the bridge PTY so tmux sees the new size
+            if (bridgeId) {
+              try {
+                result.bridge.resize(parsed.cols, parsed.rows);
+              } catch {
+                // Bridge may be dead
+              }
+            }
+            return;
+          }
+          if (handlePing(parsed, socket)) return;
+        } catch {
+          // Not JSON, treat as regular input
+        }
+
+        result.bridge.write(data);
+      });
     } catch (err: unknown) {
-      req.log.error(err, 'Failed to spawn PTY');
+      req.log.error(err, 'Failed to attach to tmux session');
       const msg = err instanceof Error ? err.message : 'unknown error';
       socket.send(`\r\n\x1b[31mFailed to spawn terminal: ${msg}\x1b[0m\r\n`);
       socket.close();
       return;
     }
 
-    // Per-socket handlers so we can detach cleanly
-    const onData = (data: string) => {
-      if (socket.readyState === 1) socket.send(data);
-    };
-    const onExit = (exitCode: number) => {
-      if (socket.readyState === 1) {
-        socket.send(`\r\n\x1b[33m[Process exited with code ${exitCode}]\x1b[0m\r\n`);
-        socket.close();
-      }
-    };
-
-    // Attach and replay buffered output
-    const buffered = ptyManager.attach(sessionId, onData, onExit);
-    if (buffered) socket.send(buffered);
-
-    // WebSocket → PTY stdin
-    socket.on('message', (message: Buffer | string) => {
-      const data = message.toString();
-
-      // Handle JSON control messages (resize, ping)
-      try {
-        const parsed = JSON.parse(data);
-        if (parsed.type === 'resize' && parsed.cols && parsed.rows) {
-          ptyManager.resize(sessionId, parsed.cols, parsed.rows);
-          return;
-        }
-        // Application-level heartbeat — reply immediately so the client
-        // can detect silent connection deaths (common on iOS).
-        if (handlePing(parsed, socket)) return;
-      } catch {
-        // Not JSON, treat as regular input
-      }
-
-      session.process.write(data);
-    });
-
-    // Detach this specific socket — PTY stays alive for other tabs/reconnects
+    // Step 7: On WS close — kill bridge PTY, tmux session survives
     socket.on('close', () => {
-      ptyManager.detach(sessionId, onData, onExit);
+      if (bridgeId) {
+        ptyManager.detachBridge(bridgeId);
+      }
     });
   });
 }

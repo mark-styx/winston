@@ -1,58 +1,123 @@
+import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import pty from 'node-pty';
 import type { IPty } from 'node-pty';
 import type { WinstonConfig } from '../config.js';
 
-export interface PtySession {
-  id: string;
-  name: string;
-  projectDir: string;
-  process: IPty;
+/** Hash a project directory into an 8-char hex prefix for tmux session naming. */
+function projectHash(projectDir: string): string {
+  return crypto.createHash('sha256').update(projectDir).digest('hex').slice(0, 8);
+}
+
+/** Build the tmux session name: w_<hash>_<sessionId> */
+function tmuxName(projectDir: string, sessionId: string): string {
+  return `w_${projectHash(projectDir)}_${sessionId}`;
+}
+
+export interface BridgePty {
+  pty: IPty;
+  sessionId: string;
 }
 
 export class PtyManager {
-  private sessions = new Map<string, PtySession>();
-  private buffers = new Map<string, string>();
-  // Multiple sockets can be attached to the same PTY (multiple tabs/windows)
-  private dataHandlers = new Map<string, Set<(data: string) => void>>();
-  private exitHandlers = new Map<string, Set<(exitCode: number) => void>>();
   private config: WinstonConfig;
-  private nextId = 1;
-
-  private static MAX_BUFFER = 100_000; // ~100KB scrollback per session
+  /** Active bridge PTYs keyed by a unique bridge ID (one per WS connection). */
+  private bridges = new Map<string, BridgePty>();
+  /** Tab name overrides (UI-only). */
+  private tabNames = new Map<string, string>();
+  private nextBridgeId = 1;
 
   constructor(config: WinstonConfig) {
     this.config = config;
-  }
 
-  /** List active sessions for a given project directory. */
-  listSessions(projectDir: string): { id: string; name: string }[] {
-    const result: { id: string; name: string }[] = [];
-    for (const session of this.sessions.values()) {
-      if (session.projectDir === projectDir) {
-        result.push({ id: session.id, name: session.name });
-      }
+    // Verify tmux is available at construction time
+    try {
+      execFileSync('tmux', ['-V'], { encoding: 'utf-8', timeout: 5000 });
+    } catch {
+      throw new Error(
+        'tmux is not installed or not in PATH. Install it with: brew install tmux (macOS) or apt install tmux (Linux)',
+      );
     }
-    return result;
   }
 
-  /** Generate a unique session ID. */
-  generateId(): string {
-    return `term-${this.nextId++}`;
-  }
+  /**
+   * Ensure a tmux session exists for the given sessionId. Idempotent —
+   * if it already exists, this is a no-op.
+   */
+  ensureSession(sessionId: string, cols: number, rows: number, opts?: { name?: string; projectDir?: string }): void {
+    const projectDir = opts?.projectDir || this.config.project.directory;
+    const name = tmuxName(projectDir, sessionId);
 
-  create(sessionId: string, cols = 80, rows = 24, opts?: { name?: string; projectDir?: string }): PtySession {
-    if (this.sessions.has(sessionId)) {
-      return this.sessions.get(sessionId)!;
+    // Store tab name if provided
+    if (opts?.name) {
+      this.tabNames.set(sessionId, opts.name);
     }
+
+    // Check if session already exists
+    if (this.hasSession(projectDir, sessionId)) return;
 
     const shell = this.config.terminal.shell;
-    const cwd = opts?.projectDir || this.config.project.directory || this.config.terminal.cwd;
+    const cwd = projectDir || this.config.terminal.cwd;
 
-    const proc = pty.spawn(shell, [], {
+    // Create new tmux session (detached)
+    execFileSync('tmux', ['new-session', '-d', '-s', name, '-x', String(cols), '-y', String(rows), shell], {
+      cwd,
+      env: {
+        ...globalThis.process.env,
+        TERM: 'xterm-256color',
+        COLORTERM: 'truecolor',
+      },
+      timeout: 10000,
+    });
+
+    // Configure the session
+    const setOption = (option: string, value: string) => {
+      try {
+        execFileSync('tmux', ['set-option', '-t', name, option, value], {
+          timeout: 5000,
+        });
+      } catch {
+        // Non-fatal — session still works
+      }
+    };
+
+    setOption('history-limit', '10000');
+    setOption('status', 'off');
+    setOption('mouse', 'on');
+    // Allow passthrough of escape sequences (e.g., OSC for colors)
+    setOption('allow-passthrough', 'on');
+  }
+
+  /**
+   * Spawn a bridge PTY that attaches to the tmux session.
+   * Returns the bridge ID, IPty, and captured scrollback.
+   */
+  attachBridge(
+    sessionId: string,
+    cols: number,
+    rows: number,
+    opts?: { projectDir?: string },
+  ): { bridgeId: string; bridge: IPty; scrollback: string } {
+    const projectDir = opts?.projectDir || this.config.project.directory;
+    const name = tmuxName(projectDir, sessionId);
+
+    // Capture existing scrollback before attaching
+    const scrollback = this.captureScrollback(sessionId, 1000, {
+      projectDir,
+    });
+
+    // Resize the tmux window to match the client before attaching
+    try {
+      execFileSync('tmux', ['resize-window', '-t', name, '-x', String(cols), '-y', String(rows)], { timeout: 5000 });
+    } catch {
+      // May fail if no window — non-fatal
+    }
+
+    // Spawn bridge PTY attached to tmux session
+    const bridge = pty.spawn('tmux', ['attach-session', '-t', name], {
       name: 'xterm-256color',
       cols,
       rows,
-      cwd,
       env: {
         ...globalThis.process.env,
         TERM: 'xterm-256color',
@@ -60,105 +125,165 @@ export class PtyManager {
       },
     });
 
-    const sessionName = opts?.name || sessionId;
-    const projectDir = opts?.projectDir || this.config.project.directory || this.config.terminal.cwd;
-    const session: PtySession = { id: sessionId, name: sessionName, projectDir, process: proc };
-    this.sessions.set(sessionId, session);
-    this.buffers.set(sessionId, '');
-    this.dataHandlers.set(sessionId, new Set());
-    this.exitHandlers.set(sessionId, new Set());
+    const bridgeId = `bridge-${this.nextBridgeId++}`;
+    this.bridges.set(bridgeId, { pty: bridge, sessionId });
 
-    // Always buffer output; broadcast to all attached handlers
-    proc.onData((data: string) => {
-      let buf = (this.buffers.get(sessionId) || '') + data;
-      if (buf.length > PtyManager.MAX_BUFFER) {
-        buf = buf.slice(-PtyManager.MAX_BUFFER);
-      }
-      this.buffers.set(sessionId, buf);
-
-      const handlers = this.dataHandlers.get(sessionId);
-      if (handlers) {
-        for (const handler of handlers) handler(data);
-      }
-    });
-
-    // Clean up when the process exits
-    proc.onExit(({ exitCode }) => {
-      const handlers = this.exitHandlers.get(sessionId);
-      if (handlers) {
-        for (const handler of handlers) handler(exitCode);
-      }
-      this.cleanup(sessionId);
-    });
-
-    return session;
+    return { bridgeId, bridge, scrollback };
   }
 
-  get(sessionId: string): PtySession | undefined {
-    return this.sessions.get(sessionId);
+  /** Kill a bridge PTY. The tmux session survives. */
+  detachBridge(bridgeId: string): void {
+    const entry = this.bridges.get(bridgeId);
+    if (entry) {
+      try {
+        entry.pty.kill();
+      } catch {
+        // Already dead
+      }
+      this.bridges.delete(bridgeId);
+    }
   }
 
-  /** Check if a session exists and its PTY process is alive. */
+  /** Kill a tmux session permanently. */
+  destroySession(sessionId: string, opts?: { projectDir?: string }): void {
+    const projectDir = opts?.projectDir || this.config.project.directory;
+    const name = tmuxName(projectDir, sessionId);
+
+    // Kill any bridges attached to this session
+    for (const [bridgeId, entry] of this.bridges) {
+      if (entry.sessionId === sessionId) {
+        this.detachBridge(bridgeId);
+      }
+    }
+
+    try {
+      execFileSync('tmux', ['kill-session', '-t', name], { timeout: 5000 });
+    } catch {
+      // Session may already be dead
+    }
+
+    this.tabNames.delete(sessionId);
+  }
+
+  /** Check if a tmux session exists and is alive. */
+  hasSession(projectDir: string, sessionId: string): boolean {
+    const name = tmuxName(projectDir, sessionId);
+    try {
+      execFileSync('tmux', ['has-session', '-t', name], { timeout: 5000 });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Alias for hasSession using default project dir. */
   isAlive(sessionId: string): boolean {
-    return this.sessions.has(sessionId);
+    return this.hasSession(this.config.project.directory, sessionId);
   }
 
-  /** Attach a WS to this PTY. Returns buffered output to replay into the client. */
-  attach(sessionId: string, onData: (data: string) => void, onExit: (exitCode: number) => void): string {
-    this.dataHandlers.get(sessionId)?.add(onData);
-    this.exitHandlers.get(sessionId)?.add(onExit);
-    return this.buffers.get(sessionId) || '';
-  }
-
-  /** Detach a specific WS handler — PTY stays alive, output keeps buffering. */
-  detach(sessionId: string, onData: (data: string) => void, onExit: (exitCode: number) => void): void {
-    this.dataHandlers.get(sessionId)?.delete(onData);
-    this.exitHandlers.get(sessionId)?.delete(onExit);
-  }
-
-  resize(sessionId: string, cols: number, rows: number): void {
-    const session = this.sessions.get(sessionId);
-    if (session) {
-      session.process.resize(cols, rows);
-    }
-  }
-
-  destroy(sessionId: string): void {
-    const session = this.sessions.get(sessionId);
-    if (session) {
-      session.process.kill();
-    }
-    this.cleanup(sessionId);
-  }
-
-  private cleanup(sessionId: string): void {
-    this.sessions.delete(sessionId);
-    this.buffers.delete(sessionId);
-    this.dataHandlers.delete(sessionId);
-    this.exitHandlers.delete(sessionId);
-  }
-
-  destroyAll(): void {
-    for (const id of [...this.sessions.keys()]) {
-      this.destroy(id);
-    }
-  }
-
-  /** Get buffered scrollback for a session. Returns last 1000 lines. */
-  getBuffer(sessionId: string): string {
-    const buf = this.buffers.get(sessionId) || '';
-    if (!buf) return '';
-
-    // Return last 1000 lines
-    const lines = buf.split('\n');
-    return lines.slice(-1000).join('\n');
-  }
-
-  /** Get working directory for a session. Currently returns the initial projectDir.
-   * Future: Parse OSC 7 escape sequences for real-time CWD tracking.
+  /**
+   * Discover all tmux sessions for this project.
+   * Returns session IDs (without the prefix).
    */
-  getCwd(sessionId: string): string | null {
-    const session = this.sessions.get(sessionId);
-    return session?.projectDir || null;
+  discoverSessions(projectDir?: string): { id: string; name: string }[] {
+    const dir = projectDir || this.config.project.directory;
+    const prefix = `w_${projectHash(dir)}_`;
+
+    let output: string;
+    try {
+      output = execFileSync('tmux', ['list-sessions', '-F', '#{session_name}'], { encoding: 'utf-8', timeout: 5000 });
+    } catch {
+      // No tmux server running or no sessions
+      return [];
+    }
+
+    const sessions: { id: string; name: string }[] = [];
+    for (const line of output.trim().split('\n')) {
+      if (line.startsWith(prefix)) {
+        const sessionId = line.slice(prefix.length);
+        if (sessionId) {
+          sessions.push({
+            id: sessionId,
+            name: this.tabNames.get(sessionId) || sessionId,
+          });
+        }
+      }
+    }
+
+    return sessions;
+  }
+
+  /** Resize a tmux session window. */
+  resize(sessionId: string, cols: number, rows: number, opts?: { projectDir?: string }): void {
+    const projectDir = opts?.projectDir || this.config.project.directory;
+    const name = tmuxName(projectDir, sessionId);
+    try {
+      execFileSync('tmux', ['resize-window', '-t', name, '-x', String(cols), '-y', String(rows)], { timeout: 5000 });
+    } catch {
+      // Session may not exist
+    }
+  }
+
+  /**
+   * Capture scrollback from a tmux session using capture-pane.
+   * Returns the text content.
+   */
+  captureScrollback(sessionId: string, lines = 1000, opts?: { projectDir?: string }): string {
+    const projectDir = opts?.projectDir || this.config.project.directory;
+    const name = tmuxName(projectDir, sessionId);
+    try {
+      return execFileSync('tmux', ['capture-pane', '-t', name, '-p', '-S', `-${lines}`], {
+        encoding: 'utf-8',
+        timeout: 5000,
+      });
+    } catch {
+      return '';
+    }
+  }
+
+  /** Generate a unique session ID. */
+  generateId(): string {
+    // Find the highest existing terminal number
+    const sessions = this.discoverSessions();
+    let maxNum = 0;
+    for (const s of sessions) {
+      const match = s.id.match(/^term-(\d+)$/);
+      if (match) {
+        maxNum = Math.max(maxNum, parseInt(match[1]!, 10));
+      }
+    }
+    return `term-${maxNum + 1}`;
+  }
+
+  /** Set or update a tab name (UI-only, not stored in tmux). */
+  setTabName(sessionId: string, name: string): void {
+    this.tabNames.set(sessionId, name);
+  }
+
+  /** Get tab name for a session. */
+  getTabName(sessionId: string): string {
+    return this.tabNames.get(sessionId) || sessionId;
+  }
+
+  /** Load tab names from persisted state (called at startup). */
+  loadTabNames(tabs: { id: string; name: string }[]): void {
+    for (const tab of tabs) {
+      this.tabNames.set(tab.id, tab.name);
+    }
+  }
+
+  /** Kill all bridge PTYs (for graceful shutdown). tmux sessions survive. */
+  detachAllBridges(): void {
+    for (const bridgeId of [...this.bridges.keys()]) {
+      this.detachBridge(bridgeId);
+    }
+  }
+
+  /** Kill all tmux sessions for this project (for cleanup). */
+  destroyAll(): void {
+    const sessions = this.discoverSessions();
+    for (const s of sessions) {
+      this.destroySession(s.id);
+    }
   }
 }
