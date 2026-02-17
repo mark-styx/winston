@@ -32,7 +32,14 @@
           'gruvbox-dark': '#282828',
           'github-light': '#ffffff'
         };
-        document.documentElement.style.background = colors[t] || '#1a1b26';
+        var bg = colors[t] || '#1a1b26';
+        // Inject a <style> so body and #root inherit the background as soon as
+        // they're created — before the main CSS bundle loads. Setting only
+        // html.style.background doesn't help because the UA stylesheet gives
+        // body its own white background which paints over it.
+        var s = document.createElement('style');
+        s.textContent = 'html,body,#root{background:' + bg + '}';
+        document.head.appendChild(s);
       })();
     </script>
   </head>
