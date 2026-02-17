@@ -2,7 +2,6 @@ import { useEffect, useRef, useImperativeHandle, forwardRef, useState, useCallba
 import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
-import { SerializeAddon } from '@xterm/addon-serialize';
 import '@xterm/xterm/css/xterm.css';
 import { startHeartbeat, heartbeatOnMessage, stopHeartbeat } from '../hooks/wsHeartbeat';
 import type { HeartbeatRefs } from '../hooks/wsHeartbeat';
@@ -184,10 +183,8 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
 
     const fitAddon = new FitAddon();
     const webLinksAddon = new WebLinksAddon();
-    const serializeAddon = new SerializeAddon();
     term.loadAddon(fitAddon);
     term.loadAddon(webLinksAddon);
-    term.loadAddon(serializeAddon);
     term.open(containerRef.current);
 
     termRef.current = term;
@@ -198,22 +195,21 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
     let disposed = false;
     let receivedData = false;
 
-    // Snapshot restore: if we have a serialized terminal buffer from a previous
-    // page load, write it immediately so the terminal appears populated before
-    // the WebSocket reconnects. This eliminates the empty→filled flash.
+    // Snapshot restore: if we have a canvas screenshot from the previous page
+    // load, display it as an image overlay so the terminal appears populated
+    // before the WebSocket reconnects. serializeAddon.serialize() returns empty
+    // for tmux-backed terminals (alternate buffer issue), so we capture the
+    // actual rendered pixels instead.
     const snapshotKey = `winston-term-snapshot-${sessionId}`;
     const snapshot = sessionStorage.getItem(snapshotKey);
     let restoredFromSnapshot = false;
-    if (snapshot) {
+    let screenshotEl: HTMLImageElement | null = null;
+
+    if (snapshot && snapshot.startsWith('data:image/')) {
       sessionStorage.removeItem(snapshotKey);
-      term.write(snapshot);
       restoredFromSnapshot = true;
 
       // Remove the CSS-level opacity override once no snapshots remain.
-      // The inline <head> script adds has-term-snapshot so .terminal-container
-      // starts at opacity:1 before React mounts. Now that we've consumed this
-      // snapshot, check if any others remain; if not, remove the class so
-      // future terminals without snapshots use the normal fade-in.
       let hasMore = false;
       for (let i = 0; i < sessionStorage.length; i++) {
         if ((sessionStorage.key(i) || '').indexOf('winston-term-snapshot-') === 0) {
@@ -224,16 +220,43 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
       if (!hasMore) {
         document.documentElement.classList.remove('has-term-snapshot');
       }
+
+      // Insert screenshot as an image overlay on top of the xterm canvas.
+      // The .xterm element (position:relative) is our positioning context.
+      const xtermEl = containerRef.current?.querySelector('.xterm');
+      if (xtermEl && snapshot) {
+        screenshotEl = document.createElement('img');
+        screenshotEl.src = snapshot;
+        screenshotEl.style.cssText =
+          'position:absolute;top:0;left:0;width:100%;height:100%;z-index:5;pointer-events:none;';
+        xtermEl.appendChild(screenshotEl);
+      }
     }
 
-    // Save terminal buffer to sessionStorage on page unload so the next
-    // page load can restore it instantly (see snapshot restore above).
+    // Save terminal canvas screenshot to sessionStorage on page unload so the
+    // next page load can display it instantly as a visual placeholder.
     const handleBeforeUnload = () => {
       try {
-        const data = serializeAddon.serialize();
-        sessionStorage.setItem(snapshotKey, data);
+        const screenEl = containerRef.current?.querySelector('.xterm-screen');
+        if (!screenEl) return;
+        const canvases = Array.from(screenEl.querySelectorAll('canvas'));
+        if (canvases.length === 0) return;
+
+        // Composite all xterm canvas layers into one image
+        const first = canvases[0]!;
+        const composite = document.createElement('canvas');
+        composite.width = first.width;
+        composite.height = first.height;
+        const ctx = composite.getContext('2d');
+        if (!ctx) return;
+
+        for (const c of canvases) {
+          ctx.drawImage(c, 0, 0);
+        }
+
+        sessionStorage.setItem(snapshotKey, composite.toDataURL('image/png'));
       } catch {
-        // Serialization can fail if terminal is in a bad state — ignore
+        // Canvas capture can fail if terminal is in a bad state — ignore
       }
     };
     window.addEventListener('beforeunload', handleBeforeUnload);
@@ -256,6 +279,15 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
       revealed = true;
       clearTimeout(revealTimer);
       containerRef.current?.classList.add('terminal-ready');
+      // Fade out screenshot overlay once real terminal content is visible
+      if (screenshotEl) {
+        screenshotEl.style.transition = 'opacity 80ms ease-out';
+        screenshotEl.style.opacity = '0';
+        setTimeout(() => {
+          screenshotEl?.remove();
+          screenshotEl = null;
+        }, 80);
+      }
     }
 
     function scheduleReveal() {
@@ -604,6 +636,7 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
       clearTimeout(revealTimer);
       clearTimeout(reconnectTimerRef.current);
       stopHeartbeat(heartbeatRef.current);
+      screenshotEl?.remove();
       window.removeEventListener('beforeunload', handleBeforeUnload);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('offline', onOffline);
