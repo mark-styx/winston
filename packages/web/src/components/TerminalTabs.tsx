@@ -44,8 +44,10 @@ export default function TerminalTabs({
   // Modifier key state
   const [ctrlMode, setCtrlMode] = useState<ModifierMode>('off');
   const [altMode, setAltMode] = useState<ModifierMode>('off');
+  const [shiftMode, setShiftMode] = useState<ModifierMode>('off');
   const lastCtrlTapRef = useRef(0);
   const lastAltTapRef = useRef(0);
+  const lastShiftTapRef = useRef(0);
 
   // Font size state
   const [fontSize, setFontSize] = useState(() => {
@@ -290,6 +292,36 @@ export default function TerminalTabs({
     (data: string) => {
       let finalData = data;
 
+      // Shift modifier - convert to uppercase or shifted character
+      if (shiftMode !== 'off' && data.length === 1) {
+        // Map common shifted characters
+        const shiftMap: Record<string, string> = {
+          '1': '!',
+          '2': '@',
+          '3': '#',
+          '4': '$',
+          '5': '%',
+          '6': '^',
+          '7': '&',
+          '8': '*',
+          '9': '(',
+          '0': ')',
+          '-': '_',
+          '=': '+',
+          '[': '{',
+          ']': '}',
+          ';': ':',
+          "'": '"',
+          ',': '<',
+          '.': '>',
+          '/': '?',
+          '\\': '|',
+          '`': '~',
+        };
+        finalData = shiftMap[data] || data.toUpperCase();
+        if (shiftMode === 'once') setShiftMode('off');
+      }
+
       if (ctrlMode !== 'off') {
         // Convert printable char to ctrl code
         if (data.length === 1) {
@@ -310,7 +342,7 @@ export default function TerminalTabs({
       haptic();
       termRefs.current[activeTab]?.writeInput(finalData);
     },
-    [activeTab, ctrlMode, altMode, haptic],
+    [activeTab, ctrlMode, altMode, shiftMode, haptic],
   );
 
   const clearTerminal = useCallback(() => {
@@ -348,6 +380,21 @@ export default function TerminalTabs({
     setAltMode('once');
     lastAltTapRef.current = now;
   }, [altMode, haptic]);
+
+  const handleShiftTap = useCallback(() => {
+    haptic();
+    const now = Date.now();
+    if (shiftMode === 'locked') {
+      setShiftMode('off');
+      return;
+    }
+    if (shiftMode === 'once' && now - lastShiftTapRef.current < 300) {
+      setShiftMode('locked');
+      return;
+    }
+    setShiftMode('once');
+    lastShiftTapRef.current = now;
+  }, [shiftMode, haptic]);
 
   // Paste handler with iOS fallback
   const pasteInputRef = useRef<HTMLInputElement>(null);
@@ -532,6 +579,12 @@ export default function TerminalTabs({
             >
               Alt
             </button>
+            <button
+              className={`action-bar-modifier ${shiftMode === 'once' ? 'active' : ''} ${shiftMode === 'locked' ? 'locked' : ''}`}
+              onClick={handleShiftTap}
+            >
+              Shift
+            </button>
 
             {/* Ctrl+C / Ctrl+D shortcuts */}
             <button
@@ -562,11 +615,35 @@ export default function TerminalTabs({
             <div className="action-bar-separator" />
 
             {/* Special characters */}
+            <button onClick={() => sendKey('`')}>{'`'}</button>
             <button onClick={() => sendKey('~')}>~</button>
             <button onClick={() => sendKey('-')}>-</button>
-            <button onClick={() => sendKey('/')}>/</button>
             <button onClick={() => sendKey('_')}>_</button>
+            <button onClick={() => sendKey('=')}>=</button>
+            <button onClick={() => sendKey('+')}> +</button>
+            <button onClick={() => sendKey('/')}>/</button>
+            <button onClick={() => sendKey('\\')}>\</button>
             <button onClick={() => sendKey('|')}>|</button>
+            <button onClick={() => sendKey('(')}>(</button>
+            <button onClick={() => sendKey(')')}>)</button>
+            <button onClick={() => sendKey('[')}>[</button>
+            <button onClick={() => sendKey(']')}>]</button>
+            <button onClick={() => sendKey('{')}>
+              {'{'}
+              {'}'}
+            </button>
+            <button onClick={() => sendKey(';')}>;</button>
+            <button onClick={() => sendKey(':')}> :</button>
+            <button onClick={() => sendKey("'")}>'</button>
+            <button onClick={() => sendKey('"')}>"</button>
+            <button onClick={() => sendKey('<')}>&lt;</button>
+            <button onClick={() => sendKey('>')}>&gt;</button>
+            <button onClick={() => sendKey('$')}>$</button>
+            <button onClick={() => sendKey('@')}>@</button>
+            <button onClick={() => sendKey('%')}>%</button>
+            <button onClick={() => sendKey('^')}>^</button>
+            <button onClick={() => sendKey('&')}>&amp;</button>
+            <button onClick={() => sendKey('*')}>*</button>
 
             <div className="action-bar-separator" />
 

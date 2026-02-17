@@ -574,6 +574,7 @@ button, a, [role="button"], select,
 .terminal-container .xterm-viewport {
   overflow-y: scroll !important;  /* Force scrollbar → enables momentum */
   overscroll-behavior-y: contain;
+  scroll-behavior: auto; /* Instant scrolling for better responsiveness */
 }
 
 /* On mobile: allow native vertical scroll (momentum) but prevent browser zoom/horizontal gestures */
@@ -585,7 +586,9 @@ button, a, [role="button"], select,
   -webkit-overflow-scrolling: touch;  /* iOS momentum scrolling */
   overscroll-behavior: contain;
   will-change: scroll-position;  /* GPU optimization */
-  /* Removed scroll-behavior: smooth - conflicts with instant scrolling */
+  transform: translateZ(0); /* Force GPU acceleration */
+  backface-visibility: hidden; /* Reduce flicker */
+  perspective: 1000px; /* Enable 3D rendering context */
 }
 
 /* Scrollbar styling */
