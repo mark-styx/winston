@@ -2,6 +2,7 @@ import { useEffect, useRef, useImperativeHandle, forwardRef, useState, useCallba
 import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
+import { SerializeAddon } from '@xterm/addon-serialize';
 import '@xterm/xterm/css/xterm.css';
 import { startHeartbeat, heartbeatOnMessage, stopHeartbeat } from '../hooks/wsHeartbeat';
 import type { HeartbeatRefs } from '../hooks/wsHeartbeat';
@@ -183,8 +184,10 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
 
     const fitAddon = new FitAddon();
     const webLinksAddon = new WebLinksAddon();
+    const serializeAddon = new SerializeAddon();
     term.loadAddon(fitAddon);
     term.loadAddon(webLinksAddon);
+    term.loadAddon(serializeAddon);
     term.open(containerRef.current);
 
     termRef.current = term;
@@ -195,11 +198,40 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
     let disposed = false;
     let receivedData = false;
 
+    // Snapshot restore: if we have a serialized terminal buffer from a previous
+    // page load, write it immediately so the terminal appears populated before
+    // the WebSocket reconnects. This eliminates the empty→filled flash.
+    const snapshotKey = `winston-term-snapshot-${sessionId}`;
+    const snapshot = sessionStorage.getItem(snapshotKey);
+    let restoredFromSnapshot = false;
+    if (snapshot) {
+      sessionStorage.removeItem(snapshotKey);
+      term.write(snapshot);
+      restoredFromSnapshot = true;
+    }
+
+    // Save terminal buffer to sessionStorage on page unload so the next
+    // page load can restore it instantly (see snapshot restore above).
+    const handleBeforeUnload = () => {
+      try {
+        const data = serializeAddon.serialize();
+        sessionStorage.setItem(snapshotKey, data);
+      } catch {
+        // Serialization can fail if terminal is in a bad state — ignore
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+
     // Smooth reveal: hide terminal during initial data burst (scrollback + tmux redraw),
     // then fade in once data settles. Prevents the flash of colorless scrollback
     // followed by tmux's screen redraw.
-    containerRef.current?.classList.remove('terminal-ready');
-    let revealed = false;
+    // When restored from snapshot, skip the fade — terminal already has content.
+    let revealed = restoredFromSnapshot;
+    if (restoredFromSnapshot) {
+      containerRef.current?.classList.add('terminal-ready');
+    } else {
+      containerRef.current?.classList.remove('terminal-ready');
+    }
     let revealTimer: ReturnType<typeof setTimeout>;
     let revealDeadline = 0;
 
@@ -556,6 +588,7 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
       clearTimeout(revealTimer);
       clearTimeout(reconnectTimerRef.current);
       stopHeartbeat(heartbeatRef.current);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('online', onOnline);

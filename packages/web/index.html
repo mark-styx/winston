@@ -13,6 +13,28 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
     <title>Winston</title>
+    <script>
+      // Set background before first paint to prevent white flash on refresh.
+      // Must be synchronous and inline — runs before any CSS loads.
+      ;(function() {
+        var t = localStorage.getItem('winston-theme') || 'tokyo-night';
+        if (t === 'system') {
+          t = window.matchMedia('(prefers-color-scheme: light)').matches
+            ? 'github-light' : 'tokyo-night';
+        }
+        var colors = {
+          'tokyo-night': '#1a1b26',
+          'catppuccin-mocha': '#1e1e2e',
+          'dracula': '#282a36',
+          'nord': '#2e3440',
+          'one-dark': '#282c34',
+          'solarized-dark': '#002b36',
+          'gruvbox-dark': '#282828',
+          'github-light': '#ffffff'
+        };
+        document.documentElement.style.background = colors[t] || '#1a1b26';
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
