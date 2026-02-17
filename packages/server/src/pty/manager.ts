@@ -101,6 +101,13 @@ export class PtyManager {
     const projectDir = opts?.projectDir || this.config.project.directory;
     const name = tmuxName(projectDir, sessionId);
 
+    // Detach any stale bridges for this session (e.g., old WS close not yet processed)
+    for (const [id, entry] of this.bridges) {
+      if (entry.sessionId === sessionId) {
+        this.detachBridge(id);
+      }
+    }
+
     // Capture existing scrollback before attaching
     const scrollback = this.captureScrollback(sessionId, 1000, {
       projectDir,
@@ -232,7 +239,7 @@ export class PtyManager {
     const projectDir = opts?.projectDir || this.config.project.directory;
     const name = tmuxName(projectDir, sessionId);
     try {
-      return execFileSync('tmux', ['capture-pane', '-t', name, '-p', '-S', `-${lines}`], {
+      return execFileSync('tmux', ['capture-pane', '-t', name, '-p', '-e', '-S', `-${lines}`], {
         encoding: 'utf-8',
         timeout: 5000,
       });
