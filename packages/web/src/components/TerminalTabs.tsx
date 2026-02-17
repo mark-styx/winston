@@ -49,6 +49,9 @@ export default function TerminalTabs({
       const cached = sessionStorage.getItem(TAB_CACHE_KEY);
       if (cached) {
         const parsed = JSON.parse(cached) as TabInfo[];
+        // Prefer the first alive tab so its Terminal mounts in a visible container
+        const alive = parsed.find((t) => t.alive !== false);
+        if (alive) return alive.id;
         if (parsed.length > 0) return parsed[0]!.id;
       }
     } catch {}
@@ -739,11 +742,7 @@ export default function TerminalTabs({
       )}
       <div className="terminal-tab-content">
         {tabs.map((tab) => (
-          <div
-            key={tab.id}
-            className="terminal-tab-pane"
-            style={{ display: activeTab === tab.id ? 'block' : 'none', height: '100%' }}
-          >
+          <div key={tab.id} className={`terminal-tab-pane ${activeTab === tab.id ? 'active' : ''}`}>
             {tab.alive === false ? (
               <div className="terminal-dead-overlay">
                 <div className="terminal-dead-message">Terminal process has exited</div>

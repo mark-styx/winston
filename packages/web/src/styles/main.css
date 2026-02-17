@@ -2387,6 +2387,22 @@ html.has-term-snapshot .terminal-container {
   flex: 1;
   overflow: hidden;
   overscroll-behavior: contain;
+  position: relative;
+}
+
+.terminal-tab-pane {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.terminal-tab-pane.active {
+  visibility: visible;
+  pointer-events: auto;
 }
 
 /* Terminal tab dead state */
