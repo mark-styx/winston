@@ -65,6 +65,7 @@ export default function Settings({ open, onClose, onProjectDirChange, isMobile, 
   });
   const [projectDir, setProjectDir] = useState('');
   const [formatOnSave, setFormatOnSave] = useState(false);
+  const [quickCommands, setQuickCommands] = useState<Array<{ name: string; cmd: string }>>([]);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState('');
 
@@ -103,6 +104,9 @@ export default function Settings({ open, onClose, onProjectDirChange, isMobile, 
         if (data.editor !== undefined) {
           setFormatOnSave(data.editor.formatOnSave ?? false);
         }
+        if (data.quickCommands) {
+          setQuickCommands(data.quickCommands);
+        }
       });
   }, [open]);
 
@@ -140,6 +144,13 @@ export default function Settings({ open, onClose, onProjectDirChange, isMobile, 
         body: JSON.stringify({ formatOnSave }),
       });
 
+      // Save quick commands
+      await fetch('/api/config/quickcommands', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ quickCommands }),
+      });
+
       if (llmRes.ok && projRes.ok && projData.success) {
         setStatus('Saved');
         onProjectDirChange?.();
@@ -150,7 +161,7 @@ export default function Settings({ open, onClose, onProjectDirChange, isMobile, 
     } finally {
       setSaving(false);
     }
-  }, [config, projectDir, formatOnSave, onProjectDirChange]);
+  }, [config, projectDir, formatOnSave, quickCommands, onProjectDirChange]);
 
   if (!open) return null;
 
@@ -266,6 +277,42 @@ export default function Settings({ open, onClose, onProjectDirChange, isMobile, 
           <span>Format on save</span>
           <input type="checkbox" checked={formatOnSave} onChange={(e) => setFormatOnSave(e.target.checked)} />
         </label>
+
+        <div className="settings-section-title">Quick Commands</div>
+        <div className="settings-quick-commands">
+          {quickCommands.map((qc, i) => (
+            <div key={i} className="settings-qc-row">
+              <input
+                className="settings-input settings-qc-name"
+                value={qc.name}
+                onChange={(e) =>
+                  setQuickCommands((prev) => prev.map((c, j) => (j === i ? { ...c, name: e.target.value } : c)))
+                }
+                placeholder="Name"
+              />
+              <input
+                className="settings-input settings-qc-cmd"
+                value={qc.cmd}
+                onChange={(e) =>
+                  setQuickCommands((prev) => prev.map((c, j) => (j === i ? { ...c, cmd: e.target.value } : c)))
+                }
+                placeholder="Command"
+              />
+              <button
+                className="settings-qc-delete"
+                onClick={() => setQuickCommands((prev) => prev.filter((_, j) => j !== i))}
+              >
+                &times;
+              </button>
+            </div>
+          ))}
+          <button
+            className="settings-qc-add"
+            onClick={() => setQuickCommands((prev) => [...prev, { name: '', cmd: '' }])}
+          >
+            + Add Command
+          </button>
+        </div>
 
         <div className="settings-section-title">Terminal</div>
         <label className="settings-label">

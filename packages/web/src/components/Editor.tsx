@@ -1191,6 +1191,22 @@ export default function Editor({
               >
                 Refactor
               </button>
+              <button
+                onClick={() => {
+                  onSendToChat(`Fix the following code:\n\`\`\`\n${floatingToolbar.text}\n\`\`\``);
+                  setFloatingToolbar(null);
+                }}
+              >
+                Fix
+              </button>
+              <button
+                onClick={() => {
+                  onSendToChat(`Write a test for the following code:\n\`\`\`\n${floatingToolbar.text}\n\`\`\``);
+                  setFloatingToolbar(null);
+                }}
+              >
+                Test
+              </button>
             </>
           )}
           <button

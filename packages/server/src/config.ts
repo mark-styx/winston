@@ -41,6 +41,7 @@ export interface WinstonConfig {
     historyEnabled: boolean;
     historyMaxSnapshots: number;
   };
+  quickCommands: Array<{ name: string; cmd: string }>;
 }
 
 const defaults: WinstonConfig = {
@@ -81,6 +82,7 @@ const defaults: WinstonConfig = {
     historyEnabled: true,
     historyMaxSnapshots: 20,
   },
+  quickCommands: [],
 };
 
 export function deepMerge(target: Record<string, unknown>, source: Record<string, unknown>): Record<string, unknown> {
@@ -166,6 +168,7 @@ export function saveConfig(config: WinstonConfig): void {
           },
         }
       : {}),
+    ...(config.quickCommands.length > 0 ? { quickCommands: config.quickCommands } : {}),
   };
 
   const tmpPath = configPath + '.tmp';

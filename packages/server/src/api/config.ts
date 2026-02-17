@@ -25,6 +25,7 @@ export function registerConfigApi(app: FastifyInstance, config: WinstonConfig) {
       terminal: config.terminal,
       project: config.project,
       editor: config.editor,
+      quickCommands: config.quickCommands,
     };
   });
 
@@ -37,6 +38,15 @@ export function registerConfigApi(app: FastifyInstance, config: WinstonConfig) {
       if (historyMaxSnapshots !== undefined) config.editor.historyMaxSnapshots = historyMaxSnapshots;
       saveConfig(config);
       return { success: true, editor: config.editor };
+    },
+  );
+
+  app.put<{ Body: { quickCommands: Array<{ name: string; cmd: string }> } }>(
+    '/api/config/quickcommands',
+    async (req) => {
+      config.quickCommands = (req.body.quickCommands || []).filter((c) => c.name && c.cmd);
+      saveConfig(config);
+      return { success: true, quickCommands: config.quickCommands };
     },
   );
 

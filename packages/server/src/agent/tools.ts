@@ -156,8 +156,14 @@ export function executeTool(name: string, args: Record<string, any>, allowedComm
         if (!fs.existsSync(dir)) {
           fs.mkdirSync(dir, { recursive: true });
         }
+        let oldContent = '';
+        try {
+          oldContent = fs.readFileSync(filePath, 'utf-8');
+        } catch {
+          // New file — no old content
+        }
         fs.writeFileSync(filePath, args.content, 'utf-8');
-        return `File written: ${filePath}`;
+        return JSON.stringify({ success: true, path: filePath, oldContent, newContent: args.content });
       }
 
       case 'list_directory': {

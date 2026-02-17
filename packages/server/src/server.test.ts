@@ -17,6 +17,7 @@ const testConfig: WinstonConfig = {
     archiveDirectory: '/tmp',
   },
   editor: { formatOnSave: false, historyEnabled: true, historyMaxSnapshots: 20 },
+  quickCommands: [],
 };
 
 describe('Fastify global error handler', () => {

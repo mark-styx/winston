@@ -384,6 +384,22 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
                     break;
                   case 'tool_result':
                     sessionSend(session!, { type: 'tool_result', name: event.toolName, result: event.toolResult });
+                    // Broadcast file diff when agent writes a file
+                    if (event.toolName === 'write_file' && event.toolResult) {
+                      try {
+                        const parsed = JSON.parse(event.toolResult);
+                        if (parsed.success && parsed.path) {
+                          sessionSend(session!, {
+                            type: 'agent_file_written',
+                            path: parsed.path,
+                            oldContent: parsed.oldContent || '',
+                            newContent: parsed.newContent || '',
+                          });
+                        }
+                      } catch {
+                        // Not JSON — ignore
+                      }
+                    }
                     // Update tool call result
                     if (session!.activeStreamState) {
                       const toolCall = session!.activeStreamState.toolCalls.find((t) => t.name === event.toolName);

@@ -205,6 +205,8 @@ function AppInner() {
     Array<{ file: string; line: number; message: string; severity: string }>
   >([]);
   const editorRef = useRef<MonacoEditor>(null);
+  const runCommandRef = useRef<((cmd: string) => void) | null>(null);
+  const [quickCommands, setQuickCommands] = useState<Array<{ name: string; cmd: string }>>([]);
   const isMobile = useIsMobile();
   const { toast } = useToast();
   const [mountedTabs, setMountedTabs] = useState<Set<string>>(() => new Set(['terminal']));
@@ -312,6 +314,9 @@ function AppInner() {
       .then((data) => {
         if (data.project?.directory) {
           setProjectDir(data.project.directory);
+        }
+        if (data.quickCommands) {
+          setQuickCommands(data.quickCommands);
         }
       })
       .catch(() => {});
@@ -878,6 +883,14 @@ function AppInner() {
       },
     },
     { id: 'show-problems', label: 'Show Problems', action: () => setSidebarTab('problems') },
+    ...quickCommands.map((qc) => ({
+      id: `qc-${qc.name}`,
+      label: `Run: ${qc.name}`,
+      action: () => {
+        runCommandRef.current?.(qc.cmd);
+        if (isMobile) setActiveTab('terminal');
+      },
+    })),
   ];
 
   if (isMobile) {
@@ -985,6 +998,7 @@ function AppInner() {
                 isFullscreen={terminalFullscreen}
                 onToggleFullscreen={() => setTerminalFullscreen((f) => !f)}
                 onToast={toast}
+                runCommandRef={runCommandRef}
                 onSendToChat={(text) => {
                   if (chatInputRef.current) {
                     const nativeSetter = Object.getOwnPropertyDescriptor(
@@ -1280,6 +1294,7 @@ function AppInner() {
                   projectDir={projectDir}
                   activeTerminalTab={activeTerminalTab}
                   onActiveTabChange={setActiveTerminalTab}
+                  runCommandRef={runCommandRef}
                   onSendToChat={(text) => {
                     if (chatInputRef.current) {
                       const nativeSetter = Object.getOwnPropertyDescriptor(

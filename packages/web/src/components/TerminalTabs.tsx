@@ -10,6 +10,7 @@ interface TerminalTabsProps {
   onToggleFullscreen?: () => void;
   onSendToChat?: (text: string) => void;
   onToast?: (msg: string, type: 'success' | 'error') => void;
+  runCommandRef?: React.MutableRefObject<((cmd: string) => void) | null>;
 }
 
 interface TabInfo {
@@ -33,6 +34,7 @@ export default function TerminalTabs({
   onToggleFullscreen,
   onSendToChat,
   onToast,
+  runCommandRef,
 }: TerminalTabsProps) {
   const [tabs, setTabs] = useState<TabInfo[]>([]);
   const [activeTab, setActiveTab] = useState('');
@@ -65,6 +67,18 @@ export default function TerminalTabs({
   // Stable ref for controlled tab (used in effects without adding as dep)
   const controlledTabRef = useRef(controlledTab);
   controlledTabRef.current = controlledTab;
+
+  // Expose runCommand to parent
+  useEffect(() => {
+    if (runCommandRef) {
+      runCommandRef.current = (cmd: string) => {
+        termRefs.current[activeTab]?.writeInput(cmd + '\r');
+      };
+    }
+    return () => {
+      if (runCommandRef) runCommandRef.current = null;
+    };
+  }, [runCommandRef, activeTab]);
 
   // Swipe zone ref
   const swipeZoneRef = useRef<HTMLDivElement>(null);

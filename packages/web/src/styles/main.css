@@ -1199,6 +1199,39 @@ button, a, [role="button"], select,
   flex-shrink: 0;
 }
 
+.chat-tool-diff-btn {
+  font-size: 10px;
+  color: var(--accent);
+  background: none;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  padding: 1px 6px;
+  cursor: pointer;
+  flex-shrink: 0;
+  margin-left: 6px;
+}
+.chat-tool-diff-btn:hover {
+  background: var(--accent);
+  color: var(--bg);
+}
+
+.chat-tool-diff {
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+  max-height: 400px;
+  overflow: auto;
+}
+.chat-tool-diff-content {
+  font-size: 11px;
+  line-height: 1.5;
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.chat-tool-diff-content {
+  /* Color diff lines via CSS — + lines green, - lines red */
+}
+
 .chat-tool-details {
   padding: 0 12px 10px;
   border-top: 1px solid var(--border);
@@ -5053,4 +5086,48 @@ button, a, [role="button"], select,
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
+}
+
+/* Quick Commands in Settings */
+.settings-quick-commands {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.settings-qc-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.settings-qc-name {
+  flex: 0 0 30%;
+}
+.settings-qc-cmd {
+  flex: 1;
+}
+.settings-qc-delete {
+  background: none;
+  border: none;
+  color: var(--text-secondary);
+  font-size: 18px;
+  cursor: pointer;
+  padding: 0 4px;
+  line-height: 1;
+}
+.settings-qc-delete:hover {
+  color: var(--error);
+}
+.settings-qc-add {
+  background: none;
+  border: 1px dashed var(--border);
+  color: var(--text-secondary);
+  padding: 6px 12px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 13px;
+}
+.settings-qc-add:hover {
+  border-color: var(--accent);
+  color: var(--accent);
 }

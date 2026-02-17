@@ -107,6 +107,7 @@ export default function Chat({
   const [showChatSearch, setShowChatSearch] = useState(false);
   const [autoScroll, setAutoScroll] = useState(true);
   const [pinnedMessages, setPinnedMessages] = useState<number[]>([]);
+  const fileDiffsRef = useRef<Map<string, { oldContent: string; newContent: string }>>(new Map());
   const chatMessagesRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -460,6 +461,13 @@ export default function Chat({
           return;
         }
 
+        if (msg.type === 'agent_file_written') {
+          fileDiffsRef.current.set(msg.path, {
+            oldContent: msg.oldContent || '',
+            newContent: msg.newContent || '',
+          });
+        }
+
         if (msg.type === 'display_cleared') {
           setItems([]);
         }
@@ -623,6 +631,36 @@ export default function Chat({
         }
       } catch {
         // If file fetch fails, send without context
+      }
+    }
+
+    // Expand @filename mentions — inject file contents into the LLM message
+    const atMentions = content.match(/(?:^|\s)@([\w./\-]+)/g);
+    if (atMentions) {
+      const seen = new Set<string>();
+      for (const match of atMentions) {
+        const filename = match.trim().slice(1); // strip @ prefix
+        if (seen.has(filename)) continue;
+        seen.add(filename);
+        // Try basename match against file list cache, then exact path
+        const fullPath = fileListCache.current.find((f) => {
+          const base = f.split('/').pop() || '';
+          return base === filename || f === filename || f.endsWith('/' + filename);
+        });
+        if (!fullPath) continue;
+        try {
+          const resp = await fetch(`/api/files/read?path=${encodeURIComponent(fullPath)}`);
+          if (resp.ok) {
+            const data = await resp.json();
+            const ext = fullPath.split('.').pop() || '';
+            content = content.replace(
+              new RegExp(`@${filename.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`),
+              `@${filename}\n\`\`\`${ext}\n${data.content}\n\`\`\``,
+            );
+          }
+        } catch {
+          // Skip if fetch fails
+        }
       }
     }
 
@@ -1062,7 +1100,15 @@ export default function Chat({
           }
           if (item.kind === 'tool_call') {
             if (chatSearch) return null; // hide tool calls during search
-            return <ToolCallBlock key={i} name={item.name} args={item.args} result={item.result} />;
+            return (
+              <ToolCallBlock
+                key={i}
+                name={item.name}
+                args={item.args}
+                result={item.result}
+                fileDiffs={fileDiffsRef.current}
+              />
+            );
           }
           return null;
         })}
@@ -1169,10 +1215,32 @@ export default function Chat({
   );
 }
 
-function ToolCallBlock({ name, args, result }: { name: string; args: string; result?: string }) {
+function ToolCallBlock({
+  name,
+  args,
+  result,
+  fileDiffs,
+}: {
+  name: string;
+  args: string;
+  result?: string;
+  fileDiffs?: Map<string, { oldContent: string; newContent: string }>;
+}) {
   const [expanded, setExpanded] = useState(false);
+  const [showDiff, setShowDiff] = useState(false);
   const summary = formatToolArgs(args);
   const hasDetails = !!(args || result);
+
+  // Check if this write_file has a diff available
+  let diffData: { oldContent: string; newContent: string } | undefined;
+  if (name === 'write_file' && result && fileDiffs) {
+    try {
+      const parsed = JSON.parse(result);
+      if (parsed.path) diffData = fileDiffs.get(parsed.path);
+    } catch {
+      // Not JSON result
+    }
+  }
 
   return (
     <div className={`chat-tool-call ${expanded ? 'expanded' : ''}`}>
@@ -1181,11 +1249,32 @@ function ToolCallBlock({ name, args, result }: { name: string; args: string; res
         <span className="chat-tool-name">{name}</span>
         {!expanded && summary && <span className="chat-tool-summary">{summary}</span>}
         {result && !expanded && <span className="chat-tool-done">Done</span>}
+        {diffData && !expanded && (
+          <button
+            className="chat-tool-diff-btn"
+            onClick={(e) => {
+              e.stopPropagation();
+              setShowDiff((v) => !v);
+            }}
+          >
+            View Diff
+          </button>
+        )}
       </div>
       {expanded && (
         <div className="chat-tool-details">
           {args && <div className="chat-tool-args">{formatToolArgs(args)}</div>}
           {result && <div className="chat-tool-result">{result}</div>}
+          {diffData && (
+            <button className="chat-tool-diff-btn" onClick={() => setShowDiff((v) => !v)}>
+              {showDiff ? 'Hide Diff' : 'View Diff'}
+            </button>
+          )}
+        </div>
+      )}
+      {showDiff && diffData && (
+        <div className="chat-tool-diff">
+          <pre className="chat-tool-diff-content">{formatUnifiedDiff(diffData.oldContent, diffData.newContent)}</pre>
         </div>
       )}
     </div>
@@ -1201,4 +1290,46 @@ function formatToolArgs(args: string): string {
   } catch {
     return args;
   }
+}
+
+function formatUnifiedDiff(oldContent: string, newContent: string): string {
+  const oldLines = oldContent.split('\n');
+  const newLines = newContent.split('\n');
+  const lines: string[] = [];
+  const maxLen = Math.max(oldLines.length, newLines.length);
+  // Simple line-by-line diff (not a true LCS, but good enough for display)
+  let i = 0;
+  let j = 0;
+  while (i < oldLines.length || j < newLines.length) {
+    if (i < oldLines.length && j < newLines.length && oldLines[i] === newLines[j]) {
+      lines.push(`  ${oldLines[i]}`);
+      i++;
+      j++;
+    } else if (j < newLines.length && (i >= oldLines.length || (i < maxLen && j < maxLen))) {
+      // Try to find if the old line appears later in new (deletion)
+      if (i < oldLines.length && !newLines.slice(j, j + 5).includes(oldLines[i]!)) {
+        lines.push(`- ${oldLines[i]}`);
+        i++;
+      }
+      if (j < newLines.length) {
+        lines.push(`+ ${newLines[j]}`);
+        j++;
+      }
+    } else {
+      if (i < oldLines.length) {
+        lines.push(`- ${oldLines[i]}`);
+        i++;
+      }
+      if (j < newLines.length) {
+        lines.push(`+ ${newLines[j]}`);
+        j++;
+      }
+    }
+    // Safety: don't produce infinitely long diffs
+    if (lines.length > 500) {
+      lines.push('... (truncated)');
+      break;
+    }
+  }
+  return lines.join('\n');
 }
