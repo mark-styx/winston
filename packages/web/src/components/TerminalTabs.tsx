@@ -548,10 +548,11 @@ export default function TerminalTabs({
           <button
             className="terminal-send-to-chat"
             onClick={() => {
-              const content = termRefs.current[activeTab]?.getBufferContent(50);
-              if (content) onSendToChat(`\`\`\`\n${content}\n\`\`\``);
+              const sel = termRefs.current[activeTab]?.getSelection();
+              const text = sel?.trim() ? sel : termRefs.current[activeTab]?.getBufferContent(50);
+              if (text) onSendToChat(`\`\`\`\n${text}\n\`\`\``);
             }}
-            title="Send terminal output to chat"
+            title="Send selection (or last 50 lines) to chat"
           >
             &rarr; Chat
           </button>
@@ -715,6 +716,7 @@ export default function TerminalTabs({
                 onDied={() => handleTerminalDied(tab.id)}
                 onFontSizeChange={isMobile ? handleFontSizeChange : undefined}
                 onToast={onToast}
+                onSendToChat={onSendToChat}
               />
             )}
           </div>

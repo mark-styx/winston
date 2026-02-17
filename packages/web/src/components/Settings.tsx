@@ -64,6 +64,7 @@ export default function Settings({ open, onClose, onProjectDirChange, isMobile, 
     host: 'localhost',
   });
   const [projectDir, setProjectDir] = useState('');
+  const [formatOnSave, setFormatOnSave] = useState(false);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState('');
 
@@ -99,6 +100,9 @@ export default function Settings({ open, onClose, onProjectDirChange, isMobile, 
         if (data.project?.directory) {
           setProjectDir(data.project.directory);
         }
+        if (data.editor !== undefined) {
+          setFormatOnSave(data.editor.formatOnSave ?? false);
+        }
       });
   }, [open]);
 
@@ -129,6 +133,13 @@ export default function Settings({ open, onClose, onProjectDirChange, isMobile, 
       });
       const projData = await projRes.json();
 
+      // Save editor config
+      await fetch('/api/config/editor', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ formatOnSave }),
+      });
+
       if (llmRes.ok && projRes.ok && projData.success) {
         setStatus('Saved');
         onProjectDirChange?.();
@@ -139,7 +150,7 @@ export default function Settings({ open, onClose, onProjectDirChange, isMobile, 
     } finally {
       setSaving(false);
     }
-  }, [config, projectDir, onProjectDirChange]);
+  }, [config, projectDir, formatOnSave, onProjectDirChange]);
 
   if (!open) return null;
 
@@ -248,6 +259,12 @@ export default function Settings({ open, onClose, onProjectDirChange, isMobile, 
             }
             placeholder="* (all), or: git, npm, node"
           />
+        </label>
+
+        <div className="settings-section-title">Editor</div>
+        <label className="settings-label settings-toggle-row">
+          <span>Format on save</span>
+          <input type="checkbox" checked={formatOnSave} onChange={(e) => setFormatOnSave(e.target.checked)} />
         </label>
 
         <div className="settings-section-title">Terminal</div>

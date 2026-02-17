@@ -9,6 +9,14 @@ const testConfig: WinstonConfig = {
   terminal: { shell: '/bin/sh', cwd: '/tmp' },
   project: { directory: '/tmp' },
   cli: { claudePath: '', cursorPath: '' },
+  chat: {
+    maxMessages: 500,
+    maxDisplayItems: 500,
+    archiveThreshold: 1000,
+    compressionEnabled: true,
+    archiveDirectory: '/tmp',
+  },
+  editor: { formatOnSave: false, historyEnabled: true, historyMaxSnapshots: 20 },
 };
 
 describe('Fastify global error handler', () => {

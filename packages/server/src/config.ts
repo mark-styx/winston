@@ -36,6 +36,11 @@ export interface WinstonConfig {
     compressionEnabled: boolean;
     archiveDirectory: string;
   };
+  editor: {
+    formatOnSave: boolean;
+    historyEnabled: boolean;
+    historyMaxSnapshots: number;
+  };
 }
 
 const defaults: WinstonConfig = {
@@ -70,6 +75,11 @@ const defaults: WinstonConfig = {
     archiveThreshold: 1000,
     compressionEnabled: true,
     archiveDirectory: path.join(os.homedir(), '.winston', 'archives'),
+  },
+  editor: {
+    formatOnSave: false,
+    historyEnabled: true,
+    historyMaxSnapshots: 20,
   },
 };
 
@@ -142,6 +152,11 @@ export function saveConfig(config: WinstonConfig): void {
     },
     project: {
       directory: config.project.directory,
+    },
+    editor: {
+      formatOnSave: config.editor.formatOnSave,
+      historyEnabled: config.editor.historyEnabled,
+      historyMaxSnapshots: config.editor.historyMaxSnapshots,
     },
     ...(config.cli.claudePath || config.cli.cursorPath
       ? {

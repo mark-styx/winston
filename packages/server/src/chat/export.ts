@@ -46,9 +46,9 @@ export function exportToMarkdown(state: ProjectState, agentName = 'AI'): string 
     // Handle different content types
     if (typeof msg.content === 'string') {
       md += `${msg.content}\n\n`;
-    } else if (Array.isArray(msg.content)) {
+    } else if (Array.isArray(msg.content as unknown)) {
       // Handle multi-part messages
-      for (const part of msg.content) {
+      for (const part of msg.content as unknown[]) {
         if (typeof part === 'string') {
           md += `${part}\n\n`;
         } else if (part && typeof part === 'object' && 'type' in part) {

@@ -132,6 +132,66 @@ export default function Editor({
   const settingsRef = useRef<HTMLDivElement>(null);
   const { readFile, writeFile } = useFiles();
 
+  // Editor config (format on save, history)
+  const [formatOnSave, setFormatOnSave] = useState(false);
+  const [historyEnabled, setHistoryEnabled] = useState(true);
+  useEffect(() => {
+    fetch('/api/config')
+      .then((r) => r.json())
+      .then((data) => {
+        setFormatOnSave(data.editor?.formatOnSave ?? false);
+        setHistoryEnabled(data.editor?.historyEnabled ?? true);
+      })
+      .catch(() => {});
+  }, []);
+
+  // History panel state
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historySnapshots, setHistorySnapshots] = useState<
+    Array<{ timestamp: string; size: number; filename: string }>
+  >([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+
+  const openHistory = useCallback(async () => {
+    if (!filePath) return;
+    setHistoryOpen(true);
+    setHistoryLoading(true);
+    try {
+      const res = await fetch(`/api/files/history?path=${encodeURIComponent(filePath)}`);
+      if (res.ok) {
+        const data = await res.json();
+        setHistorySnapshots(data.snapshots || []);
+      }
+    } catch {
+      setHistorySnapshots([]);
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, [filePath]);
+
+  const restoreSnapshot = useCallback(
+    async (snapshot: string) => {
+      if (!filePath) return;
+      const res = await fetch('/api/files/history/restore', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: filePath, snapshot }),
+      });
+      if (res.ok) {
+        const content = await fetch(`/api/files/read?path=${encodeURIComponent(filePath)}`)
+          .then((r) => r.json())
+          .then((d) => d.content);
+        contentRef.current = content;
+        savedContentRef.current = content;
+        setContent(content);
+        setDirty(false);
+        editorRef.current?.getModel()?.setValue(content);
+        setHistoryOpen(false);
+      }
+    },
+    [filePath],
+  );
+
   // Persist editor settings
   useEffect(() => {
     localStorage.setItem('winston-editor-settings', JSON.stringify(editorSettings));
@@ -305,13 +365,34 @@ export default function Editor({
     if (!filePath || !dirty) return;
     setSaving(true);
     try {
-      await writeFile(filePath, contentRef.current);
-      savedContentRef.current = contentRef.current;
+      let contentToSave = contentRef.current;
+      if (formatOnSave) {
+        try {
+          const res = await fetch('/api/files/format', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path: filePath, content: contentToSave }),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (data.changed) {
+              contentToSave = data.formatted;
+              contentRef.current = contentToSave;
+              setContent(contentToSave);
+              editorRef.current?.getModel()?.setValue(contentToSave);
+            }
+          }
+        } catch {
+          // Format failed — save anyway
+        }
+      }
+      await writeFile(filePath, contentToSave);
+      savedContentRef.current = contentToSave;
       setDirty(false);
     } finally {
       setSaving(false);
     }
-  }, [filePath, dirty, writeFile]);
+  }, [filePath, dirty, writeFile, formatOnSave]);
 
   // Auto-save after 1.5s of inactivity
   const scheduleAutoSave = useCallback(() => {
@@ -754,6 +835,15 @@ export default function Editor({
                 <button className="editor-wrap-btn" onClick={toggleBookmark} title="Toggle bookmark (Cmd+F2)">
                   Bookmark
                 </button>
+                {historyEnabled && (
+                  <button
+                    className={`editor-wrap-btn ${historyOpen ? 'active' : ''}`}
+                    onClick={historyOpen ? () => setHistoryOpen(false) : openHistory}
+                    title="File history"
+                  >
+                    History
+                  </button>
+                )}
                 {onSplit && (
                   <button className="editor-wrap-btn" onClick={onSplit} title="Split editor right">
                     Split
@@ -1024,6 +1114,51 @@ export default function Editor({
               }}
             >
               Split Right
+            </div>
+          )}
+        </div>
+      )}
+      {historyOpen && (
+        <div className="file-history-panel">
+          <div className="file-history-header">
+            <span>File History</span>
+            <button className="file-history-close" onClick={() => setHistoryOpen(false)}>
+              &times;
+            </button>
+          </div>
+          {historyLoading ? (
+            <div className="file-history-loading">Loading...</div>
+          ) : historySnapshots.length === 0 ? (
+            <div className="file-history-empty">No history yet. Snapshots are saved on each write.</div>
+          ) : (
+            <div className="file-history-list">
+              {historySnapshots.map((snap) => {
+                const date = new Date(snap.timestamp);
+                const now = Date.now();
+                const diffMs = now - date.getTime();
+                const diffMin = Math.floor(diffMs / 60000);
+                const diffH = Math.floor(diffMin / 60);
+                let label: string;
+                if (diffMin < 1) label = 'Just now';
+                else if (diffMin < 60) label = `${diffMin}m ago`;
+                else if (diffH < 24) label = `${diffH}h ago`;
+                else
+                  label = date.toLocaleDateString(undefined, {
+                    month: 'short',
+                    day: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  });
+                return (
+                  <div key={snap.filename} className="file-history-item">
+                    <span className="file-history-time">{label}</span>
+                    <span className="file-history-size">{Math.ceil(snap.size / 1024)}KB</span>
+                    <button className="file-history-restore" onClick={() => restoreSnapshot(snap.filename)}>
+                      Restore
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>

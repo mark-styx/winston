@@ -41,7 +41,7 @@ export async function createServer(config: WinstonConfig) {
   registerChatWs(app, config);
 
   // Register REST API routes
-  registerFilesApi(app);
+  registerFilesApi(app, config);
   registerConfigApi(app, config);
   registerGitApi(app, config);
   registerTerminalsApi(app, ptyManager, config);

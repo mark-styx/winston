@@ -20,7 +20,7 @@ describe('handlePing', () => {
 
     expect(result).toBe(true);
     expect(socket.send).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(socket.send.mock.calls[0][0])).toEqual({ type: 'pong' });
+    expect(JSON.parse(socket.send.mock.calls[0]![0])).toEqual({ type: 'pong' });
   });
 
   it('does not respond if socket is not open', () => {

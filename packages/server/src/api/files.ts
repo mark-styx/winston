@@ -1,10 +1,44 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
+import os from 'node:os';
 import type { FastifyInstance } from 'fastify';
+import type { WinstonConfig } from '../config.js';
 
 const execFileAsync = promisify(execFile);
+
+const PRETTIER_EXTS = new Set([
+  '.ts',
+  '.tsx',
+  '.js',
+  '.jsx',
+  '.mjs',
+  '.cjs',
+  '.json',
+  '.css',
+  '.scss',
+  '.html',
+  '.md',
+  '.yaml',
+  '.yml',
+]);
+
+/** Save a timestamped snapshot of a file's content. */
+async function saveFileSnapshot(filePath: string, content: string, maxSnapshots: number): Promise<void> {
+  const historyDir = path.join(os.homedir(), '.winston', 'file-history', filePath.replace(/\//g, '__'));
+  await fs.mkdir(historyDir, { recursive: true });
+  const timestamp = new Date().toISOString().replace(/:/g, '-');
+  const snapshotFile = path.join(historyDir, `${timestamp}.txt`);
+  await fs.writeFile(snapshotFile, content, 'utf-8');
+  // Prune: keep only the last maxSnapshots
+  const entries = await fs.readdir(historyDir);
+  const snapshots = entries.filter((e) => e.endsWith('.txt')).sort();
+  if (snapshots.length > maxSnapshots) {
+    const toDelete = snapshots.slice(0, snapshots.length - maxSnapshots);
+    await Promise.all(toDelete.map((f) => fs.unlink(path.join(historyDir, f))));
+  }
+}
 
 /** Validate and normalize a file path. Rejects null bytes. */
 function validatePath(inputPath: string): string {
@@ -56,7 +90,7 @@ const SEARCH_LINE_MAX_BUFFER = 256 * 1024;
 const SEARCH_LINE_TIMEOUT_MS = 5000;
 const SEARCH_MAX_LINES_PER_FILE = 10;
 
-export function registerFilesApi(app: FastifyInstance) {
+export function registerFilesApi(app: FastifyInstance, config?: WinstonConfig) {
   // List directories only (for folder picker)
   app.get<{ Querystring: { path?: string; showHidden?: string } }>('/api/files/dirs', async (req) => {
     const homedir = process.env.HOME || process.env.USERPROFILE || '/';
@@ -165,7 +199,42 @@ export function registerFilesApi(app: FastifyInstance) {
 
     const resolved = validatePath(filePath);
     await fs.writeFile(resolved, content, 'utf-8');
+
+    // Save file history snapshot if enabled
+    if (config?.editor?.historyEnabled !== false) {
+      const maxSnapshots = config?.editor?.historyMaxSnapshots ?? 20;
+      saveFileSnapshot(resolved, content, maxSnapshots).catch(() => {});
+    }
+
     return { path: resolved, success: true };
+  });
+
+  // Format file content via prettier
+  app.post<{ Body: { path: string; content: string } }>('/api/files/format', async (req, reply) => {
+    const { path: filePath, content } = req.body;
+    if (!filePath || content === undefined) {
+      return reply.status(400).send({ error: 'path and content are required' });
+    }
+
+    const resolved = validatePath(filePath);
+    const ext = path.extname(resolved).toLowerCase();
+
+    if (!PRETTIER_EXTS.has(ext)) {
+      return { formatted: content, changed: false };
+    }
+
+    try {
+      const bin = path.join(process.cwd(), 'node_modules', '.bin', 'prettier');
+      const formatted = execFileSync(bin, ['--stdin-filepath', resolved], {
+        input: content,
+        encoding: 'utf8',
+        cwd: process.cwd(),
+        timeout: 10000,
+      });
+      return { formatted, changed: formatted !== content };
+    } catch {
+      return { formatted: content, changed: false };
+    }
   });
 
   // Create directory
@@ -391,4 +460,70 @@ export function registerFilesApi(app: FastifyInstance) {
       return { replaced, errors };
     },
   );
+
+  // List file history snapshots
+  app.get<{ Querystring: { path: string } }>('/api/files/history', async (req, reply) => {
+    const { path: filePath } = req.query;
+    if (!filePath) {
+      return reply.status(400).send({ error: 'path is required' });
+    }
+    const resolved = validatePath(filePath);
+    const historyDir = path.join(os.homedir(), '.winston', 'file-history', resolved.replace(/\//g, '__'));
+    try {
+      const entries = await fs.readdir(historyDir);
+      const snapshots = await Promise.all(
+        entries
+          .filter((e) => e.endsWith('.txt'))
+          .sort()
+          .reverse()
+          .map(async (filename) => {
+            const stat = await fs.stat(path.join(historyDir, filename)).catch(() => null);
+            const timestamp = filename.replace('.txt', '').replace(/-(\d{2})-(\d{2})-(\d{3})Z$/, ':$1:$2.$3Z');
+            return { timestamp, size: stat?.size ?? 0, filename };
+          }),
+      );
+      return { snapshots };
+    } catch {
+      return { snapshots: [] };
+    }
+  });
+
+  // Get file history snapshot content
+  app.get<{ Querystring: { path: string; snapshot: string } }>('/api/files/history/content', async (req, reply) => {
+    const { path: filePath, snapshot } = req.query;
+    if (!filePath || !snapshot) {
+      return reply.status(400).send({ error: 'path and snapshot are required' });
+    }
+    const resolved = validatePath(filePath);
+    // Validate snapshot filename (no path traversal)
+    if (snapshot.includes('/') || snapshot.includes('\\') || !snapshot.endsWith('.txt')) {
+      return reply.status(400).send({ error: 'invalid snapshot name' });
+    }
+    const historyDir = path.join(os.homedir(), '.winston', 'file-history', resolved.replace(/\//g, '__'));
+    const snapshotPath = path.join(historyDir, snapshot);
+    const content = await fs.readFile(snapshotPath, 'utf-8');
+    return { content };
+  });
+
+  // Restore file from history snapshot
+  app.post<{ Body: { path: string; snapshot: string } }>('/api/files/history/restore', async (req, reply) => {
+    const { path: filePath, snapshot } = req.body;
+    if (!filePath || !snapshot) {
+      return reply.status(400).send({ error: 'path and snapshot are required' });
+    }
+    const resolved = validatePath(filePath);
+    if (snapshot.includes('/') || snapshot.includes('\\') || !snapshot.endsWith('.txt')) {
+      return reply.status(400).send({ error: 'invalid snapshot name' });
+    }
+    const historyDir = path.join(os.homedir(), '.winston', 'file-history', resolved.replace(/\//g, '__'));
+    const snapshotPath = path.join(historyDir, snapshot);
+    const content = await fs.readFile(snapshotPath, 'utf-8');
+    await fs.writeFile(resolved, content, 'utf-8');
+    // Save a new snapshot for the restore action
+    if (config?.editor?.historyEnabled !== false) {
+      const maxSnapshots = config?.editor?.historyMaxSnapshots ?? 20;
+      saveFileSnapshot(resolved, content, maxSnapshots).catch(() => {});
+    }
+    return { path: resolved, success: true };
+  });
 }

@@ -16,6 +16,7 @@ interface TerminalProps {
   onDied?: () => void;
   onFontSizeChange?: (size: number) => void;
   onToast?: (msg: string, type: 'success' | 'error') => void;
+  onSendToChat?: (text: string) => void;
 }
 
 export interface TerminalHandle {
@@ -27,7 +28,7 @@ export interface TerminalHandle {
 }
 
 const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
-  { sessionId = 'default', projectDir, isMobile, fontSize, onDied, onFontSizeChange, onToast },
+  { sessionId = 'default', projectDir, isMobile, fontSize, onDied, onFontSizeChange, onToast, onSendToChat },
   ref,
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -598,6 +599,24 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
             <button className="terminal-context-item" onClick={handleCopyAll}>
               {copyStatus === 'copied' ? '✓ Copied!' : 'Copy All'}
             </button>
+
+            {onSendToChat && termRef.current?.getSelection()?.trim() && (
+              <>
+                <div className="terminal-context-separator" />
+                <button
+                  className="terminal-context-item"
+                  onClick={() => {
+                    const sel = termRef.current?.getSelection() || '';
+                    if (sel.trim()) {
+                      onSendToChat(`\`\`\`\n${sel}\n\`\`\``);
+                      setContextMenu(null);
+                    }
+                  }}
+                >
+                  Send to Chat
+                </button>
+              </>
+            )}
 
             <div className="terminal-context-separator" />
 

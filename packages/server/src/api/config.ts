@@ -24,8 +24,21 @@ export function registerConfigApi(app: FastifyInstance, config: WinstonConfig) {
       agent: config.agent,
       terminal: config.terminal,
       project: config.project,
+      editor: config.editor,
     };
   });
+
+  app.put<{ Body: { formatOnSave?: boolean; historyEnabled?: boolean; historyMaxSnapshots?: number } }>(
+    '/api/config/editor',
+    async (req) => {
+      const { formatOnSave, historyEnabled, historyMaxSnapshots } = req.body;
+      if (formatOnSave !== undefined) config.editor.formatOnSave = formatOnSave;
+      if (historyEnabled !== undefined) config.editor.historyEnabled = historyEnabled;
+      if (historyMaxSnapshots !== undefined) config.editor.historyMaxSnapshots = historyMaxSnapshots;
+      saveConfig(config);
+      return { success: true, editor: config.editor };
+    },
+  );
 
   app.put<{ Body: { baseUrl?: string; model?: string; apiKey?: string; systemPrompt?: string } }>(
     '/api/config/llm',
