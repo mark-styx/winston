@@ -7,7 +7,6 @@ import { startHeartbeat, heartbeatOnMessage, stopHeartbeat } from '../hooks/wsHe
 import type { HeartbeatRefs } from '../hooks/wsHeartbeat';
 import { handleOffline, handleOnline, shouldReconnectOnClose } from '../hooks/wsOnlineOffline';
 import type { OnlineOfflineRefs } from '../hooks/wsOnlineOffline';
-import { useLongPress } from '../hooks/useLongPress';
 
 interface TerminalProps {
   sessionId?: string;
@@ -147,13 +146,6 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
       onToast?.('Failed to copy', 'error');
     }
   }, [onToast]);
-
-  // Long-press handler
-  const handleLongPress = useCallback((x: number, y: number) => {
-    setContextMenu({ x, y });
-  }, []);
-
-  const longPressHandlers = useLongPress(handleLongPress, 500);
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -343,15 +335,45 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
       if (viewport) {
         viewportRef.current = viewport;
 
-        // Track user scroll position (mobile only)
         if (isMobile) {
+          // Track user scroll position — passive so it never blocks scrolling
           const handleScroll = () => {
             wasAtBottomRef.current = isScrolledToBottom(viewport);
           };
           viewport.addEventListener('scroll', handleScroll, { passive: true });
 
+          // Long-press detection via passive native listeners so touch scrolling
+          // is never blocked. React synthetic handlers are non-passive by default
+          // which stalls the scroll pipeline on mobile.
+          let lpTimer: ReturnType<typeof setTimeout> | undefined;
+          let lpStartX = 0;
+          let lpStartY = 0;
+
+          const lpTouchStart = (e: TouchEvent) => {
+            const t = e.touches[0]!;
+            lpStartX = t.clientX;
+            lpStartY = t.clientY;
+            lpTimer = setTimeout(() => {
+              setContextMenu({ x: t.clientX, y: t.clientY });
+            }, 500);
+          };
+          const lpTouchMove = (e: TouchEvent) => {
+            const t = e.touches[0]!;
+            const dx = t.clientX - lpStartX;
+            const dy = t.clientY - lpStartY;
+            if (Math.sqrt(dx * dx + dy * dy) > 10) clearTimeout(lpTimer);
+          };
+          const lpTouchEnd = () => clearTimeout(lpTimer);
+
+          viewport.addEventListener('touchstart', lpTouchStart, { passive: true });
+          viewport.addEventListener('touchmove', lpTouchMove, { passive: true });
+          viewport.addEventListener('touchend', lpTouchEnd, { passive: true });
+
           scrollCleanupRef.current = () => {
             viewport.removeEventListener('scroll', handleScroll);
+            viewport.removeEventListener('touchstart', lpTouchStart);
+            viewport.removeEventListener('touchmove', lpTouchMove);
+            viewport.removeEventListener('touchend', lpTouchEnd);
           };
         }
       }
@@ -544,13 +566,7 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
 
   return (
     <>
-      <div
-        ref={containerRef}
-        className="terminal-container"
-        onTouchStart={isMobile ? longPressHandlers.onTouchStart : undefined}
-        onTouchMove={isMobile ? longPressHandlers.onTouchMove : undefined}
-        onTouchEnd={isMobile ? longPressHandlers.onTouchEnd : undefined}
-      />
+      <div ref={containerRef} className="terminal-container" />
 
       {contextMenu && isMobile && (
         <>
