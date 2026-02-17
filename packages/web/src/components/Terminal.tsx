@@ -208,6 +208,22 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
       sessionStorage.removeItem(snapshotKey);
       term.write(snapshot);
       restoredFromSnapshot = true;
+
+      // Remove the CSS-level opacity override once no snapshots remain.
+      // The inline <head> script adds has-term-snapshot so .terminal-container
+      // starts at opacity:1 before React mounts. Now that we've consumed this
+      // snapshot, check if any others remain; if not, remove the class so
+      // future terminals without snapshots use the normal fade-in.
+      let hasMore = false;
+      for (let i = 0; i < sessionStorage.length; i++) {
+        if ((sessionStorage.key(i) || '').indexOf('winston-term-snapshot-') === 0) {
+          hasMore = true;
+          break;
+        }
+      }
+      if (!hasMore) {
+        document.documentElement.classList.remove('has-term-snapshot');
+      }
     }
 
     // Save terminal buffer to sessionStorage on page unload so the next

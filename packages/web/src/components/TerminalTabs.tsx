@@ -24,6 +24,7 @@ type ModifierMode = 'off' | 'once' | 'locked';
 const FONT_SIZE_KEY = 'winston-terminal-font-size';
 const FONT_SIZE_MIN = 9;
 const FONT_SIZE_MAX = 20;
+const TAB_CACHE_KEY = 'winston-terminal-tabs';
 
 export default function TerminalTabs({
   projectDir,
@@ -36,8 +37,23 @@ export default function TerminalTabs({
   onToast,
   runCommandRef,
 }: TerminalTabsProps) {
-  const [tabs, setTabs] = useState<TabInfo[]>([]);
-  const [activeTab, setActiveTab] = useState('');
+  const [tabs, setTabs] = useState<TabInfo[]>(() => {
+    try {
+      const cached = sessionStorage.getItem(TAB_CACHE_KEY);
+      if (cached) return JSON.parse(cached) as TabInfo[];
+    } catch {}
+    return [];
+  });
+  const [activeTab, setActiveTab] = useState(() => {
+    try {
+      const cached = sessionStorage.getItem(TAB_CACHE_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached) as TabInfo[];
+        if (parsed.length > 0) return parsed[0]!.id;
+      }
+    } catch {}
+    return '';
+  });
   const [error, setError] = useState('');
   const termRefs = useRef<Record<string, TerminalHandle | null>>({});
   const loadedRef = useRef(false);
@@ -67,6 +83,17 @@ export default function TerminalTabs({
   // Stable ref for controlled tab (used in effects without adding as dep)
   const controlledTabRef = useRef(controlledTab);
   controlledTabRef.current = controlledTab;
+
+  // Keep sessionStorage cache in sync with tab state
+  useEffect(() => {
+    try {
+      if (tabs.length > 0) {
+        sessionStorage.setItem(TAB_CACHE_KEY, JSON.stringify(tabs));
+      } else {
+        sessionStorage.removeItem(TAB_CACHE_KEY);
+      }
+    } catch {}
+  }, [tabs]);
 
   // Expose runCommand to parent
   useEffect(() => {
@@ -99,10 +126,18 @@ export default function TerminalTabs({
     [onActiveTabChange],
   );
 
-  // Fetch existing sessions on mount and when project changes
+  // Fetch existing sessions on mount and when project changes.
+  // If we have a cached tab list in sessionStorage, Terminal components mount
+  // immediately (same render) — no waiting for a network round-trip.
   useEffect(() => {
     loadedRef.current = false;
     setError('');
+
+    // Check if we already initialized from cache (tabs set in useState initializer)
+    const hadCache = tabs.length > 0;
+    if (hadCache) {
+      loadedRef.current = true;
+    }
 
     let cancelled = false;
 
@@ -141,7 +176,8 @@ export default function TerminalTabs({
         if (cancelled) return;
         if (retryCount < 3) {
           retryTimerRef.current = setTimeout(() => loadTerminals(retryCount + 1), 2000);
-        } else {
+        } else if (!hadCache) {
+          // Only show error if we don't have a cached fallback
           setError('Failed to load terminals');
         }
       }
@@ -153,7 +189,7 @@ export default function TerminalTabs({
       cancelled = true;
       clearTimeout(retryTimerRef.current);
     };
-  }, [projectDir, setActiveTabAndSync]);
+  }, [projectDir, setActiveTabAndSync]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const addTab = useCallback(async () => {
     try {
