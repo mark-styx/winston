@@ -12,6 +12,8 @@ import { registerChatWs } from './ws/chat.js';
 import { registerConfigApi } from './api/config.js';
 import { registerGitApi } from './api/git.js';
 import { registerTerminalsApi } from './api/terminals.js';
+import { registerSentinelApi } from './api/sentinel.js';
+import { registerSentinelWs } from './ws/sentinel.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const UPLOAD_MAX_FILE_SIZE = 50 * 1024 * 1024; // 50 MB
@@ -37,12 +39,14 @@ export async function createServer(config: WinstonConfig) {
   // Register WebSocket routes
   registerTerminalWs(app, ptyManager);
   registerChatWs(app, config);
+  registerSentinelWs(app, config);
 
   // Register REST API routes
   registerFilesApi(app, config);
   registerConfigApi(app, config);
   registerGitApi(app, config);
   registerTerminalsApi(app, ptyManager, config);
+  registerSentinelApi(app, config);
 
   // Global error handler — catch unhandled route errors and return 500
   // instead of letting them crash the process.

@@ -41,6 +41,11 @@ export interface WinstonConfig {
     historyEnabled: boolean;
     historyMaxSnapshots: number;
   };
+  sentinel: {
+    enabled: boolean;
+    chesterGatewayUrl: string;
+    pollIntervalMs: number;
+  };
   quickCommands: Array<{ name: string; cmd: string }>;
 }
 
@@ -81,6 +86,11 @@ const defaults: WinstonConfig = {
     formatOnSave: false,
     historyEnabled: true,
     historyMaxSnapshots: 20,
+  },
+  sentinel: {
+    enabled: false,
+    chesterGatewayUrl: 'http://localhost:50053',
+    pollIntervalMs: 5000,
   },
   quickCommands: [],
 };
