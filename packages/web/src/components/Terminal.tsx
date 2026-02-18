@@ -207,6 +207,8 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
       revealed = true;
       clearTimeout(revealTimer);
       containerRef.current?.classList.add('terminal-ready');
+      // Focus once on first reveal (initial mount only, not reconnects)
+      term.focus();
     }
 
     function scheduleReveal() {
@@ -286,11 +288,6 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
 
         // Client-side heartbeat: detect silent iOS connection deaths
         startHeartbeat(ws, heartbeatRef.current);
-
-        // Sync PTY dimensions after connect/reconnect to prevent size mismatch
-        ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
-
-        term.focus();
       };
 
       ws.onmessage = (event) => {

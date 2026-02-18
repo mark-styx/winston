@@ -228,8 +228,13 @@ export class PtyManager {
     return sessions;
   }
 
-  /** Resize a session: tmux window + bridge PTY + headless xterm. */
+  /** Resize a session: tmux window + bridge PTY + headless xterm. No-op if dims match. */
   resize(sessionId: string, cols: number, rows: number, opts?: { projectDir?: string }): void {
+    const vte = this.vtes.get(sessionId);
+
+    // Skip if VTE already has these dimensions — avoids a tmux redraw
+    if (vte && vte.cols === cols && vte.rows === rows) return;
+
     const projectDir = opts?.projectDir || this.config.project.directory;
     const name = tmuxName(projectDir, sessionId);
     try {
@@ -238,7 +243,6 @@ export class PtyManager {
       // Session may not exist
     }
 
-    const vte = this.vtes.get(sessionId);
     if (vte) {
       try {
         vte.bridge.resize(cols, rows);
