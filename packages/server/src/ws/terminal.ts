@@ -45,7 +45,7 @@ export function registerTerminalWs(app: FastifyInstance, ptyManager: PtyManager)
 
     // Step 4: On WS close — disconnect WS, bridge + headless survive
     socket.on('close', () => {
-      ptyManager.disconnectWs(sessionId);
+      ptyManager.disconnectWs(sessionId, socket);
     });
   });
 }

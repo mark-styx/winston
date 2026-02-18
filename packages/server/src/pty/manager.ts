@@ -133,10 +133,12 @@ export class PtyManager {
 
   /**
    * Disconnect a WebSocket from a session. Bridge + headless keep running.
+   * Only nulls the ref if `ws` is still the active connection (prevents a
+   * stale close event from clobbering a newer connection on page refresh).
    */
-  disconnectWs(sessionId: string): void {
+  disconnectWs(sessionId: string, ws: WebSocket): void {
     const vte = this.vtes.get(sessionId);
-    if (vte) {
+    if (vte && vte.ws === ws) {
       vte.ws = null;
     }
   }
