@@ -2,8 +2,11 @@ import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import pty from 'node-pty';
 import type { IPty } from 'node-pty';
-import { Terminal } from '@xterm/headless';
-import { SerializeAddon } from '@xterm/addon-serialize';
+import xtermHeadless from '@xterm/headless';
+import xtermSerialize from '@xterm/addon-serialize';
+
+const { Terminal } = xtermHeadless;
+const { SerializeAddon } = xtermSerialize;
 import type { WebSocket } from 'ws';
 import type { WinstonConfig } from '../config.js';
 
@@ -20,8 +23,8 @@ function tmuxName(projectDir: string, sessionId: string): string {
 /** Persistent virtual terminal emulator state for a session. */
 interface VTEState {
   bridge: IPty;
-  headless: Terminal;
-  serializeAddon: SerializeAddon;
+  headless: InstanceType<typeof Terminal>;
+  serializeAddon: InstanceType<typeof SerializeAddon>;
   ws: WebSocket | null;
   cols: number;
   rows: number;
