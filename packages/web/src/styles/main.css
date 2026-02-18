@@ -1475,6 +1475,34 @@ button, a, [role="button"], select,
   cursor: default;
 }
 
+.settings-hint {
+  color: var(--text-muted);
+  font-size: 12px;
+  margin: 0 0 8px;
+  line-height: 1.4;
+}
+
+.settings-force-refresh {
+  background: transparent;
+  color: var(--red);
+  border: 1px solid var(--red);
+  border-radius: 8px;
+  padding: 9px 24px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  width: 100%;
+}
+
+.settings-force-refresh:hover:not(:disabled) {
+  background: var(--red);
+  color: var(--bg-primary);
+}
+
+.settings-force-refresh:disabled {
+  opacity: 0.5;
+}
+
 /* Theme selector */
 .theme-grid {
   display: grid;

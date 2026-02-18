@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import BottomSheet from './BottomSheet';
 
 interface SettingsProps {
@@ -68,6 +68,32 @@ export default function Settings({ open, onClose, onProjectDirChange, isMobile, 
   const [quickCommands, setQuickCommands] = useState<Array<{ name: string; cmd: string }>>([]);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshTimerRef = useRef<ReturnType<typeof setTimeout>>();
+
+  const forceRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      // Clear all SW caches
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+      // Unregister service workers
+      const registrations = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(registrations.map((r) => r.unregister()));
+    } catch {
+      // SW API may not be available — still reload
+    }
+    // Small delay so the user sees the button state, then hard reload
+    refreshTimerRef.current = setTimeout(() => {
+      window.location.reload();
+    }, 300);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -331,6 +357,12 @@ export default function Settings({ open, onClose, onProjectDirChange, isMobile, 
             {serverConfig.host}:{serverConfig.port}
           </span>
         </div>
+
+        <div className="settings-section-title">Troubleshooting</div>
+        <p className="settings-hint">Clears cached assets and reloads fresh from the server.</p>
+        <button className="settings-force-refresh" onClick={forceRefresh} disabled={refreshing}>
+          {refreshing ? 'Refreshing...' : 'Force Refresh'}
+        </button>
       </div>
       <div className="settings-footer">
         {status && <span className="settings-status">{status}</span>}
