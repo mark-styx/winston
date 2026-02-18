@@ -105,30 +105,27 @@ export class PtyManager {
    */
   connectWs(sessionId: string, ws: WebSocket, cols: number, rows: number, opts?: { projectDir?: string }): void {
     const projectDir = opts?.projectDir || this.config.project.directory;
-    let vte = this.vtes.get(sessionId);
+    const vte = this.vtes.get(sessionId);
 
     if (vte) {
-      // VTE exists — resize if needed, then wire up the new WS
+      // Existing VTE — resize if needed, serialize buffer for instant restore, then set WS
       if (vte.cols !== cols || vte.rows !== rows) {
         this.resize(sessionId, cols, rows, { projectDir });
       }
-    } else {
-      // No VTE — create bridge + headless xterm
-      vte = this.initVTE(sessionId, cols, rows, { projectDir });
-    }
-
-    // Serialize the headless buffer and send to client for instant restore
-    try {
-      const serialized = vte.serializeAddon.serialize();
-      if (serialized) {
-        ws.send(serialized);
+      try {
+        const serialized = vte.serializeAddon.serialize();
+        if (serialized) {
+          ws.send(serialized);
+        }
+      } catch {
+        // Serialization failed — client will see tmux redraw naturally
       }
-    } catch {
-      // Serialization failed — client will see tmux redraw naturally
+      vte.ws = ws;
+    } else {
+      // No VTE (first connect or server restarted) — create bridge + headless
+      // with WS already wired so the initial tmux redraw reaches the client
+      this.initVTE(sessionId, ws, cols, rows, { projectDir });
     }
-
-    // Replace the WS ref (only one active WS per session)
-    vte.ws = ws;
   }
 
   /**
@@ -341,7 +338,13 @@ export class PtyManager {
    * Wires bridge output to headless (always) and WS (when connected).
    * Seeds headless with tmux scrollback for server-restart recovery.
    */
-  private initVTE(sessionId: string, cols: number, rows: number, opts: { projectDir?: string }): VTEState {
+  private initVTE(
+    sessionId: string,
+    ws: WebSocket,
+    cols: number,
+    rows: number,
+    opts: { projectDir?: string },
+  ): VTEState {
     const projectDir = opts.projectDir || this.config.project.directory;
     const name = tmuxName(projectDir, sessionId);
 
@@ -389,7 +392,7 @@ export class PtyManager {
       bridge,
       headless,
       serializeAddon,
-      ws: null,
+      ws,
       cols,
       rows,
     };
