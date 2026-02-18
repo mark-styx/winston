@@ -194,36 +194,7 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
 
     let disposed = false;
     let receivedData = false;
-
-    // Smooth reveal: hide terminal during initial data burst, then fade in
-    // once data settles. Prevents flash during xterm initialization.
-    containerRef.current?.classList.remove('terminal-ready');
-    let revealed = false;
-    let revealTimer: ReturnType<typeof setTimeout>;
-    let revealDeadline = 0;
-
-    function revealTerminal() {
-      if (revealed) return;
-      revealed = true;
-      clearTimeout(revealTimer);
-      containerRef.current?.classList.add('terminal-ready');
-      // Focus once on first reveal (initial mount only, not reconnects)
-      term.focus();
-    }
-
-    function scheduleReveal() {
-      if (revealed) return;
-      // First data? Set a hard deadline so continuous output still reveals
-      if (!revealDeadline) revealDeadline = Date.now() + 300;
-      // Past deadline — reveal now
-      if (Date.now() >= revealDeadline) {
-        revealTerminal();
-        return;
-      }
-      // Reset settle timer — reveal 80ms after data stops arriving
-      clearTimeout(revealTimer);
-      revealTimer = setTimeout(revealTerminal, 80);
-    }
+    let focused = false;
 
     // Write batching: collect WS messages and flush once per animation frame
     // to avoid rendering jank from many rapid small writes
@@ -318,7 +289,11 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
           writeFrame = requestAnimationFrame(flushWriteBuffer);
         }
 
-        scheduleReveal();
+        // Focus once on first data received (initial mount only)
+        if (!focused) {
+          focused = true;
+          term.focus();
+        }
       };
 
       ws.onclose = () => {
@@ -557,7 +532,6 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
     return () => {
       disposed = true;
       if (writeFrame !== null) cancelAnimationFrame(writeFrame);
-      clearTimeout(revealTimer);
       clearTimeout(reconnectTimerRef.current);
       stopHeartbeat(heartbeatRef.current);
       document.removeEventListener('visibilitychange', onVisibility);

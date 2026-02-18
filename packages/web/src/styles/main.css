@@ -565,12 +565,6 @@ button, a, [role="button"], select,
   height: 100%;
   padding: 4px;
   background: var(--bg-primary);
-  opacity: 0;
-  transition: opacity 120ms ease-in;
-}
-
-.terminal-container.terminal-ready {
-  opacity: 1;
 }
 
 .terminal-container .xterm {
