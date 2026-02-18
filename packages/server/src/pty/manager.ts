@@ -367,7 +367,7 @@ export class PtyManager {
     }
 
     // Create headless xterm + serialize addon
-    const headless = new Terminal({ cols, rows, scrollback: 10000 });
+    const headless = new Terminal({ cols, rows, scrollback: 10000, allowProposedApi: true });
     const serializeAddon = new SerializeAddon();
     headless.loadAddon(serializeAddon);
 
