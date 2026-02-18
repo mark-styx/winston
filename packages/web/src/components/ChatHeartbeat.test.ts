@@ -8,7 +8,7 @@ import type { HeartbeatRefs } from '../hooks/wsHeartbeat';
  * The heartbeat pattern:
  * - Every 25s, check if any WS message was received in the last 25s
  * - If idle >= 25s, send {type:'ping'} through the WS
- * - Start a 10s timeout; if no message arrives, close the WS to trigger reconnect
+ * - Start a 30s timeout; if no message arrives, close the WS to trigger reconnect
  * - Any incoming message (including {type:'pong'}) resets the idle timer
  */
 
@@ -64,7 +64,7 @@ describe('WS heartbeat ping/pong', () => {
     expect(JSON.parse(ws.sent[0]!)).toEqual({ type: 'ping' });
   });
 
-  it('closes WS if no message arrives within 10s of ping', () => {
+  it('closes WS if no message arrives within 30s of ping', () => {
     startHeartbeat(ws as unknown as WebSocket, refs);
 
     // Advance to 25s — ping sent
@@ -72,12 +72,12 @@ describe('WS heartbeat ping/pong', () => {
     expect(ws.sent).toHaveLength(1);
     expect(ws.closed).toBe(false);
 
-    // Advance another 10s — timeout fires, no message received
-    vi.advanceTimersByTime(10000);
+    // Advance another 30s — timeout fires, no message received
+    vi.advanceTimersByTime(30000);
     expect(ws.closed).toBe(true);
   });
 
-  it('does NOT close WS if a message arrives before 10s timeout', () => {
+  it('does NOT close WS if a message arrives before 30s timeout', () => {
     startHeartbeat(ws as unknown as WebSocket, refs);
 
     // Advance to 25s — ping sent
@@ -88,8 +88,8 @@ describe('WS heartbeat ping/pong', () => {
     vi.advanceTimersByTime(2000);
     heartbeatOnMessage(refs);
 
-    // Advance past the 10s timeout deadline
-    vi.advanceTimersByTime(10000);
+    // Advance past the 30s timeout deadline
+    vi.advanceTimersByTime(30000);
     expect(ws.closed).toBe(false);
   });
 

@@ -307,6 +307,14 @@ export default function Chat({
     function connect() {
       if (disposed) return;
 
+      // Close any existing connection before opening a new one to prevent
+      // duplicate WS connections (e.g. heartbeat + visibility + online all firing)
+      const prev = wsRef.current;
+      if (prev && (prev.readyState === WebSocket.CONNECTING || prev.readyState === WebSocket.OPEN)) {
+        prev.onclose = null; // Prevent reconnect cascade
+        prev.close();
+      }
+
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const ws = new WebSocket(`${protocol}//${window.location.host}/ws/chat`);
       wsRef.current = ws;

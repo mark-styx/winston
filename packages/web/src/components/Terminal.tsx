@@ -267,6 +267,14 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
     function connect() {
       if (disposed) return;
 
+      // Close any existing connection before opening a new one to prevent
+      // duplicate WS connections (e.g. heartbeat + visibility + online all firing)
+      const prev = wsRef.current;
+      if (prev && (prev.readyState === WebSocket.CONNECTING || prev.readyState === WebSocket.OPEN)) {
+        prev.onclose = null; // Prevent reconnect cascade from closing the old one
+        prev.close();
+      }
+
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const wsUrl = `${protocol}//${window.location.host}/ws/terminal?session=${sessionId}&cols=${term.cols}&rows=${term.rows}`;
       const ws = new WebSocket(wsUrl);

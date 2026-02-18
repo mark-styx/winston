@@ -591,10 +591,7 @@ button, a, [role="button"], select,
 .app.mobile .terminal-container .xterm-viewport {
   -webkit-overflow-scrolling: touch;  /* iOS momentum scrolling */
   overscroll-behavior: contain;
-  will-change: scroll-position;  /* GPU optimization */
-  transform: translateZ(0); /* Force GPU acceleration */
-  backface-visibility: hidden; /* Reduce flicker */
-  perspective: 1000px; /* Enable 3D rendering context */
+  touch-action: pan-y !important;  /* Override xterm.js touch-action:none — enables native scroll */
 }
 
 /* Scrollbar styling */

@@ -1,5 +1,5 @@
 const HEARTBEAT_INTERVAL_MS = 25000;
-const HEARTBEAT_TIMEOUT_MS = 10000;
+const HEARTBEAT_TIMEOUT_MS = 30000;
 
 export interface HeartbeatRefs {
   interval: ReturnType<typeof setInterval> | undefined;
@@ -12,7 +12,8 @@ export interface HeartbeatRefs {
  * (common on iOS when the app is backgrounded).
  *
  * Every 25s, if no message has arrived, sends {type:'ping'} through the WS.
- * If no message arrives within 10s of the ping, closes the WS to trigger reconnect.
+ * If no message arrives within 30s of the ping, closes the WS to trigger reconnect.
+ * (30s timeout is lenient for mobile — iOS backgrounds/suspends timers aggressively.)
  */
 export function startHeartbeat(ws: WebSocket, refs: HeartbeatRefs): void {
   refs.lastMessageTime = Date.now();
@@ -24,12 +25,16 @@ export function startHeartbeat(ws: WebSocket, refs: HeartbeatRefs): void {
     const idle = Date.now() - refs.lastMessageTime;
     if (idle >= HEARTBEAT_INTERVAL_MS) {
       ws.send(JSON.stringify({ type: 'ping' }));
-      clearTimeout(refs.timeout);
-      refs.timeout = setTimeout(() => {
-        if (Date.now() - refs.lastMessageTime >= HEARTBEAT_TIMEOUT_MS) {
-          ws.close();
-        }
-      }, HEARTBEAT_TIMEOUT_MS);
+      // Only set timeout if one isn't already pending — avoids resetting
+      // the close deadline on every interval tick when timeout > interval
+      if (!refs.timeout) {
+        refs.timeout = setTimeout(() => {
+          refs.timeout = undefined;
+          if (Date.now() - refs.lastMessageTime >= HEARTBEAT_TIMEOUT_MS) {
+            ws.close();
+          }
+        }, HEARTBEAT_TIMEOUT_MS);
+      }
     }
   }, HEARTBEAT_INTERVAL_MS);
 }
