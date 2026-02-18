@@ -43,6 +43,10 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
   const viewportRef = useRef<HTMLElement | null>(null); // Cache viewport
   const scrollCleanupRef = useRef<(() => void) | null>(null); // Cleanup function
 
+  // Stable refs for callbacks — prevents main effect from re-running when parent re-renders
+  const onDiedRef = useRef(onDied);
+  onDiedRef.current = onDied;
+
   // Context menu state
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied'>('idle');
@@ -194,7 +198,6 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
 
     let disposed = false;
     let receivedData = false;
-    let focused = false;
 
     // Write batching: collect WS messages and flush once per animation frame
     // to avoid rendering jank from many rapid small writes
@@ -278,8 +281,8 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
             flushWriteBuffer();
           }
           term.write(data);
-          if (!disposed && onDied) {
-            onDied();
+          if (!disposed && onDiedRef.current) {
+            onDiedRef.current();
           }
           return;
         }
@@ -287,12 +290,6 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
         writeBuffer += data;
         if (writeFrame === null) {
           writeFrame = requestAnimationFrame(flushWriteBuffer);
-        }
-
-        // Focus once on first data received (initial mount only)
-        if (!focused) {
-          focused = true;
-          term.focus();
         }
       };
 
@@ -549,7 +546,7 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
       wsRef.current?.close();
       term.dispose();
     };
-  }, [sessionId, projectDir, isMobile, onDied]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sessionId, projectDir, isMobile]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Sync fontSize prop changes to the live terminal instance
   useEffect(() => {
