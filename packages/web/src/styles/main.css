@@ -577,15 +577,17 @@ button, a, [role="button"], select,
   scroll-behavior: auto; /* Instant scrolling for better responsiveness */
 }
 
-/* On mobile: allow native vertical scroll (momentum) but prevent browser zoom/horizontal gestures */
+/* On mobile: let xterm.js handle touch scrolling via JS (its viewport.handleTouchMove).
+   touch-action:none prevents the browser from hijacking the gesture — without this,
+   native scroll goes to the page body because .xterm-screen is a sibling of
+   .xterm-viewport, not a child, so the browser never finds the viewport as a
+   scrollable ancestor. */
 .app.mobile .terminal-container {
-  touch-action: pan-y;
+  touch-action: none;
 }
 
 .app.mobile .terminal-container .xterm-viewport {
-  -webkit-overflow-scrolling: touch;  /* iOS momentum scrolling */
   overscroll-behavior: contain;
-  touch-action: pan-y !important;  /* Override xterm.js touch-action:none — enables native scroll */
 }
 
 /* Scrollbar styling */
