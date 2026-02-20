@@ -82,6 +82,8 @@ export default function TerminalTabs({
 
   const [renamingTab, setRenamingTab] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
+  const [confirmingClose, setConfirmingClose] = useState<string | null>(null);
+  const confirmingCloseTimer = useRef<ReturnType<typeof setTimeout>>();
 
   // Stable ref for controlled tab (used in effects without adding as dep)
   const controlledTabRef = useRef(controlledTab);
@@ -326,6 +328,27 @@ export default function TerminalTabs({
     [renameValue],
   );
 
+  // Two-click close confirmation
+  const handleCloseClick = useCallback(
+    (id: string) => {
+      if (confirmingClose === id) {
+        clearTimeout(confirmingCloseTimer.current);
+        setConfirmingClose(null);
+        closeTab(id);
+      } else {
+        setConfirmingClose(id);
+        clearTimeout(confirmingCloseTimer.current);
+        confirmingCloseTimer.current = setTimeout(() => setConfirmingClose(null), 2000);
+      }
+    },
+    [confirmingClose, closeTab],
+  );
+
+  // Clean up confirm timer on unmount
+  useEffect(() => {
+    return () => clearTimeout(confirmingCloseTimer.current);
+  }, []);
+
   // Handle terminal death callback
   const handleTerminalDied = useCallback((sessionId: string) => {
     setTabs((prev) => prev.map((t) => (t.id === sessionId ? { ...t, alive: false } : t)));
@@ -561,7 +584,10 @@ export default function TerminalTabs({
           <div
             key={tab.id}
             className={`terminal-tab ${activeTab === tab.id ? 'active' : ''} ${tab.alive === false ? 'dead' : ''}`}
-            onClick={() => setActiveTabAndSync(tab.id)}
+            onClick={() => {
+              setConfirmingClose(null);
+              setActiveTabAndSync(tab.id);
+            }}
             onDoubleClick={() => startRename(tab.id)}
           >
             {renamingTab === tab.id ? (
@@ -583,13 +609,13 @@ export default function TerminalTabs({
             {tab.alive === false && <span className="terminal-tab-dead-dot" title="Terminal exited" />}
             {tabs.length > 1 && (
               <button
-                className="terminal-tab-close"
+                className={`terminal-tab-close ${confirmingClose === tab.id ? 'confirming' : ''}`}
                 onClick={(e) => {
                   e.stopPropagation();
-                  closeTab(tab.id);
+                  handleCloseClick(tab.id);
                 }}
               >
-                x
+                {confirmingClose === tab.id ? '?' : 'x'}
               </button>
             )}
           </div>

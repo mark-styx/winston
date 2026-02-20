@@ -2388,6 +2388,17 @@ button, a, [role="button"], select,
   color: var(--red);
 }
 
+.terminal-tab-close.confirming {
+  color: var(--red);
+  font-weight: bold;
+  animation: close-confirm-pulse 0.6s ease-in-out infinite alternate;
+}
+
+@keyframes close-confirm-pulse {
+  from { opacity: 1; }
+  to { opacity: 0.4; }
+}
+
 .terminal-tab-add {
   background: none;
   border: none;

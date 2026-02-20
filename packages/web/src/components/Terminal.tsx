@@ -1,5 +1,6 @@
 import { useEffect, useRef, useImperativeHandle, forwardRef, useState, useCallback } from 'react';
 import { Terminal as XTerm } from '@xterm/xterm';
+import { CanvasAddon } from '@xterm/addon-canvas';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import '@xterm/xterm/css/xterm.css';
@@ -158,7 +159,8 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
     const initialFontSize = fontSize ?? (isMobile ? 13 : 14);
 
     const term = new XTerm({
-      cursorBlink: true,
+      cursorBlink: !isMobile,
+      allowProposedApi: true,
       fontSize: initialFontSize,
       fontFamily: "'SF Mono', 'Monaco', 'Menlo', 'Courier New', monospace",
       theme: {
@@ -190,6 +192,12 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
     term.loadAddon(fitAddon);
     term.loadAddon(webLinksAddon);
     term.open(containerRef.current);
+    // Canvas renderer must be loaded after open() — dramatically faster than DOM renderer
+    try {
+      term.loadAddon(new CanvasAddon());
+    } catch {
+      // Fall back to DOM renderer silently if canvas is unavailable
+    }
 
     termRef.current = term;
     fitAddonRef.current = fitAddon;
@@ -707,10 +715,15 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
     window.addEventListener('offline', onOffline);
     window.addEventListener('online', onOnline);
 
+    let resizeFrame: ReturnType<typeof setTimeout> | null = null;
     const resizeObserver = new ResizeObserver((entries) => {
       const { width, height } = entries[0]!.contentRect;
       if (width > 0 && height > 0) {
-        fitAddon.fit();
+        if (resizeFrame !== null) clearTimeout(resizeFrame);
+        resizeFrame = setTimeout(() => {
+          resizeFrame = null;
+          fitAddon.fit();
+        }, 50);
       }
     });
     resizeObserver.observe(containerRef.current);
@@ -814,6 +827,7 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
     return () => {
       disposed = true;
       if (writeFrame !== null) cancelAnimationFrame(writeFrame);
+      if (resizeFrame !== null) clearTimeout(resizeFrame);
       clearTimeout(reconnectTimerRef.current);
       stopHeartbeat(heartbeatRef.current);
       document.removeEventListener('visibilitychange', onVisibility);

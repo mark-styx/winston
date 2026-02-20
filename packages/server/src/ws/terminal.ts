@@ -21,16 +21,19 @@ export function registerTerminalWs(app: FastifyInstance, ptyManager: PtyManager)
       socket.on('message', (message: Buffer | string) => {
         const data = message.toString();
 
-        // Handle JSON control messages (resize, ping)
-        try {
-          const parsed = JSON.parse(data);
-          if (parsed.type === 'resize' && parsed.cols && parsed.rows) {
-            ptyManager.resize(sessionId, parsed.cols, parsed.rows);
-            return;
+        // Handle JSON control messages (resize, ping) — only attempt parse
+        // if the message looks like JSON to avoid try/catch overhead on every keystroke
+        if (data.charCodeAt(0) === 123 /* '{' */) {
+          try {
+            const parsed = JSON.parse(data);
+            if (parsed.type === 'resize' && parsed.cols && parsed.rows) {
+              ptyManager.resize(sessionId, parsed.cols, parsed.rows);
+              return;
+            }
+            if (handlePing(parsed, socket)) return;
+          } catch {
+            // Malformed JSON — fall through to writeToSession
           }
-          if (handlePing(parsed, socket)) return;
-        } catch {
-          // Not JSON, treat as regular input
         }
 
         ptyManager.writeToSession(sessionId, data);
