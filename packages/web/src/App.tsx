@@ -17,6 +17,8 @@ import KeyboardHelp from './components/KeyboardHelp';
 import StatusBar from './components/StatusBar';
 import SymbolOutline from './components/SymbolOutline';
 import SentinelDashboard from './components/sentinel/Dashboard';
+import { SentinelProvider, useSentinel } from './components/sentinel/SentinelProvider';
+import AlertToast from './components/sentinel/AlertToast';
 import { SwUpdateBanner } from './components/SwUpdateBanner';
 import { ToastProvider, useToast } from './components/Toast';
 import { useSwUpdate } from './hooks/useSwUpdate';
@@ -210,6 +212,9 @@ function AppInner() {
   const [quickCommands, setQuickCommands] = useState<Array<{ name: string; cmd: string }>>([]);
   const isMobile = useIsMobile();
   const { toast } = useToast();
+  const { alerts, dismissAlert } = useSentinel();
+  const [sentinelBadge, setSentinelBadge] = useState(0);
+  const prevAlertCountRef = useRef(alerts.length);
   const [mountedTabs, setMountedTabs] = useState<Set<string>>(() => new Set(['terminal']));
 
   // Track visited tabs so they stay mounted (display:none) after first visit
@@ -535,6 +540,60 @@ function AppInner() {
       /* audio not available */
     }
   }, [notifySound]);
+
+  // Play sentinel alert sound (descending 660->440Hz, distinct from chat's ascending 880->1100Hz)
+  const playAlertSound = useCallback(() => {
+    if (!notifySound) return;
+    try {
+      const ctx = new AudioContext();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(660, ctx.currentTime);
+      osc.frequency.setValueAtTime(440, ctx.currentTime + 0.2);
+      gain.gain.setValueAtTime(0.15, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.4);
+      osc.start(ctx.currentTime);
+      osc.stop(ctx.currentTime + 0.4);
+    } catch {
+      /* audio not available */
+    }
+  }, [notifySound]);
+
+  // Track new sentinel alerts — badge, sound, and OS notification
+  useEffect(() => {
+    const count = alerts.length;
+    const prev = prevAlertCountRef.current;
+    prevAlertCountRef.current = count;
+    if (count <= prev) return; // no new alerts
+
+    const viewingSentinel = isMobile ? activeTab === 'sentinel' : sidebarTab === 'sentinel';
+    if (!viewingSentinel) {
+      setSentinelBadge((b) => b + (count - prev));
+    }
+    playAlertSound();
+
+    // OS notification when tab is hidden
+    if (document.hidden) {
+      if (Notification.permission === 'granted') {
+        const latest = alerts[0];
+        if (latest) {
+          new Notification(`Sentinel: ${latest.title}`, { body: latest.message, tag: 'sentinel-alert' });
+        }
+      } else if (Notification.permission === 'default') {
+        void Notification.requestPermission();
+      }
+    }
+  }, [alerts, isMobile, activeTab, sidebarTab, playAlertSound]);
+
+  // Clear sentinel badge when viewing Sentinel tab
+  useEffect(() => {
+    const viewingSentinel = isMobile ? activeTab === 'sentinel' : sidebarTab === 'sentinel';
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- coordination: clear badge on tab switch
+    if (viewingSentinel) setSentinelBadge(0);
+  }, [activeTab, sidebarTab, isMobile]);
 
   // Send text to chat input
   const sendTextToChat = useCallback(
@@ -1071,10 +1130,11 @@ function AppInner() {
               className={`mobile-tab ${activeTab === 'sentinel' ? 'active' : ''}`}
               onClick={() => setActiveTab('sentinel')}
             >
-              Sentinel
+              Sentinel{sentinelBadge > 0 && <span className="mobile-tab-badge" />}
             </button>
           </div>
         )}
+        <AlertToast alerts={alerts} onDismiss={dismissAlert} />
         <Settings
           open={settingsOpen}
           onClose={handleSettingsClose}
@@ -1207,7 +1267,7 @@ function AppInner() {
                   className={`sidebar-tab ${sidebarTab === 'sentinel' ? 'active' : ''}`}
                   onClick={() => setSidebarTab('sentinel')}
                 >
-                  Sentinel
+                  Sentinel{sentinelBadge > 0 && <span className="sidebar-tab-badge">{sentinelBadge}</span>}
                 </button>
               </div>
               {sidebarTab === 'files' && (
@@ -1403,6 +1463,7 @@ function AppInner() {
           fontSize={fontSize}
         />
       )}
+      <AlertToast alerts={alerts} onDismiss={dismissAlert} />
     </div>
   );
 }
@@ -1410,7 +1471,9 @@ function AppInner() {
 export default function App() {
   return (
     <ToastProvider>
-      <AppInner />
+      <SentinelProvider>
+        <AppInner />
+      </SentinelProvider>
     </ToastProvider>
   );
 }

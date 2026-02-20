@@ -9,7 +9,6 @@ import SessionList from './SessionList';
 import MetricsCharts from './MetricsCharts';
 import CampaignList from './CampaignList';
 import CampaignWizard from './CampaignWizard';
-import AlertToast from './AlertToast';
 import ElectionStatus from './ElectionStatus';
 
 function formatBytes(bytes: number): string {
@@ -33,7 +32,6 @@ export default function Dashboard() {
     loading,
     error,
     refresh,
-    dismissAlert,
   } = useSentinel();
   const [showFeatureForm, setShowFeatureForm] = useState(false);
   const [showCampaignWizard, setShowCampaignWizard] = useState(false);
@@ -368,9 +366,6 @@ export default function Dashboard() {
           </div>
         )}
       </div>
-
-      {/* Alert toasts */}
-      <AlertToast alerts={alerts} onDismiss={dismissAlert} />
 
       {/* Feature form modal */}
       {showFeatureForm && <FeatureForm onClose={() => setShowFeatureForm(false)} onSubmitted={refresh} />}
