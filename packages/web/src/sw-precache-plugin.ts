@@ -1,4 +1,5 @@
-import type { Plugin, OutputBundle, NormalizedOutputOptions } from 'vite';
+import type { Plugin } from 'vite';
+import type { OutputBundle, NormalizedOutputOptions } from 'rollup';
 import { readFileSync, writeFileSync } from 'fs';
 import { resolve } from 'path';
 import { createHash } from 'crypto';

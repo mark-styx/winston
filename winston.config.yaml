@@ -15,3 +15,8 @@ agent:
 terminal:
   shell: /bin/zsh
   cwd: "~"
+
+sentinel:
+  enabled: true
+  chesterGatewayUrl: http://localhost:50053
+  pollIntervalMs: 5000

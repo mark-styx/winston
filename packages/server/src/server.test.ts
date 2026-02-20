@@ -17,7 +17,7 @@ const testConfig: WinstonConfig = {
     archiveDirectory: '/tmp',
   },
   editor: { formatOnSave: false, historyEnabled: true, historyMaxSnapshots: 20 },
-  sentinel: { enabled: false, chesterGatewayUrl: 'http://localhost:50053', pollIntervalMs: 5000 },
+  sentinel: { enabled: false, chesterGatewayUrl: 'http://localhost:50053', pollIntervalMs: 5000, fallbackUrls: [] },
   quickCommands: [],
 };
 

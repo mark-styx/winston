@@ -53,11 +53,11 @@ type FetchListener = (event: {
 type MessageListener = (event: { data: unknown }) => void;
 
 function loadServiceWorker(precacheManifest?: string[], cacheVersion?: string) {
-  const listeners: Record<string, EventListener | FetchListener> = {};
+  const listeners: Record<string, EventListener | FetchListener | MessageListener> = {};
   const mockCaches = createMockCaches();
 
   const swScope: Record<string, unknown> = {
-    addEventListener: vi.fn((event: string, handler: EventListener | FetchListener) => {
+    addEventListener: vi.fn((event: string, handler: EventListener | FetchListener | MessageListener) => {
       listeners[event] = handler;
     }),
     skipWaiting: vi.fn(),

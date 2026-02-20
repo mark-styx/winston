@@ -67,6 +67,11 @@ export interface SessionInfo {
   startedAt: string;
   cost: number;
   model: string;
+  reviewScore?: number;
+  reviewPassed?: boolean;
+  reviewMode?: string;
+  roleCosts?: Record<string, number>;
+  roleTiers?: Record<string, string>;
 }
 
 export interface ProposalInfo {
@@ -77,4 +82,178 @@ export interface ProposalInfo {
   impact: string;
   author: string;
   createdAt: string;
+}
+
+export interface ClusterSnapshot {
+  timestamp: string;
+  onlineNodes: number;
+  tokensPerSec: number;
+  totalCostUsd: number;
+  activeJobs: number;
+  queuedJobs: number;
+  completedJobs: number;
+  failedJobs: number;
+}
+
+export interface JobEventInfo {
+  timestamp: string;
+  jobId: string;
+  sessionId: string;
+  nodeId: string;
+  eventType: string;
+  model: string;
+}
+
+export interface WindowSummary {
+  totalQueued: number;
+  totalStarted: number;
+  totalCompleted: number;
+  totalFailed: number;
+  avgQueueTimeMs: number;
+  avgRunTimeMs: number;
+  snapshotCount: number;
+}
+
+export interface MetricsSummary {
+  lastHour: WindowSummary | null;
+  last24h: WindowSummary | null;
+  recentSnapshots: ClusterSnapshot[];
+  recentJobs: JobEventInfo[];
+}
+
+// --- Campaign types ---
+
+export interface CampaignInfo {
+  id: string;
+  name: string;
+  status: string;
+  mode: string;
+  totalFeatures: number;
+  completedCount: number;
+  failedCount: number;
+  totalCost: number;
+  budget: number;
+  createdAt: string;
+  updatedAt: string;
+  currentIteration?: number;
+  maxIterations?: number;
+  clusterTier?: string;
+  maxParallelism?: number;
+}
+
+export interface CampaignDetail extends CampaignInfo {
+  northStarPath: string;
+  features: CampaignFeature[];
+  completedWork?: WorkSummary[];
+  failedWork?: WorkSummary[];
+}
+
+export interface CampaignFeature {
+  name: string;
+  description: string;
+  status: string;
+  sessionId: string;
+  branch: string;
+  prNumber?: number;
+  prUrl?: string;
+  cost: number;
+  score: number;
+  nodeId?: string;
+  dependsOn?: string[];
+  startedAt?: string;
+  completedAt?: string;
+}
+
+export interface WorkSummary {
+  id: string;
+  title: string;
+  description: string;
+  cost: number;
+  error?: string;
+}
+
+// --- Election types ---
+
+export interface LeaderInfo {
+  nodeId: string;
+  hostname: string;
+  electionTerm: number;
+  electedAt: string;
+  httpAddress: string;
+  grpcAddress: string;
+  daemonAddress: string;
+}
+
+export interface ElectionInfo {
+  enabled: boolean;
+  leader?: LeaderInfo;
+  electionTerm?: number;
+  message?: string;
+}
+
+// --- Alert & Session event types ---
+
+export interface AlertNotification {
+  id: string;
+  severity: string;
+  title: string;
+  message: string;
+  sourceNodeId?: string;
+  sourceJobId?: string;
+  timestamp: string;
+}
+
+export interface SessionEventData {
+  phase: string;
+  agentRole: string;
+  message: string;
+  progress: number;
+  timestamp: string;
+  eventType: string;
+}
+
+export interface SentinelEvent {
+  eventId: string;
+  timestamp: string;
+  type: string;
+  node?: { nodeId: string; newStatus: string; reason: string };
+  job?: { jobId: string; sessionId: string; nodeId: string; newStatus: string; error: string };
+  session?: {
+    sessionId: string;
+    phase: string;
+    agentRole: string;
+    message: string;
+    progress: number;
+  };
+  metrics?: {
+    onlineNodes: number;
+    activeJobs: number;
+    queuedJobs: number;
+    tokPerSec: number;
+    totalCost: number;
+  };
+  alert?: {
+    severity: string;
+    title: string;
+    message: string;
+    sourceNodeId?: string;
+    sourceJobId?: string;
+  };
+  proposal?: {
+    proposalId: string;
+    title: string;
+    author: string;
+    action: string;
+  };
+}
+
+export interface CampaignTemplate {
+  key: string;
+  language: string;
+  framework?: string;
+  name: string;
+  goals: string[];
+  constraints: string[];
+  tenets: string[];
+  suggestedFeatures: string[];
 }

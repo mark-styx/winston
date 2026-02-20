@@ -328,44 +328,329 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
         viewportRef.current = viewport;
 
         if (isMobile) {
-          // Track user scroll position — passive so it never blocks scrolling
+          // Force touch-action:none on xterm-screen directly — iOS Safari
+          // ignores inherited touch-action from ancestors, causing native
+          // gesture handling to swallow touch events before JS sees them.
+          // Belt-and-suspenders: also set via CSS (.app.mobile .xterm-screen).
+          const screen = containerRef.current?.querySelector('.xterm-screen') as HTMLElement;
+          if (screen) screen.style.touchAction = 'none';
+          viewport.style.touchAction = 'none';
+
           const handleScroll = () => {
             wasAtBottomRef.current = isScrolledToBottom(viewport);
           };
           viewport.addEventListener('scroll', handleScroll, { passive: true });
 
-          // Long-press detection via passive native listeners so touch scrolling
-          // is never blocked. React synthetic handlers are non-passive by default
-          // which stalls the scroll pipeline on mobile.
-          let lpTimer: ReturnType<typeof setTimeout> | undefined;
-          let lpStartX = 0;
-          let lpStartY = 0;
+          // === Mobile touch: scroll, momentum, long-press, text selection ===
+          //
+          // xterm.js's built-in touch scroll relies on manipulating
+          // .xterm-viewport.scrollTop, but .xterm-screen is a SIBLING of
+          // .xterm-viewport — touch events never bubble through it, and the
+          // JS fallback in Viewport.handleTouchMove is unreliable on iOS.
+          //
+          // We bypass it entirely: capture-phase handlers intercept touch
+          // before xterm sees it, and we call term.scrollLines() — xterm's
+          // own public API — to scroll the buffer directly.
+          const container = containerRef.current!;
 
-          const lpTouchStart = (e: TouchEvent) => {
+          let activeTouchId: number | null = null;
+          let startX = 0;
+          let startY = 0;
+          let lastY = 0;
+          let isScrolling = false;
+          let isSelecting = false; // drag-to-select mode after long-press
+          let selAnchorCol = 0; // selection anchor (where long-press started)
+          let selAnchorRow = 0;
+          let scrollAccum = 0; // sub-line accumulator
+          let lpTimer: ReturnType<typeof setTimeout> | undefined;
+          const velSamples: Array<{ y: number; t: number }> = [];
+          let momentumFrame: number | null = null;
+          let momentumAccum = 0;
+
+          const lineHeight = () => viewport.clientHeight / term.rows;
+          const charWidth = () => viewport.clientWidth / term.cols;
+
+          // Scroll helper: handles both normal viewport scrolling and
+          // mouse-mode scrolling (e.g. tmux with `mouse on`).
+          // When mouse tracking is active, xterm's alternate buffer has
+          // no scrollback so term.scrollLines() is a no-op. Instead we
+          // send SGR-encoded mouse wheel events through the WebSocket so
+          // tmux receives them and scrolls its own history.
+          const doScroll = (lines: number) => {
+            if (lines === 0) return;
+            if (term.modes.mouseTrackingMode !== 'none') {
+              // Mouse mode active — send wheel events to the application
+              const ws = wsRef.current;
+              if (!ws || ws.readyState !== WebSocket.OPEN) return;
+              const col = Math.floor(term.cols / 2) + 1; // 1-indexed center
+              const row = Math.floor(term.rows / 2) + 1;
+              const code = lines > 0 ? 65 : 64; // 65=wheel-down, 64=wheel-up
+              const count = Math.abs(lines);
+              let data = '';
+              for (let i = 0; i < count; i++) {
+                data += `\x1b[<${code};${col};${row}M`;
+              }
+              ws.send(data);
+            } else {
+              term.scrollLines(lines);
+            }
+          };
+
+          // Convert touch position to buffer (col, row)
+          const touchToCell = (clientX: number, clientY: number) => {
+            const lh = lineHeight();
+            const cw = charWidth();
+            const rect = viewport.getBoundingClientRect();
+            const col = Math.min(Math.max(Math.floor((clientX - rect.left) / cw), 0), term.cols - 1);
+            const row = Math.min(Math.max(Math.floor((clientY - rect.top) / lh), 0), term.rows - 1);
+            return { col, bufRow: row + term.buffer.active.viewportY };
+          };
+
+          const cancelMomentum = () => {
+            if (momentumFrame !== null) {
+              cancelAnimationFrame(momentumFrame);
+              momentumFrame = null;
+            }
+            momentumAccum = 0;
+          };
+          const cancelLongPress = () => {
+            if (lpTimer !== undefined) {
+              clearTimeout(lpTimer);
+              lpTimer = undefined;
+            }
+          };
+          const reset = () => {
+            cancelMomentum();
+            cancelLongPress();
+            activeTouchId = null;
+            isScrolling = false;
+            isSelecting = false;
+            scrollAccum = 0;
+          };
+
+          // --- touchstart (capture, passive) ---
+          const onStart = (e: TouchEvent) => {
+            if (e.touches.length !== 1) {
+              reset();
+              return;
+            }
+            cancelMomentum();
             const t = e.touches[0]!;
-            lpStartX = t.clientX;
-            lpStartY = t.clientY;
+            activeTouchId = t.identifier;
+            startX = t.clientX;
+            startY = t.clientY;
+            lastY = t.pageY;
+            isScrolling = false;
+            isSelecting = false;
+            scrollAccum = 0;
+            velSamples.length = 0;
+            velSamples.push({ y: t.pageY, t: performance.now() });
+
+            const lx = t.clientX,
+              ly = t.clientY;
             lpTimer = setTimeout(() => {
-              setContextMenu({ x: t.clientX, y: t.clientY });
+              lpTimer = undefined;
+              if (!isScrolling) {
+                // Enter drag-to-select mode
+                isSelecting = true;
+                haptic(15);
+
+                // Set anchor at touch position
+                const { col, bufRow } = touchToCell(lx, ly);
+                selAnchorCol = col;
+                selAnchorRow = bufRow;
+
+                // Initial selection: select the word under the finger
+                const line = term.buffer.active.getLine(bufRow);
+                if (line) {
+                  const text = line.translateToString(true);
+                  let wStart = col;
+                  let wEnd = col;
+                  while (wStart > 0 && /\S/.test(text[wStart - 1] ?? '')) wStart--;
+                  while (wEnd < text.length - 1 && /\S/.test(text[wEnd + 1] ?? '')) wEnd++;
+                  const len = wEnd - wStart + 1;
+                  if (len > 0 && text.slice(wStart, wEnd + 1).trim()) {
+                    term.select(wStart, bufRow, len);
+                  } else {
+                    // No word — select single char as visual feedback
+                    term.select(col, bufRow, 1);
+                  }
+                }
+              }
             }, 500);
           };
-          const lpTouchMove = (e: TouchEvent) => {
-            const t = e.touches[0]!;
-            const dx = t.clientX - lpStartX;
-            const dy = t.clientY - lpStartY;
-            if (Math.sqrt(dx * dx + dy * dy) > 10) clearTimeout(lpTimer);
-          };
-          const lpTouchEnd = () => clearTimeout(lpTimer);
 
-          viewport.addEventListener('touchstart', lpTouchStart, { passive: true });
-          viewport.addEventListener('touchmove', lpTouchMove, { passive: true });
-          viewport.addEventListener('touchend', lpTouchEnd, { passive: true });
+          // --- touchmove (capture, non-passive) ---
+          const onMove = (e: TouchEvent) => {
+            if (e.touches.length !== 1) {
+              reset();
+              return;
+            }
+            const t = e.touches[0]!;
+
+            // Re-init after multi-touch ended
+            if (activeTouchId === null) {
+              activeTouchId = t.identifier;
+              startX = t.clientX;
+              startY = t.clientY;
+              lastY = t.pageY;
+              isScrolling = false;
+              isSelecting = false;
+              scrollAccum = 0;
+              velSamples.length = 0;
+              velSamples.push({ y: t.pageY, t: performance.now() });
+              return;
+            }
+            if (t.identifier !== activeTouchId) return;
+
+            // In selection mode: drag extends the selection
+            if (isSelecting) {
+              e.preventDefault();
+              e.stopPropagation();
+
+              const { col: curCol, bufRow: curRow } = touchToCell(t.clientX, t.clientY);
+
+              // Determine start and end (handle dragging backwards)
+              let sCol: number, sRow: number, eCol: number, eRow: number;
+              if (curRow < selAnchorRow || (curRow === selAnchorRow && curCol < selAnchorCol)) {
+                sCol = curCol;
+                sRow = curRow;
+                eCol = selAnchorCol;
+                eRow = selAnchorRow;
+              } else {
+                sCol = selAnchorCol;
+                sRow = selAnchorRow;
+                eCol = curCol;
+                eRow = curRow;
+              }
+
+              // Calculate selection length spanning rows
+              const cols = term.cols;
+              let length: number;
+              if (sRow === eRow) {
+                length = eCol - sCol + 1;
+              } else {
+                length = cols - sCol + (eRow - sRow - 1) * cols + eCol + 1;
+              }
+
+              if (length > 0) {
+                term.select(sCol, sRow, length);
+              }
+              return;
+            }
+
+            const dy = t.clientY - startY;
+            const dx = t.clientX - startX;
+            if (Math.abs(dy) > 10 || Math.abs(dx) > 10) cancelLongPress();
+
+            if (!isScrolling && Math.abs(dy) > 5) {
+              isScrolling = true;
+              cancelLongPress();
+            }
+
+            if (isScrolling) {
+              e.preventDefault();
+              e.stopPropagation();
+
+              const deltaPx = lastY - t.pageY; // positive = scroll down
+              const lh = lineHeight();
+              scrollAccum += deltaPx / lh;
+              const lines = Math.trunc(scrollAccum);
+              if (lines !== 0) {
+                doScroll(lines);
+                scrollAccum -= lines;
+              }
+
+              velSamples.push({ y: t.pageY, t: performance.now() });
+              if (velSamples.length > 6) velSamples.shift();
+            }
+
+            lastY = t.pageY;
+          };
+
+          // --- touchend (capture, passive) ---
+          const onEnd = (e: TouchEvent) => {
+            let found = false;
+            for (let i = 0; i < e.changedTouches.length; i++) {
+              if (e.changedTouches[i]!.identifier === activeTouchId) {
+                found = true;
+                break;
+              }
+            }
+            if (!found) return;
+            cancelLongPress();
+
+            // Selection mode: show context menu on release
+            if (isSelecting) {
+              e.stopPropagation();
+              const touch = e.changedTouches[0]!;
+              const sel = term.getSelection();
+              if (sel && sel.trim()) {
+                setContextMenu({ x: touch.clientX, y: touch.clientY });
+              }
+              isSelecting = false;
+              activeTouchId = null;
+              return;
+            }
+
+            if (isScrolling) {
+              e.stopPropagation();
+              // Momentum
+              if (velSamples.length >= 2) {
+                const last = velSamples[velSamples.length - 1]!;
+                const first = velSamples[0]!;
+                const dt = last.t - first.t;
+                if (dt > 0 && dt < 300) {
+                  let vel = -(last.y - first.y) / dt; // px/ms
+                  if (Math.abs(vel) > 0.3) {
+                    vel = Math.max(-4, Math.min(4, vel));
+                    let lastTime = performance.now();
+                    momentumAccum = 0;
+
+                    const step = () => {
+                      const now = performance.now();
+                      const frameDt = now - lastTime;
+                      lastTime = now;
+
+                      const lh = lineHeight();
+                      momentumAccum += (vel * frameDt) / lh;
+                      const lines = Math.trunc(momentumAccum);
+                      if (lines !== 0) {
+                        doScroll(lines);
+                        momentumAccum -= lines;
+                      }
+
+                      vel *= Math.pow(0.97, frameDt / 16);
+                      if (Math.abs(vel) > 0.05) {
+                        momentumFrame = requestAnimationFrame(step);
+                      } else {
+                        momentumFrame = null;
+                      }
+                    };
+                    momentumFrame = requestAnimationFrame(step);
+                  }
+                }
+              }
+            }
+
+            activeTouchId = null;
+            isScrolling = false;
+            scrollAccum = 0;
+          };
+
+          // Capture phase fires before xterm.js's bubbling handlers on .xterm
+          container.addEventListener('touchstart', onStart, { capture: true, passive: true });
+          container.addEventListener('touchmove', onMove, { capture: true, passive: false });
+          container.addEventListener('touchend', onEnd, { capture: true, passive: true });
+          container.addEventListener('touchcancel', reset, { capture: true, passive: true });
 
           scrollCleanupRef.current = () => {
             viewport.removeEventListener('scroll', handleScroll);
-            viewport.removeEventListener('touchstart', lpTouchStart);
-            viewport.removeEventListener('touchmove', lpTouchMove);
-            viewport.removeEventListener('touchend', lpTouchEnd);
+            container.removeEventListener('touchstart', onStart, { capture: true } as EventListenerOptions);
+            container.removeEventListener('touchmove', onMove, { capture: true } as EventListenerOptions);
+            container.removeEventListener('touchend', onEnd, { capture: true } as EventListenerOptions);
+            container.removeEventListener('touchcancel', reset, { capture: true } as EventListenerOptions);
+            reset();
           };
         }
       }

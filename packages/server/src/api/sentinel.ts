@@ -30,6 +30,15 @@ export function registerSentinelApi(app: FastifyInstance, config: WinstonConfig)
     }
   });
 
+  // Metrics (time-series snapshots + summaries)
+  app.get('/api/sentinel/metrics', async (_req, reply) => {
+    try {
+      return await client.getMetrics();
+    } catch (err: unknown) {
+      return reply.status(502).send({ error: errorMessage(err, 'Failed to fetch metrics') });
+    }
+  });
+
   // List jobs
   app.get('/api/sentinel/jobs', async (_req, reply) => {
     try {
@@ -98,4 +107,100 @@ export function registerSentinelApi(app: FastifyInstance, config: WinstonConfig)
       }
     },
   );
+
+  // --- Node action endpoints ---
+
+  // Drain a node
+  app.post<{ Params: { id: string } }>('/api/sentinel/nodes/:id/drain', async (req, reply) => {
+    try {
+      return await client.drainNode(req.params.id);
+    } catch (err: unknown) {
+      return reply.status(502).send({ error: errorMessage(err, 'Failed to drain node') });
+    }
+  });
+
+  // Kick a node
+  app.post<{ Params: { id: string } }>('/api/sentinel/nodes/:id/kick', async (req, reply) => {
+    try {
+      return await client.kickNode(req.params.id);
+    } catch (err: unknown) {
+      return reply.status(502).send({ error: errorMessage(err, 'Failed to kick node') });
+    }
+  });
+
+  // --- Campaign endpoints ---
+
+  // List campaigns
+  app.get('/api/sentinel/campaigns', async (_req, reply) => {
+    try {
+      return await client.getCampaigns();
+    } catch (err: unknown) {
+      return reply.status(502).send({ error: errorMessage(err, 'Failed to fetch campaigns') });
+    }
+  });
+
+  // Get campaign detail
+  app.get<{ Params: { id: string } }>('/api/sentinel/campaigns/:id', async (req, reply) => {
+    try {
+      return await client.getCampaign(req.params.id);
+    } catch (err: unknown) {
+      return reply.status(502).send({ error: errorMessage(err, 'Failed to fetch campaign') });
+    }
+  });
+
+  // Start new campaign
+  app.post<{
+    Body: {
+      northStarPath?: string;
+      northStarYaml?: string;
+      mode?: string;
+      budget?: number;
+      cluster?: boolean;
+    };
+  }>('/api/sentinel/campaigns', async (req, reply) => {
+    try {
+      return await client.startCampaign(req.body);
+    } catch (err: unknown) {
+      return reply.status(502).send({ error: errorMessage(err, 'Failed to start campaign') });
+    }
+  });
+
+  // Pause campaign
+  app.post<{ Params: { id: string } }>('/api/sentinel/campaigns/:id/pause', async (req, reply) => {
+    try {
+      await client.pauseCampaign(req.params.id);
+      return { success: true };
+    } catch (err: unknown) {
+      return reply.status(502).send({ error: errorMessage(err, 'Failed to pause campaign') });
+    }
+  });
+
+  // Resume campaign
+  app.post<{ Params: { id: string } }>('/api/sentinel/campaigns/:id/resume', async (req, reply) => {
+    try {
+      await client.resumeCampaign(req.params.id);
+      return { success: true };
+    } catch (err: unknown) {
+      return reply.status(502).send({ error: errorMessage(err, 'Failed to resume campaign') });
+    }
+  });
+
+  // Stop campaign
+  app.post<{ Params: { id: string } }>('/api/sentinel/campaigns/:id/stop', async (req, reply) => {
+    try {
+      await client.stopCampaign(req.params.id);
+      return { success: true };
+    } catch (err: unknown) {
+      return reply.status(502).send({ error: errorMessage(err, 'Failed to stop campaign') });
+    }
+  });
+
+  // Get campaign templates
+  app.get('/api/sentinel/campaigns/templates', async (_req, reply) => {
+    try {
+      return await client.getCampaignTemplates();
+    } catch (err: unknown) {
+      return reply.status(502).send({ error: errorMessage(err, 'Failed to fetch templates') });
+    }
+  });
 }

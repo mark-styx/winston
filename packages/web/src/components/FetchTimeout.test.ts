@@ -133,7 +133,7 @@ describe('fetch timeout behavior', () => {
     // Simulates the exact pattern used in App.tsx/Chat.tsx:
     // fetch(url, { signal: AbortSignal.timeout(ms) }).then(...).catch(() => {})
     // Without a timeout signal, this would hang forever.
-    globalThis.fetch = vi.fn((_url: string, init?: RequestInit) => {
+    globalThis.fetch = vi.fn((_url: string | URL | Request, init?: RequestInit) => {
       return new Promise<Response>((_, reject) => {
         init?.signal?.addEventListener('abort', () => {
           reject(init.signal!.reason);

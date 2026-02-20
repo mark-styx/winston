@@ -41,7 +41,7 @@ describe('Wake Lock utilities', () => {
   let originalWakeLock: unknown;
 
   beforeEach(() => {
-    originalWakeLock = (navigator as Record<string, unknown>).wakeLock;
+    originalWakeLock = (navigator as unknown as Record<string, unknown>).wakeLock;
     refs = { sentinel: null };
     sentinel = createMockSentinel();
     requestFn = vi.fn().mockResolvedValue(sentinel);
@@ -58,7 +58,7 @@ describe('Wake Lock utilities', () => {
         configurable: true,
       });
     } else {
-      delete (navigator as Record<string, unknown>).wakeLock;
+      delete (navigator as unknown as Record<string, unknown>).wakeLock;
     }
   });
 

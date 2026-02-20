@@ -1,5 +1,17 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import type { ClusterState, NodeCapability, JobInfo, SessionInfo, ProposalInfo } from './types';
+import type {
+  ClusterState,
+  NodeCapability,
+  JobInfo,
+  SessionInfo,
+  ProposalInfo,
+  MetricsSummary,
+  CampaignInfo,
+  AlertNotification,
+  SentinelEvent,
+  SessionEventData,
+  ElectionInfo,
+} from './types';
 
 interface SentinelData {
   cluster: ClusterState | null;
@@ -7,9 +19,16 @@ interface SentinelData {
   jobs: JobInfo[];
   sessions: SessionInfo[];
   proposals: ProposalInfo[];
+  campaigns: CampaignInfo[];
+  metrics: MetricsSummary | null;
+  election: ElectionInfo | null;
+  alerts: AlertNotification[];
+  sessionEvents: Record<string, SessionEventData[]>;
   loading: boolean;
   error: string | null;
   refresh: () => void;
+  dismissAlert: (id: string) => void;
+  clearAlerts: () => void;
 }
 
 export function useSentinel(): SentinelData {
@@ -17,42 +36,52 @@ export function useSentinel(): SentinelData {
   const [jobs, setJobs] = useState<JobInfo[]>([]);
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [proposals, setProposals] = useState<ProposalInfo[]>([]);
+  const [campaigns, setCampaigns] = useState<CampaignInfo[]>([]);
+  const [metrics, setMetrics] = useState<MetricsSummary | null>(null);
+  const [election, setElection] = useState<ElectionInfo | null>(null);
+  const [alerts, setAlerts] = useState<AlertNotification[]>([]);
+  const [sessionEvents, setSessionEvents] = useState<Record<string, SessionEventData[]>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
 
+  const fetchingRef = useRef(false);
+
   const fetchAll = useCallback(async () => {
+    if (fetchingRef.current) return;
+    fetchingRef.current = true;
     try {
       setLoading(true);
       setError(null);
 
-      const [clusterRes, jobsRes, sessionsRes, proposalsRes] = await Promise.all([
+      const [clusterRes, jobsRes, sessionsRes, proposalsRes, metricsRes, campaignsRes] = await Promise.all([
         fetch('/api/sentinel/cluster'),
         fetch('/api/sentinel/jobs'),
         fetch('/api/sentinel/sessions'),
         fetch('/api/sentinel/proposals'),
+        fetch('/api/sentinel/metrics'),
+        fetch('/api/sentinel/campaigns'),
       ]);
 
-      if (clusterRes.ok) {
-        const data = (await clusterRes.json()) as ClusterState;
-        setCluster(data);
-      }
-      if (jobsRes.ok) {
-        const data = (await jobsRes.json()) as JobInfo[];
-        setJobs(data);
-      }
-      if (sessionsRes.ok) {
-        const data = (await sessionsRes.json()) as SessionInfo[];
-        setSessions(data);
-      }
-      if (proposalsRes.ok) {
-        const data = (await proposalsRes.json()) as ProposalInfo[];
-        setProposals(data);
-      }
+      // Parse all JSON bodies first, then set state in one synchronous batch
+      const clusterData = clusterRes.ok ? ((await clusterRes.json()) as ClusterState) : null;
+      const jobsData = jobsRes.ok ? ((await jobsRes.json()) as JobInfo[]) : null;
+      const sessionsData = sessionsRes.ok ? ((await sessionsRes.json()) as SessionInfo[]) : null;
+      const proposalsData = proposalsRes.ok ? ((await proposalsRes.json()) as ProposalInfo[]) : null;
+      const metricsData = metricsRes.ok ? ((await metricsRes.json()) as MetricsSummary) : null;
+      const campaignsData = campaignsRes.ok ? ((await campaignsRes.json()) as CampaignInfo[]) : null;
+
+      if (clusterData) setCluster(clusterData);
+      if (jobsData) setJobs(jobsData);
+      if (sessionsData) setSessions(sessionsData);
+      if (proposalsData) setProposals(proposalsData);
+      if (metricsData) setMetrics(metricsData);
+      if (campaignsData) setCampaigns(campaignsData);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to fetch cluster state');
     } finally {
       setLoading(false);
+      fetchingRef.current = false;
     }
   }, []);
 
@@ -67,6 +96,7 @@ export function useSentinel(): SentinelData {
       try {
         const msg = JSON.parse(event.data as string) as {
           type: string;
+          eventType?: string;
           data?: unknown;
           message?: string;
         };
@@ -83,6 +113,45 @@ export function useSentinel(): SentinelData {
           case 'proposals':
             setProposals(msg.data as ProposalInfo[]);
             break;
+          case 'campaigns':
+            setCampaigns(msg.data as CampaignInfo[]);
+            break;
+          case 'election':
+            setElection(msg.data as ElectionInfo);
+            break;
+          case 'event': {
+            const ev = msg.data as SentinelEvent;
+            // Handle alert events
+            if (ev.alert) {
+              const notification: AlertNotification = {
+                id: ev.eventId,
+                severity: ev.alert.severity,
+                title: ev.alert.title,
+                message: ev.alert.message,
+                sourceNodeId: ev.alert.sourceNodeId,
+                sourceJobId: ev.alert.sourceJobId,
+                timestamp: ev.timestamp,
+              };
+              setAlerts((prev) => [notification, ...prev].slice(0, 50));
+            }
+            // Handle session events
+            if (ev.session && ev.type.startsWith('session_')) {
+              const sessionEvt: SessionEventData = {
+                phase: ev.session.phase,
+                agentRole: ev.session.agentRole,
+                message: ev.session.message,
+                progress: ev.session.progress,
+                timestamp: ev.timestamp,
+                eventType: ev.type,
+              };
+              setSessionEvents((prev) => {
+                const sid = ev.session!.sessionId;
+                const existing = prev[sid] ?? [];
+                return { ...prev, [sid]: [...existing, sessionEvt].slice(-100) };
+              });
+            }
+            break;
+          }
           case 'error':
             setError(msg.message ?? 'Unknown error');
             break;
@@ -108,14 +177,40 @@ export function useSentinel(): SentinelData {
   }, [fetchAll]);
 
   const refresh = useCallback(() => {
-    // Send refresh via WebSocket if connected, also re-fetch via HTTP
+    // Prefer WS refresh — server polls Chester and broadcasts changes back.
+    // Only fall back to HTTP if WS is not connected.
     if (wsRef.current?.readyState === 1) {
       wsRef.current.send(JSON.stringify({ type: 'refresh' }));
+    } else {
+      void fetchAll();
     }
-    void fetchAll();
   }, [fetchAll]);
+
+  const dismissAlert = useCallback((id: string) => {
+    setAlerts((prev) => prev.filter((a) => a.id !== id));
+  }, []);
+
+  const clearAlerts = useCallback(() => {
+    setAlerts([]);
+  }, []);
 
   const nodes = cluster?.nodes ?? [];
 
-  return { cluster, nodes, jobs, sessions, proposals, loading, error, refresh };
+  return {
+    cluster,
+    nodes,
+    jobs,
+    sessions,
+    proposals,
+    campaigns,
+    metrics,
+    election,
+    alerts,
+    sessionEvents,
+    loading,
+    error,
+    refresh,
+    dismissAlert,
+    clearAlerts,
+  };
 }

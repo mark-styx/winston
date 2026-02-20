@@ -577,13 +577,18 @@ button, a, [role="button"], select,
   scroll-behavior: auto; /* Instant scrolling for better responsiveness */
 }
 
-/* On mobile: let xterm.js handle touch scrolling via JS (its viewport.handleTouchMove).
-   touch-action:none prevents the browser from hijacking the gesture — without this,
-   native scroll goes to the page body because .xterm-screen is a sibling of
-   .xterm-viewport, not a child, so the browser never finds the viewport as a
-   scrollable ancestor. */
+/* Mobile touch: touch-action:none MUST be on .xterm-screen directly — iOS Safari
+   does not reliably inherit touch-action from ancestors. The screen element is the
+   actual touch target (sibling of .xterm-viewport, not child), so Safari checks
+   its touch-action independently. See xtermjs/xterm.js#5377. */
 .app.mobile .terminal-container {
   touch-action: none;
+}
+.app.mobile .xterm-screen {
+  touch-action: none !important;
+}
+.app.mobile .xterm-viewport {
+  touch-action: none !important;
 }
 
 .app.mobile .terminal-container .xterm-viewport {

@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'fs'
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { swPrecachePlugin } from './sw-precache-plugin';
-import type { OutputBundle, NormalizedOutputOptions } from 'vite';
+import type { OutputBundle, NormalizedOutputOptions } from 'rollup';
 
 describe('swPrecachePlugin', () => {
   let tempDir: string;
@@ -52,7 +52,7 @@ describe('swPrecachePlugin', () => {
     // Extract the manifest from the first line
     const match = content.match(/const __SW_PRECACHE_MANIFEST__ = (\[.*?\]);/);
     expect(match).toBeTruthy();
-    const manifest = JSON.parse(match![1]);
+    const manifest = JSON.parse(match![1]!);
     expect(manifest).toContain('/');
     expect(manifest).toContain('/index.html');
   });
@@ -67,7 +67,7 @@ describe('swPrecachePlugin', () => {
     callPlugin(bundle);
     const content = readFileSync(join(outDir, 'sw.js'), 'utf-8');
     const match = content.match(/const __SW_PRECACHE_MANIFEST__ = (\[.*?\]);/);
-    const manifest = JSON.parse(match![1]);
+    const manifest = JSON.parse(match![1]!);
     expect(manifest).toContain('/assets/index-abc123.js');
     expect(manifest).toContain('/assets/vendor-def456.js');
     expect(manifest).toContain('/assets/style-ghi789.css');
@@ -83,7 +83,7 @@ describe('swPrecachePlugin', () => {
     callPlugin(bundle);
     const content = readFileSync(join(outDir, 'sw.js'), 'utf-8');
     const match = content.match(/const __SW_PRECACHE_MANIFEST__ = (\[.*?\]);/);
-    const manifest = JSON.parse(match![1]);
+    const manifest = JSON.parse(match![1]!);
     expect(manifest).toContain('/assets/index-abc123.js');
     expect(manifest).not.toContain('/assets/logo-xyz.png');
     expect(manifest).not.toContain('/assets/font-abc.woff2');
@@ -93,7 +93,7 @@ describe('swPrecachePlugin', () => {
     callPlugin({} as OutputBundle);
     const content = readFileSync(join(outDir, 'sw.js'), 'utf-8');
     const match = content.match(/const __SW_PRECACHE_MANIFEST__ = (\[.*?\]);/);
-    const manifest = JSON.parse(match![1]);
+    const manifest = JSON.parse(match![1]!);
     expect(manifest).toContain('/manifest.json');
     expect(manifest).toContain('/icon.svg');
     expect(manifest).toContain('/icon-192.png');
@@ -166,7 +166,7 @@ describe('swPrecachePlugin', () => {
     callPlugin(bundle);
     const content = readFileSync(join(outDir, 'sw.js'), 'utf-8');
     const match = content.match(/const __SW_PRECACHE_MANIFEST__ = (\[.*?\]);/);
-    const manifest = JSON.parse(match![1]);
+    const manifest = JSON.parse(match![1]!);
     expect(manifest).toContain('/assets/index-abc.js');
     // Non-assets/ entries should not be added (/ and /index.html come from the hardcoded list)
     expect(manifest).not.toContain('/robots.txt');

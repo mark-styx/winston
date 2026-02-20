@@ -16,14 +16,15 @@ const LazyDiffEditor = lazy(() => import('@monaco-editor/react').then((m) => ({ 
 import KeyboardHelp from './components/KeyboardHelp';
 import StatusBar from './components/StatusBar';
 import SymbolOutline from './components/SymbolOutline';
+import SentinelDashboard from './components/sentinel/Dashboard';
 import { SwUpdateBanner } from './components/SwUpdateBanner';
 import { ToastProvider, useToast } from './components/Toast';
 import { useSwUpdate } from './hooks/useSwUpdate';
 
 import type { SelectionInfo } from './components/Editor';
 
-type MobileTab = 'files' | 'editor' | 'terminal' | 'chat';
-type SidebarTab = 'files' | 'search' | 'git' | 'outline' | 'problems';
+type MobileTab = 'files' | 'editor' | 'terminal' | 'chat' | 'sentinel';
+type SidebarTab = 'files' | 'search' | 'git' | 'outline' | 'problems' | 'sentinel';
 
 // Monaco editor instance type — loaded from CDN at runtime, no static types available
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1034,6 +1035,11 @@ function AppInner() {
               />
             </div>
           )}
+          {mountedTabs.has('sentinel') && (
+            <div className="mobile-tab-pane" style={{ display: activeTab === 'sentinel' ? 'flex' : 'none' }}>
+              <SentinelDashboard />
+            </div>
+          )}
         </div>
         {!terminalFullscreen && (
           <div className="mobile-tabs">
@@ -1060,6 +1066,12 @@ function AppInner() {
               onClick={() => setActiveTab('chat')}
             >
               Chat{chatBadge && <span className="mobile-tab-badge" />}
+            </button>
+            <button
+              className={`mobile-tab ${activeTab === 'sentinel' ? 'active' : ''}`}
+              onClick={() => setActiveTab('sentinel')}
+            >
+              Sentinel
             </button>
           </div>
         )}
@@ -1191,6 +1203,12 @@ function AppInner() {
                 >
                   Problems{diagnostics.length > 0 && <span className="sidebar-tab-badge">{diagnostics.length}</span>}
                 </button>
+                <button
+                  className={`sidebar-tab ${sidebarTab === 'sentinel' ? 'active' : ''}`}
+                  onClick={() => setSidebarTab('sentinel')}
+                >
+                  Sentinel
+                </button>
               </div>
               {sidebarTab === 'files' && (
                 <FileTree
@@ -1229,6 +1247,7 @@ function AppInner() {
                   </div>
                 </div>
               )}
+              {sidebarTab === 'sentinel' && <SentinelDashboard />}
             </div>
           </Allotment.Pane>
           <Allotment.Pane>

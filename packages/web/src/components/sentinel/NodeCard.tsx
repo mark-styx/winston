@@ -1,4 +1,6 @@
+import { useState } from 'react';
 import type { NodeCapability } from './types';
+import NodeTimeline from './NodeTimeline';
 
 const statusColors: Record<string, string> = {
   online: '#22c55e',
@@ -40,9 +42,12 @@ function ProgressBar({ value, max, color }: { value: number; max: number; color:
 
 interface NodeCardProps {
   node: NodeCapability;
+  onAction?: (action: 'drain' | 'kick') => void;
 }
 
-export default function NodeCard({ node }: NodeCardProps) {
+export default function NodeCard({ node, onAction }: NodeCardProps) {
+  const [confirming, setConfirming] = useState<'drain' | 'kick' | null>(null);
+  const [actionLoading, setActionLoading] = useState(false);
   const { hardware, models } = node;
   const ramUsed = hardware.ramBytes - hardware.ramAvailableBytes;
   const diskUsed = hardware.diskTotalBytes - hardware.diskAvailableBytes;
@@ -81,7 +86,10 @@ export default function NodeCard({ node }: NodeCardProps) {
       <div style={{ marginBottom: 10 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: '#aaa', marginBottom: 3 }}>
           <span>CPU ({hardware.cpuCores} cores)</span>
-          <span>{hardware.cpuUsagePercent.toFixed(0)}%</span>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <NodeTimeline value={hardware.cpuUsagePercent} color="#3b82f6" width={80} height={18} />
+            {hardware.cpuUsagePercent.toFixed(0)}%
+          </span>
         </div>
         <ProgressBar value={hardware.cpuUsagePercent} max={100} color="#3b82f6" />
       </div>
@@ -147,6 +155,93 @@ export default function NodeCard({ node }: NodeCardProps) {
               <span style={{ color: '#888' }}>{m.estimatedTokPerSec} tok/s</span>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* Node actions */}
+      {onAction && (
+        <div style={{ marginTop: 8, borderTop: '1px solid #333', paddingTop: 8, display: 'flex', gap: 6 }}>
+          {confirming ? (
+            <>
+              <span style={{ fontSize: 11, color: '#aaa', alignSelf: 'center' }}>
+                {confirming === 'drain' ? 'Drain' : 'Kick'} this node?
+              </span>
+              <button
+                onClick={() => {
+                  setActionLoading(true);
+                  onAction(confirming);
+                  setTimeout(() => {
+                    setActionLoading(false);
+                    setConfirming(null);
+                  }, 2000);
+                }}
+                disabled={actionLoading}
+                style={{
+                  marginLeft: 'auto',
+                  padding: '3px 10px',
+                  fontSize: 11,
+                  background: confirming === 'kick' ? '#dc2626' : '#d97706',
+                  color: '#fff',
+                  border: 'none',
+                  borderRadius: 3,
+                  cursor: actionLoading ? 'wait' : 'pointer',
+                  opacity: actionLoading ? 0.6 : 1,
+                }}
+              >
+                {actionLoading ? 'Working...' : 'Confirm'}
+              </button>
+              <button
+                onClick={() => setConfirming(null)}
+                disabled={actionLoading}
+                style={{
+                  padding: '3px 10px',
+                  fontSize: 11,
+                  background: 'transparent',
+                  color: '#888',
+                  border: '1px solid #444',
+                  borderRadius: 3,
+                  cursor: 'pointer',
+                }}
+              >
+                Cancel
+              </button>
+            </>
+          ) : (
+            <>
+              {node.status === 'online' && (
+                <button
+                  onClick={() => setConfirming('drain')}
+                  style={{
+                    padding: '3px 10px',
+                    fontSize: 11,
+                    background: 'transparent',
+                    color: '#d97706',
+                    border: '1px solid #d97706',
+                    borderRadius: 3,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Drain
+                </button>
+              )}
+              {node.status !== 'offline' && (
+                <button
+                  onClick={() => setConfirming('kick')}
+                  style={{
+                    padding: '3px 10px',
+                    fontSize: 11,
+                    background: 'transparent',
+                    color: '#ef4444',
+                    border: '1px solid #ef4444',
+                    borderRadius: 3,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Kick
+                </button>
+              )}
+            </>
+          )}
         </div>
       )}
     </div>

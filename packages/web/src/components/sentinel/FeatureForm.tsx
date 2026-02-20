@@ -64,6 +64,7 @@ export default function FeatureForm({ onClose, onSubmitted }: FeatureFormProps) 
         alignItems: 'center',
         justifyContent: 'center',
         zIndex: 1000,
+        overscrollBehavior: 'contain',
       }}
       onClick={onClose}
     >
@@ -77,6 +78,9 @@ export default function FeatureForm({ onClose, onSubmitted }: FeatureFormProps) 
           padding: 24,
           width: 420,
           maxWidth: '90vw',
+          maxHeight: '80vh',
+          overflow: 'auto',
+          WebkitOverflowScrolling: 'touch',
         }}
       >
         <h3 style={{ margin: '0 0 16px', fontSize: 16, color: '#e5e5e5' }}>New Feature Request</h3>

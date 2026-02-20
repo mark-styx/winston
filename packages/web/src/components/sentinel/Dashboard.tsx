@@ -6,6 +6,11 @@ import CostTracker from './CostTracker';
 import FeatureForm from './FeatureForm';
 import ProposalList from './ProposalList';
 import SessionList from './SessionList';
+import MetricsCharts from './MetricsCharts';
+import CampaignList from './CampaignList';
+import CampaignWizard from './CampaignWizard';
+import AlertToast from './AlertToast';
+import ElectionStatus from './ElectionStatus';
 
 function formatBytes(bytes: number): string {
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
@@ -14,9 +19,27 @@ function formatBytes(bytes: number): string {
 }
 
 export default function Dashboard() {
-  const { cluster, nodes, jobs, sessions, proposals, loading, error, refresh } = useSentinel();
+  const {
+    cluster,
+    nodes,
+    jobs,
+    sessions,
+    proposals,
+    campaigns,
+    metrics,
+    election,
+    alerts,
+    sessionEvents,
+    loading,
+    error,
+    refresh,
+    dismissAlert,
+  } = useSentinel();
   const [showFeatureForm, setShowFeatureForm] = useState(false);
-  const [activeTab, setActiveTab] = useState<'overview' | 'jobs' | 'sessions' | 'proposals'>('overview');
+  const [showCampaignWizard, setShowCampaignWizard] = useState(false);
+  const [activeTab, setActiveTab] = useState<'overview' | 'jobs' | 'sessions' | 'proposals' | 'campaigns' | 'metrics'>(
+    'overview',
+  );
 
   const handleCancelJob = useCallback(async (jobId: string) => {
     try {
@@ -25,6 +48,18 @@ export default function Dashboard() {
       // Silently fail — real-time update will reflect state
     }
   }, []);
+
+  const handleNodeAction = useCallback(
+    async (nodeId: string, action: 'drain' | 'kick') => {
+      try {
+        await fetch(`/api/sentinel/nodes/${nodeId}/${action}`, { method: 'POST' });
+        refresh();
+      } catch {
+        // Real-time update will reflect state
+      }
+    },
+    [refresh],
+  );
 
   const handleReviewProposal = useCallback(async (proposalId: string, action: 'approve' | 'reject', notes: string) => {
     try {
@@ -123,6 +158,12 @@ export default function Dashboard() {
             <span>
               Jobs: <strong>{cluster.totalJobs}</strong>
             </span>
+            {alerts.length > 0 && (
+              <span>
+                <strong style={{ color: '#ef4444' }}>{alerts.length}</strong> alert
+                {alerts.length !== 1 ? 's' : ''}
+              </span>
+            )}
           </div>
         )}
 
@@ -171,6 +212,12 @@ export default function Dashboard() {
         </button>
         <button style={tabStyle('proposals')} onClick={() => setActiveTab('proposals')}>
           Proposals ({proposals.length})
+        </button>
+        <button style={tabStyle('campaigns')} onClick={() => setActiveTab('campaigns')}>
+          Campaigns{campaigns.length > 0 ? ` (${campaigns.length})` : ''}
+        </button>
+        <button style={tabStyle('metrics')} onClick={() => setActiveTab('metrics')}>
+          Metrics
         </button>
       </nav>
 
@@ -234,6 +281,20 @@ export default function Dashboard() {
           </div>
           <div style={{ fontSize: 10, color: '#888' }}>Running Jobs</div>
         </div>
+        <div
+          style={{
+            background: '#1e1e1e',
+            border: '1px solid #333',
+            borderRadius: 6,
+            padding: '8px 14px',
+            textAlign: 'center',
+          }}
+        >
+          <div style={{ fontSize: 18, fontWeight: 700, color: '#8b5cf6' }}>
+            {campaigns.filter((c) => c.status === 'running' || c.status === 'planning').length}
+          </div>
+          <div style={{ fontSize: 10, color: '#888' }}>Active Campaigns</div>
+        </div>
       </div>
 
       {/* Content */}
@@ -251,7 +312,11 @@ export default function Dashboard() {
                 }}
               >
                 {nodes.map((node) => (
-                  <NodeCard key={node.nodeId} node={node} />
+                  <NodeCard
+                    key={node.nodeId}
+                    node={node}
+                    onAction={(action) => void handleNodeAction(node.nodeId, action)}
+                  />
                 ))}
               </div>
               {nodes.length === 0 && (
@@ -259,17 +324,26 @@ export default function Dashboard() {
               )}
             </section>
 
-            {/* Bottom row: jobs + cost */}
-            <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 12 }}>
+            {/* Metrics charts */}
+            {metrics && (
+              <section>
+                <h3 style={{ margin: '0 0 10px', fontSize: 14, color: '#ccc' }}>Metrics</h3>
+                <MetricsCharts metrics={metrics} />
+              </section>
+            )}
+
+            {/* Bottom row: jobs + cost + election */}
+            <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: 12 }}>
               <JobQueue jobs={jobs.slice(0, 10)} onCancel={(id) => void handleCancelJob(id)} />
               <CostTracker sessions={sessions} />
+              <ElectionStatus election={election} />
             </div>
           </div>
         )}
 
         {activeTab === 'jobs' && <JobQueue jobs={jobs} onCancel={(id) => void handleCancelJob(id)} />}
 
-        {activeTab === 'sessions' && <SessionList sessions={sessions} />}
+        {activeTab === 'sessions' && <SessionList sessions={sessions} sessionEvents={sessionEvents} />}
 
         {activeTab === 'proposals' && (
           <ProposalList
@@ -277,10 +351,38 @@ export default function Dashboard() {
             onReview={(id, action, notes) => void handleReviewProposal(id, action, notes)}
           />
         )}
+
+        {activeTab === 'campaigns' && (
+          <CampaignList campaigns={campaigns} onNewCampaign={() => setShowCampaignWizard(true)} />
+        )}
+
+        {activeTab === 'metrics' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            {metrics ? (
+              <MetricsCharts metrics={metrics} />
+            ) : (
+              <div style={{ color: '#666', fontSize: 13, textAlign: 'center', padding: 40 }}>
+                No metrics data available
+              </div>
+            )}
+          </div>
+        )}
       </div>
+
+      {/* Alert toasts */}
+      <AlertToast alerts={alerts} onDismiss={dismissAlert} />
 
       {/* Feature form modal */}
       {showFeatureForm && <FeatureForm onClose={() => setShowFeatureForm(false)} onSubmitted={refresh} />}
+
+      {/* Campaign wizard modal */}
+      {showCampaignWizard && (
+        <CampaignWizard
+          onClose={() => setShowCampaignWizard(false)}
+          onCreated={refresh}
+          clusterAvailable={(cluster?.onlineCount ?? 0) > 0}
+        />
+      )}
     </div>
   );
 }
