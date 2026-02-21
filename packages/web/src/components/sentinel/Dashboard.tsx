@@ -31,6 +31,7 @@ export default function Dashboard() {
     sessionEvents,
     loading,
     error,
+    gatewayOnline,
     refresh,
   } = useSentinel();
   const [showFeatureForm, setShowFeatureForm] = useState(false);
@@ -79,31 +80,6 @@ export default function Dashboard() {
     );
   }
 
-  if (error && !cluster) {
-    return (
-      <div
-        style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: '#f87171' }}
-      >
-        <div style={{ textAlign: 'center' }}>
-          <div style={{ marginBottom: 8 }}>Error: {error}</div>
-          <button
-            onClick={refresh}
-            style={{
-              padding: '6px 16px',
-              background: '#3b82f6',
-              border: 'none',
-              color: '#fff',
-              borderRadius: 4,
-              cursor: 'pointer',
-            }}
-          >
-            Retry
-          </button>
-        </div>
-      </div>
-    );
-  }
-
   const totalCost = sessions.reduce((sum, s) => sum + s.cost, 0);
   const activeSessions = sessions.filter((s) => s.status === 'active').length;
 
@@ -141,6 +117,35 @@ export default function Dashboard() {
         }}
       >
         <h2 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>Sentinel</h2>
+
+        {!gatewayOnline && (
+          <span
+            style={{
+              fontSize: 11,
+              color: '#f59e0b',
+              background: '#2a1f00',
+              border: '1px solid #5a3e00',
+              borderRadius: 4,
+              padding: '2px 8px',
+            }}
+          >
+            gateway offline
+          </span>
+        )}
+        {error && (
+          <span
+            style={{
+              fontSize: 11,
+              color: '#f87171',
+              background: '#2a0000',
+              border: '1px solid #5a0000',
+              borderRadius: 4,
+              padding: '2px 8px',
+            }}
+          >
+            {error}
+          </span>
+        )}
 
         {cluster && (
           <div style={{ display: 'flex', gap: 16, fontSize: 12, color: '#aaa' }}>

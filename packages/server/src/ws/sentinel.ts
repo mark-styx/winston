@@ -112,6 +112,8 @@ export function registerSentinelWs(app: FastifyInstance, config: WinstonConfig) 
   // Poll Chester gateway and broadcast changes
   let pollTimer: ReturnType<typeof setInterval> | null = null;
 
+  let gatewayWasOnline: boolean | null = null;
+
   async function pollAll() {
     if (clients.size === 0) return;
 
@@ -135,7 +137,11 @@ export function registerSentinelWs(app: FastifyInstance, config: WinstonConfig) 
       }
     } else {
       consecutiveFailures++;
-      broadcast({ type: 'error', message: 'Chester gateway unreachable' });
+      // Notify clients gateway is offline (only on state change to avoid spam)
+      if (gatewayWasOnline !== false) {
+        gatewayWasOnline = false;
+        broadcast({ type: 'gateway_status', online: false });
+      }
       // After 2 consecutive failures, probe fallback URLs for a live Chester
       if (consecutiveFailures >= 2) {
         void probeForLeader();
@@ -145,6 +151,11 @@ export function registerSentinelWs(app: FastifyInstance, config: WinstonConfig) 
 
     // Reset failure counter on successful poll
     consecutiveFailures = 0;
+    // Notify clients gateway is back online (only on state change)
+    if (gatewayWasOnline !== true) {
+      gatewayWasOnline = true;
+      broadcast({ type: 'gateway_status', online: true });
+    }
 
     if (jobsResult.status === 'fulfilled') {
       const serialized = JSON.stringify(jobsResult.value);

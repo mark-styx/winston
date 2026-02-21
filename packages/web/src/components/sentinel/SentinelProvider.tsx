@@ -26,6 +26,7 @@ export interface SentinelData {
   sessionEvents: Record<string, SessionEventData[]>;
   loading: boolean;
   error: string | null;
+  gatewayOnline: boolean;
   refresh: () => void;
   dismissAlert: (id: string) => void;
   clearAlerts: () => void;
@@ -44,6 +45,7 @@ const SentinelContext = createContext<SentinelData>({
   sessionEvents: {},
   loading: true,
   error: null,
+  gatewayOnline: true,
   refresh: () => {},
   dismissAlert: () => {},
   clearAlerts: () => {},
@@ -70,6 +72,7 @@ export function SentinelProvider({ children, onAlert }: SentinelProviderProps) {
   const [sessionEvents, setSessionEvents] = useState<Record<string, SessionEventData[]>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [gatewayOnline, setGatewayOnline] = useState(true);
   const wsRef = useRef<WebSocket | null>(null);
   const onAlertRef = useRef(onAlert);
 
@@ -131,6 +134,7 @@ export function SentinelProvider({ children, onAlert }: SentinelProviderProps) {
           eventType?: string;
           data?: unknown;
           message?: string;
+          online?: boolean;
         };
         switch (msg.type) {
           case 'cluster':
@@ -185,6 +189,9 @@ export function SentinelProvider({ children, onAlert }: SentinelProviderProps) {
             }
             break;
           }
+          case 'gateway_status':
+            setGatewayOnline(msg.online ?? true);
+            break;
           case 'error':
             setError(msg.message ?? 'Unknown error');
             break;
@@ -195,7 +202,7 @@ export function SentinelProvider({ children, onAlert }: SentinelProviderProps) {
     };
 
     ws.onerror = () => {
-      setError('WebSocket connection error');
+      setGatewayOnline(false);
     };
 
     return () => {
@@ -240,6 +247,7 @@ export function SentinelProvider({ children, onAlert }: SentinelProviderProps) {
     sessionEvents,
     loading,
     error,
+    gatewayOnline,
     refresh,
     dismissAlert,
     clearAlerts,
