@@ -1,38 +1,51 @@
 import { test, expect } from '@playwright/test';
 
+/**
+ * Clean slate: delete all terminal sessions via the API before each test,
+ * then load the page so we start with exactly one fresh tab.
+ * This prevents tab accumulation across tests sharing the same server.
+ */
+async function resetTerminals(request: Parameters<Parameters<typeof test.beforeEach>[0]>[0]['request']) {
+  try {
+    const res = await request.get('/api/terminals');
+    const tabs: { id: string }[] = await res.json();
+    await Promise.all(tabs.map((t) => request.delete(`/api/terminals/${encodeURIComponent(t.id)}`)));
+  } catch {
+    // Server may not have any sessions — that's fine
+  }
+}
+
 test.describe('Terminal tabs', () => {
-  test.beforeEach(async ({ page }) => {
+  test.beforeEach(async ({ page, request }) => {
+    await resetTerminals(request);
     await page.goto('/');
-    // Wait for at least one terminal tab to load
     await page.waitForSelector('.terminal-tab', { timeout: 8000 });
+    // Ensure exactly one tab after page load (server creates one if empty)
+    await expect(page.locator('.terminal-tab')).toHaveCount(1, { timeout: 5000 });
   });
 
-  test('shows at least one terminal tab on load', async ({ page }) => {
+  test('shows exactly one terminal tab on load', async ({ page }) => {
     await expect(page.locator('.terminal-tab').first()).toBeVisible();
   });
 
   test('adds a new tab when + is clicked', async ({ page }) => {
-    const initial = await page.locator('.terminal-tab').count();
     await page.click('.terminal-tab-add');
-    await expect(page.locator('.terminal-tab')).toHaveCount(initial + 1);
+    await expect(page.locator('.terminal-tab')).toHaveCount(2, { timeout: 5000 });
   });
 
   test('close button is hidden when only one tab exists', async ({ page }) => {
-    // Ensure we're down to one tab (in case prior tests left extras)
-    const count = await page.locator('.terminal-tab').count();
-    if (count === 1) {
-      await expect(page.locator('.terminal-tab-close')).not.toBeVisible();
-    }
+    await expect(page.locator('.terminal-tab-close')).not.toBeVisible();
   });
 
   test('close button appears when multiple tabs exist', async ({ page }) => {
     await page.click('.terminal-tab-add');
+    await expect(page.locator('.terminal-tab')).toHaveCount(2, { timeout: 5000 });
     await expect(page.locator('.terminal-tab-close').first()).toBeVisible();
   });
 
   test('first close click shows confirmation (?)', async ({ page }) => {
     await page.click('.terminal-tab-add');
-    await expect(page.locator('.terminal-tab')).toHaveCount(2);
+    await expect(page.locator('.terminal-tab')).toHaveCount(2, { timeout: 5000 });
 
     await page.locator('.terminal-tab-close').first().click();
     await expect(page.locator('.terminal-tab-close.confirming')).toBeVisible();
@@ -41,25 +54,22 @@ test.describe('Terminal tabs', () => {
 
   test('second close click removes the tab', async ({ page }) => {
     await page.click('.terminal-tab-add');
-    await expect(page.locator('.terminal-tab')).toHaveCount(2);
+    await expect(page.locator('.terminal-tab')).toHaveCount(2, { timeout: 5000 });
 
     await page.locator('.terminal-tab-close').first().click();
     await page.locator('.terminal-tab-close.confirming').click();
-    await expect(page.locator('.terminal-tab')).toHaveCount(1);
+    await expect(page.locator('.terminal-tab')).toHaveCount(1, { timeout: 5000 });
   });
 
   test('clicking another tab cancels close confirmation', async ({ page }) => {
     await page.click('.terminal-tab-add');
-    await expect(page.locator('.terminal-tab')).toHaveCount(2);
+    await expect(page.locator('.terminal-tab')).toHaveCount(2, { timeout: 5000 });
 
-    // Start confirmation on first tab
     await page.locator('.terminal-tab-close').first().click();
     await expect(page.locator('.terminal-tab-close.confirming')).toBeVisible();
 
-    // Click the second tab — should cancel confirmation
     await page.locator('.terminal-tab').nth(1).click();
     await expect(page.locator('.terminal-tab-close.confirming')).not.toBeVisible();
-    // Both tabs still present
     await expect(page.locator('.terminal-tab')).toHaveCount(2);
   });
 
@@ -85,7 +95,6 @@ test.describe('Terminal tabs', () => {
   });
 
   test('terminal xterm canvas renders', async ({ page }) => {
-    // Confirm xterm rendered a canvas (canvas renderer active)
     await expect(page.locator('.xterm canvas').first()).toBeVisible({ timeout: 6000 });
   });
 });

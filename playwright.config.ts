@@ -7,7 +7,8 @@ import { defineConfig, devices } from '@playwright/test';
  */
 export default defineConfig({
   testDir: './e2e',
-  fullyParallel: false, // Terminal tests create real tmux sessions — run serially
+  fullyParallel: false,
+  workers: 1, // Tests share a real server — serialize to prevent cross-test tab creation races
   retries: 1,
   reporter: [['html', { open: 'never' }], ['list']],
   use: {
