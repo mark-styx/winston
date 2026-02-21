@@ -155,6 +155,7 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
 
   useEffect(() => {
     if (!containerRef.current) return;
+    const container = containerRef.current; // capture for cleanup closure
 
     const initialFontSize = fontSize ?? (isMobile ? 13 : 14);
 
@@ -191,7 +192,7 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
     const webLinksAddon = new WebLinksAddon();
     term.loadAddon(fitAddon);
     term.loadAddon(webLinksAddon);
-    term.open(containerRef.current);
+    term.open(container);
     // Canvas renderer must be loaded after open() — dramatically faster than DOM renderer
     try {
       term.loadAddon(new CanvasAddon());
@@ -218,6 +219,17 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
         wsRef.current.send(data);
       }
     });
+
+    // Belt-and-suspenders paste: catches browser right-click→Paste and
+    // programmatic paste events that xterm.js might not intercept on all browsers.
+    const onContainerPaste = (e: ClipboardEvent) => {
+      const text = e.clipboardData?.getData('text');
+      if (text && wsRef.current?.readyState === WebSocket.OPEN) {
+        e.preventDefault();
+        wsRef.current.send(text);
+      }
+    };
+    container.addEventListener('paste', onContainerPaste);
 
     const onResize = term.onResize(({ cols, rows }) => {
       if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -331,7 +343,7 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
 
     // Fit the terminal BEFORE connecting so the PTY gets correct dimensions
     requestAnimationFrame(() => {
-      const viewport = containerRef.current?.querySelector('.xterm-viewport') as HTMLElement;
+      const viewport = container.querySelector('.xterm-viewport') as HTMLElement;
       if (viewport) {
         viewportRef.current = viewport;
 
@@ -340,7 +352,7 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
           // ignores inherited touch-action from ancestors, causing native
           // gesture handling to swallow touch events before JS sees them.
           // Belt-and-suspenders: also set via CSS (.app.mobile .xterm-screen).
-          const screen = containerRef.current?.querySelector('.xterm-screen') as HTMLElement;
+          const screen = container.querySelector('.xterm-screen') as HTMLElement;
           if (screen) screen.style.touchAction = 'none';
           viewport.style.touchAction = 'none';
 
@@ -359,8 +371,6 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
           // We bypass it entirely: capture-phase handlers intercept touch
           // before xterm sees it, and we call term.scrollLines() — xterm's
           // own public API — to scroll the buffer directly.
-          const container = containerRef.current!;
-
           let activeTouchId: number | null = null;
           let startX = 0;
           let startY = 0;
@@ -726,11 +736,10 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
         }, 50);
       }
     });
-    resizeObserver.observe(containerRef.current);
+    resizeObserver.observe(container);
 
     const handleWindowResize = () => {
-      const el = containerRef.current;
-      if (el && el.offsetWidth > 0 && el.offsetHeight > 0) {
+      if (container.offsetWidth > 0 && container.offsetHeight > 0) {
         fitAddon.fit();
       }
     };
@@ -740,7 +749,7 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
     let vpHandler: (() => void) | null = null;
     if (isMobile && window.visualViewport) {
       vpHandler = () => {
-        const el = containerRef.current;
+        const el = container;
         const viewport = viewportRef.current;
         if (!el || el.offsetWidth <= 0 || el.offsetHeight <= 0) return;
 
@@ -774,7 +783,7 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
 
     // Pinch-to-zoom gesture handler (mobile only)
     let pinchCleanup: (() => void) | null = null;
-    if (isMobile && containerRef.current) {
+    if (isMobile && container) {
       let pinchInitialDistance = 0;
       let pinchStartFontSize = term.options.fontSize ?? 13;
       let pinchCurrentFontSize = pinchStartFontSize;
@@ -812,7 +821,6 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
         }
       };
 
-      const container = containerRef.current;
       container.addEventListener('touchstart', onPinchStart, { passive: true });
       container.addEventListener('touchmove', onPinchMove, { passive: false });
       container.addEventListener('touchend', onPinchEnd, { passive: true });
@@ -828,6 +836,7 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
       disposed = true;
       if (writeFrame !== null) cancelAnimationFrame(writeFrame);
       if (resizeFrame !== null) clearTimeout(resizeFrame);
+      container.removeEventListener('paste', onContainerPaste);
       clearTimeout(reconnectTimerRef.current);
       stopHeartbeat(heartbeatRef.current);
       document.removeEventListener('visibilitychange', onVisibility);

@@ -4056,13 +4056,57 @@ button, a, [role="button"], select,
   user-select: none;
 }
 
-/* Hidden paste input for iOS clipboard fallback */
-.terminal-paste-input {
-  position: absolute;
-  opacity: 0;
-  width: 0;
-  height: 0;
-  pointer-events: none;
+/* Paste overlay — shown when clipboard API fails (HTTP context, iOS permission denied) */
+.paste-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+  z-index: 1000;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: env(safe-area-inset-bottom, 0);
+}
+
+.paste-overlay-box {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: 12px 12px 0 0;
+  padding: 16px;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.paste-overlay-label {
+  color: var(--text-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.paste-overlay-input {
+  background: var(--bg-primary);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  color: var(--text-primary);
+  font-size: 16px; /* 16px prevents iOS auto-zoom */
+  min-height: 80px;
+  padding: 10px;
+  resize: none;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.paste-overlay-cancel {
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text-muted);
+  font-size: 14px;
+  padding: 10px;
+  width: 100%;
+  cursor: pointer;
 }
 
 /* Fullscreen mode — terminal fills entire screen */

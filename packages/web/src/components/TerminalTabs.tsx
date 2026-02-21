@@ -84,6 +84,8 @@ export default function TerminalTabs({
   const [renameValue, setRenameValue] = useState('');
   const [confirmingClose, setConfirmingClose] = useState<string | null>(null);
   const confirmingCloseTimer = useRef<ReturnType<typeof setTimeout>>();
+  const [pasteMode, setPasteMode] = useState(false);
+  const pasteModeRef = useRef<HTMLTextAreaElement>(null);
 
   // Stable ref for controlled tab (used in effects without adding as dep)
   const controlledTabRef = useRef(controlledTab);
@@ -472,30 +474,30 @@ export default function TerminalTabs({
     lastShiftTapRef.current = now;
   }, [shiftMode, haptic]);
 
-  // Paste handler with iOS fallback
-  const pasteInputRef = useRef<HTMLInputElement>(null);
-
+  // Paste handler — tries clipboard API first (works on HTTPS/localhost),
+  // falls back to a visible overlay textarea that iOS can serve its paste menu on.
+  // The old hidden-input approach was broken: 0×0px + pointer-events:none +
+  // aria-hidden meant iOS couldn't interact with it at all.
   const handlePaste = useCallback(async () => {
     haptic();
     try {
       const text = await navigator.clipboard.readText();
       if (text) termRefs.current[activeTab]?.writeInput(text);
     } catch {
-      // iOS Safari fallback: focus hidden input to trigger paste
-      pasteInputRef.current?.focus();
+      // Clipboard API unavailable (HTTP context, permission denied, etc.)
+      // Show a visible, tappable textarea so iOS can offer its paste menu.
+      setPasteMode(true);
+      // Focus on next tick so the element has rendered
+      setTimeout(() => pasteModeRef.current?.focus(), 50);
     }
   }, [activeTab, haptic]);
 
-  const handlePasteInput = useCallback(
-    (e: React.ClipboardEvent<HTMLInputElement>) => {
+  const handlePasteFromOverlay = useCallback(
+    (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
       const text = e.clipboardData.getData('text');
       if (text) termRefs.current[activeTab]?.writeInput(text);
       e.preventDefault();
-      // Clear and blur
-      if (pasteInputRef.current) {
-        pasteInputRef.current.value = '';
-        pasteInputRef.current.blur();
-      }
+      setPasteMode(false);
     },
     [activeTab],
   );
@@ -750,14 +752,27 @@ export default function TerminalTabs({
             <span className="swipe-indicator">&#8592; swipe to move cursor &#8594;</span>
           </div>
 
-          {/* Hidden paste input for iOS fallback */}
-          <input
-            ref={pasteInputRef}
-            className="terminal-paste-input"
-            onPaste={handlePasteInput}
-            aria-hidden="true"
-            tabIndex={-1}
-          />
+          {/* Paste overlay — shown when clipboard API is unavailable (HTTP context).
+              A visible, tappable textarea lets iOS show its native paste menu. */}
+          {pasteMode && (
+            <div className="paste-overlay" onClick={() => setPasteMode(false)}>
+              <div className="paste-overlay-box" onClick={(e) => e.stopPropagation()}>
+                <div className="paste-overlay-label">Tap below, then paste</div>
+                <textarea
+                  ref={pasteModeRef}
+                  className="paste-overlay-input"
+                  onPaste={handlePasteFromOverlay}
+                  placeholder="Paste here…"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                />
+                <button className="paste-overlay-cancel" onClick={() => setPasteMode(false)}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
         </>
       )}
       {error && (
