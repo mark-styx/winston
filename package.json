@@ -15,6 +15,8 @@
     "build:server": "npm run build --workspace=packages/server",
     "start": "npm run start --workspace=packages/server",
     "test": "npm run test --workspace=packages/server && npm run test --workspace=packages/web",
+    "test:e2e": "playwright test",
+    "test:e2e:ui": "playwright test --ui",
     "typecheck": "npm run typecheck --workspace=packages/server && npm run typecheck --workspace=packages/web",
     "lint": "eslint packages/*/src",
     "check": "npm run format:check && npm run lint && npm run typecheck && npm run test",
@@ -23,6 +25,7 @@
     "prepare": "husky"
   },
   "devDependencies": {
+    "@playwright/test": "^1.58.2",
     "eslint": "^9.39.2",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-react-hooks": "^7.0.1",

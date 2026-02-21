@@ -1,0 +1,298 @@
+// @vitest-environment jsdom
+import { forwardRef } from 'react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import TerminalTabs from './TerminalTabs';
+
+// xterm.js relies on browser canvas APIs not available in jsdom.
+// Mock Terminal so tests focus on TerminalTabs tab-management logic.
+// forwardRef is required because TerminalTabs passes a ref to Terminal.
+vi.mock('./Terminal', () => ({
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  default: forwardRef(({ sessionId }: { sessionId: string }, _ref) => (
+    <div data-testid={`terminal-${sessionId}`} className="terminal-container" />
+  )),
+}));
+
+// jsdom doesn't fully implement Web Storage — stub both with a simple in-memory map.
+function makeStorageMock() {
+  const store: Record<string, string> = {};
+  return {
+    getItem: (k: string) => store[k] ?? null,
+    setItem: (k: string, v: string) => {
+      store[k] = v;
+    },
+    removeItem: (k: string) => {
+      delete store[k];
+    },
+    clear: () => {
+      Object.keys(store).forEach((k) => delete store[k]);
+    },
+  };
+}
+
+type Tab = { id: string; name: string; alive: boolean };
+
+/** Build a mock fetch that handles GET/POST/DELETE/PATCH for /api/terminals */
+function mockFetch(initial: Tab[]) {
+  const sessions = [...initial];
+  let nextId = 100;
+
+  return vi.fn().mockImplementation((url: string, opts?: RequestInit) => {
+    const method = opts?.method ?? 'GET';
+
+    if (method === 'GET' && url === '/api/terminals') {
+      return Promise.resolve({ ok: true, json: () => Promise.resolve([...sessions]) });
+    }
+
+    if (method === 'POST' && url === '/api/terminals') {
+      const tab: Tab = { id: `term-${nextId++}`, name: 'Terminal', alive: true };
+      sessions.push(tab);
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(tab) });
+    }
+
+    if (method === 'DELETE') {
+      const id = url.split('/').pop()!;
+      const i = sessions.findIndex((s) => s.id === id);
+      if (i !== -1) sessions.splice(i, 1);
+      return Promise.resolve({ ok: true });
+    }
+
+    if (method === 'PATCH') {
+      return Promise.resolve({ ok: true });
+    }
+
+    return Promise.resolve({ ok: false });
+  });
+}
+
+describe('TerminalTabs', () => {
+  beforeEach(() => {
+    vi.stubGlobal('localStorage', makeStorageMock());
+    vi.stubGlobal('sessionStorage', makeStorageMock());
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  it('renders tabs returned by GET /api/terminals', async () => {
+    vi.stubGlobal('fetch', mockFetch([{ id: 'term-1', name: 'Terminal 1', alive: true }]));
+    render(<TerminalTabs />);
+    await waitFor(() => expect(screen.getByText('Terminal 1')).toBeInTheDocument());
+  });
+
+  it('renders multiple tabs', async () => {
+    vi.stubGlobal(
+      'fetch',
+      mockFetch([
+        { id: 'term-1', name: 'Terminal 1', alive: true },
+        { id: 'term-2', name: 'Terminal 2', alive: true },
+      ]),
+    );
+    render(<TerminalTabs />);
+    await waitFor(() => {
+      expect(screen.getByText('Terminal 1')).toBeInTheDocument();
+      expect(screen.getByText('Terminal 2')).toBeInTheDocument();
+    });
+  });
+
+  it('creates a new terminal via POST when server has no sessions', async () => {
+    const fetch = mockFetch([]);
+    vi.stubGlobal('fetch', fetch);
+    render(<TerminalTabs />);
+    await waitFor(() => {
+      const postCalls = fetch.mock.calls.filter(([, opts]) => opts?.method === 'POST');
+      expect(postCalls.length).toBeGreaterThanOrEqual(1);
+    });
+  });
+
+  it('shows the + button to add tabs', async () => {
+    vi.stubGlobal('fetch', mockFetch([{ id: 'term-1', name: 'Terminal 1', alive: true }]));
+    render(<TerminalTabs />);
+    await waitFor(() => screen.getByText('Terminal 1'));
+    expect(screen.getByTitle('New terminal')).toBeInTheDocument();
+  });
+
+  it('adds a new tab when + is clicked', async () => {
+    vi.stubGlobal('fetch', mockFetch([{ id: 'term-1', name: 'Terminal 1', alive: true }]));
+    render(<TerminalTabs />);
+    await waitFor(() => screen.getByText('Terminal 1'));
+
+    await act(async () => {
+      fireEvent.click(screen.getByTitle('New terminal'));
+    });
+
+    await waitFor(() => {
+      expect(document.querySelectorAll('.terminal-tab').length).toBe(2);
+    });
+  });
+
+  it('close button is hidden when only one tab exists', async () => {
+    vi.stubGlobal('fetch', mockFetch([{ id: 'term-1', name: 'Terminal 1', alive: true }]));
+    render(<TerminalTabs />);
+    await waitFor(() => screen.getByText('Terminal 1'));
+    expect(document.querySelector('.terminal-tab-close')).toBeNull();
+  });
+
+  it('close button appears when multiple tabs exist', async () => {
+    vi.stubGlobal(
+      'fetch',
+      mockFetch([
+        { id: 'term-1', name: 'Terminal 1', alive: true },
+        { id: 'term-2', name: 'Terminal 2', alive: true },
+      ]),
+    );
+    render(<TerminalTabs />);
+    await waitFor(() => screen.getByText('Terminal 2'));
+    expect(document.querySelectorAll('.terminal-tab-close').length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('first close click shows confirmation (?) and does not close the tab', async () => {
+    vi.stubGlobal(
+      'fetch',
+      mockFetch([
+        { id: 'term-1', name: 'Terminal 1', alive: true },
+        { id: 'term-2', name: 'Terminal 2', alive: true },
+      ]),
+    );
+    render(<TerminalTabs />);
+    await waitFor(() => screen.getByText('Terminal 2'));
+
+    const closeBtn = document.querySelector('.terminal-tab-close') as HTMLButtonElement;
+    fireEvent.click(closeBtn);
+
+    expect(document.querySelector('.terminal-tab-close.confirming')).toBeInTheDocument();
+    expect(closeBtn.textContent).toBe('?');
+    expect(document.querySelectorAll('.terminal-tab').length).toBe(2);
+  });
+
+  it('second close click removes the tab', async () => {
+    vi.stubGlobal(
+      'fetch',
+      mockFetch([
+        { id: 'term-1', name: 'Terminal 1', alive: true },
+        { id: 'term-2', name: 'Terminal 2', alive: true },
+      ]),
+    );
+    render(<TerminalTabs />);
+    await waitFor(() => screen.getByText('Terminal 2'));
+
+    const closeBtn = document.querySelector('.terminal-tab-close') as HTMLButtonElement;
+    fireEvent.click(closeBtn); // confirmation
+    await act(async () => {
+      fireEvent.click(closeBtn); // close
+    });
+
+    await waitFor(() => {
+      expect(document.querySelectorAll('.terminal-tab').length).toBe(1);
+    });
+  });
+
+  it('confirmation auto-resets after 2 seconds without a second click', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      'fetch',
+      mockFetch([
+        { id: 'term-1', name: 'T1', alive: true },
+        { id: 'term-2', name: 'T2', alive: true },
+      ]),
+    );
+
+    render(<TerminalTabs />);
+
+    // Flush fetch microtasks so the component renders tabs
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      vi.runAllTimers(); // flush any pending timers from useEffect
+    });
+
+    const closeBtn = document.querySelector('.terminal-tab-close') as HTMLButtonElement;
+    expect(closeBtn).toBeTruthy();
+
+    fireEvent.click(closeBtn);
+    expect(document.querySelector('.terminal-tab-close.confirming')).toBeInTheDocument();
+
+    act(() => {
+      vi.advanceTimersByTime(2100);
+    });
+
+    expect(document.querySelector('.terminal-tab-close.confirming')).toBeNull();
+    // Tab was NOT removed
+    expect(document.querySelectorAll('.terminal-tab').length).toBe(2);
+  });
+
+  it('clicking another tab cancels close confirmation', async () => {
+    vi.stubGlobal(
+      'fetch',
+      mockFetch([
+        { id: 'term-1', name: 'Terminal 1', alive: true },
+        { id: 'term-2', name: 'Terminal 2', alive: true },
+      ]),
+    );
+    render(<TerminalTabs />);
+    await waitFor(() => screen.getByText('Terminal 2'));
+
+    const tabs = document.querySelectorAll('.terminal-tab');
+    const closeBtn = tabs[0]!.querySelector('.terminal-tab-close') as HTMLButtonElement;
+
+    fireEvent.click(closeBtn); // start confirmation
+    expect(document.querySelector('.terminal-tab-close.confirming')).toBeInTheDocument();
+
+    fireEvent.click(tabs[1]!); // switch to tab 2 — cancels confirmation
+    expect(document.querySelector('.terminal-tab-close.confirming')).toBeNull();
+    expect(document.querySelectorAll('.terminal-tab').length).toBe(2);
+  });
+
+  it('double-clicking a tab name enters rename mode', async () => {
+    vi.stubGlobal('fetch', mockFetch([{ id: 'term-1', name: 'Terminal 1', alive: true }]));
+    render(<TerminalTabs />);
+    await waitFor(() => screen.getByText('Terminal 1'));
+
+    fireEvent.dblClick(document.querySelector('.terminal-tab')!);
+    await waitFor(() => {
+      expect(screen.getByDisplayValue('Terminal 1')).toBeInTheDocument();
+    });
+  });
+
+  it('Enter commits the rename', async () => {
+    vi.stubGlobal('fetch', mockFetch([{ id: 'term-1', name: 'Terminal 1', alive: true }]));
+    const user = userEvent.setup();
+    render(<TerminalTabs />);
+    await waitFor(() => screen.getByText('Terminal 1'));
+
+    fireEvent.dblClick(document.querySelector('.terminal-tab')!);
+    const input = await waitFor(() => screen.getByDisplayValue('Terminal 1'));
+
+    await user.clear(input);
+    await user.type(input, 'my-shell');
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    await waitFor(() => {
+      expect(screen.getByText('my-shell')).toBeInTheDocument();
+      expect(screen.queryByDisplayValue('my-shell')).toBeNull();
+    });
+  });
+
+  it('Escape cancels rename without saving', async () => {
+    vi.stubGlobal('fetch', mockFetch([{ id: 'term-1', name: 'Terminal 1', alive: true }]));
+    render(<TerminalTabs />);
+    await waitFor(() => screen.getByText('Terminal 1'));
+
+    fireEvent.dblClick(document.querySelector('.terminal-tab')!);
+    const input = await waitFor(() => screen.getByDisplayValue('Terminal 1'));
+    fireEvent.change(input, { target: { value: 'should-not-save' } });
+    fireEvent.keyDown(input, { key: 'Escape' });
+
+    await waitFor(() => {
+      expect(screen.getByText('Terminal 1')).toBeInTheDocument();
+      expect(screen.queryByDisplayValue('should-not-save')).toBeNull();
+    });
+  });
+});
