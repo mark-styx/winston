@@ -64,6 +64,7 @@ export interface SessionInfo {
   id: string;
   task: string;
   status: string;
+  phase?: string;
   startedAt: string;
   cost: number;
   model: string;
@@ -210,6 +211,15 @@ export interface SessionEventData {
   progress: number;
   timestamp: string;
   eventType: string;
+}
+
+export interface FeatureRefineResult {
+  task: string;
+  priority: number;
+  tags: string[];
+  relevantFiles: string[];
+  assumptions: string[];
+  openQuestions: string[];
 }
 
 export interface SentinelEvent {

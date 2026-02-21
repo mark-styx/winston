@@ -48,6 +48,14 @@ export default function Dashboard() {
     }
   }, []);
 
+  const handleCancelSession = useCallback(async (sessionId: string) => {
+    try {
+      await fetch(`/api/sentinel/sessions/${sessionId}/cancel`, { method: 'POST' });
+    } catch {
+      // Real-time update will reflect state
+    }
+  }, []);
+
   const handleNodeAction = useCallback(
     async (nodeId: string, action: 'drain' | 'kick') => {
       try {
@@ -346,7 +354,9 @@ export default function Dashboard() {
 
         {activeTab === 'jobs' && <JobQueue jobs={jobs} onCancel={(id) => void handleCancelJob(id)} />}
 
-        {activeTab === 'sessions' && <SessionList sessions={sessions} sessionEvents={sessionEvents} />}
+        {activeTab === 'sessions' && (
+          <SessionList sessions={sessions} sessionEvents={sessionEvents} onCancelSession={handleCancelSession} />
+        )}
 
         {activeTab === 'proposals' && (
           <ProposalList

@@ -11,6 +11,7 @@ import type {
   CampaignTemplate,
   LeaderInfo,
   ElectionInfo,
+  FeatureRefineResult,
 } from './types.js';
 
 export class SentinelClient {
@@ -76,6 +77,12 @@ export class SentinelClient {
     });
   }
 
+  async cancelSession(sessionId: string): Promise<{ status: string; id: string }> {
+    return this.fetchJson(`/api/sessions/${encodeURIComponent(sessionId)}/cancel`, {
+      method: 'POST',
+    });
+  }
+
   async reviewProposal(id: string, action: 'approve' | 'reject', notes?: string): Promise<void> {
     await this.fetchJson<unknown>(`/api/proposals/${encodeURIComponent(id)}/review`, {
       method: 'POST',
@@ -87,6 +94,13 @@ export class SentinelClient {
     return this.fetchJson<JobInfo>('/api/features', {
       method: 'POST',
       body: JSON.stringify({ title, description, priority }),
+    });
+  }
+
+  async refineFeature(rawIdea: string): Promise<FeatureRefineResult> {
+    return this.fetchJson<FeatureRefineResult>('/api/features/refine', {
+      method: 'POST',
+      body: JSON.stringify({ rawIdea }),
     });
   }
 

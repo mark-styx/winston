@@ -23,9 +23,10 @@ interface SessionListProps {
   sessions: SessionInfo[];
   sessionEvents?: Record<string, SessionEventData[]>;
   onSelect?: (sessionId: string) => void;
+  onCancelSession?: (id: string) => void;
 }
 
-export default function SessionList({ sessions, sessionEvents, onSelect }: SessionListProps) {
+export default function SessionList({ sessions, sessionEvents, onSelect, onCancelSession }: SessionListProps) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   return (
@@ -129,6 +130,21 @@ export default function SessionList({ sessions, sessionEvents, onSelect }: Sessi
                       {((s.reviewScore ?? 0) * 10).toFixed(1)}/10
                     </span>
                   )}
+                  {s.phase && (
+                    <span
+                      style={{
+                        fontSize: 9,
+                        padding: '1px 5px',
+                        borderRadius: 3,
+                        background: '#1e293b',
+                        color: '#94a3b8',
+                        border: '1px solid #334155',
+                        flexShrink: 0,
+                      }}
+                    >
+                      {s.phase}
+                    </span>
+                  )}
                   <span
                     style={{
                       fontSize: 10,
@@ -148,7 +164,11 @@ export default function SessionList({ sessions, sessionEvents, onSelect }: Sessi
                 {expanded && (
                   <div style={{ padding: '0 10px 8px', borderTop: '1px solid #333' }}>
                     {s.status === 'active' && sessionEvents?.[s.id] ? (
-                      <SessionLive events={sessionEvents[s.id]!} cost={s.cost} />
+                      <SessionLive
+                        events={sessionEvents[s.id]!}
+                        cost={s.cost}
+                        onCancel={onCancelSession ? () => onCancelSession(s.id) : undefined}
+                      />
                     ) : (
                       s.roleCosts &&
                       Object.keys(s.roleCosts).length > 0 && (

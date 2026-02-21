@@ -64,6 +64,7 @@ export interface SessionInfo {
   id: string;
   task: string;
   status: string;
+  phase?: string;
   startedAt: string;
   cost: number;
   model: string;
@@ -198,6 +199,15 @@ export interface ElectionInfo {
   leader?: LeaderInfo;
   electionTerm?: number;
   message?: string;
+}
+
+export interface FeatureRefineResult {
+  task: string;
+  priority: number;
+  tags: string[];
+  relevantFiles: string[];
+  assumptions: string[];
+  openQuestions: string[];
 }
 
 export interface SentinelEvent {

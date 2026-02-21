@@ -66,6 +66,15 @@ export function registerSentinelApi(app: FastifyInstance, config: WinstonConfig)
     }
   });
 
+  // Cancel a session
+  app.post<{ Params: { id: string } }>('/api/sentinel/sessions/:id/cancel', async (req, reply) => {
+    try {
+      return await client.cancelSession(req.params.id);
+    } catch (err: unknown) {
+      return reply.status(502).send({ error: errorMessage(err, 'Failed to cancel session') });
+    }
+  });
+
   // List proposals
   app.get('/api/sentinel/proposals', async (_req, reply) => {
     try {
@@ -107,6 +116,19 @@ export function registerSentinelApi(app: FastifyInstance, config: WinstonConfig)
       }
     },
   );
+
+  // Refine a feature idea with AI
+  app.post<{ Body: { rawIdea: string } }>('/api/sentinel/features/refine', async (req, reply) => {
+    const { rawIdea } = req.body;
+    if (!rawIdea) {
+      return reply.status(400).send({ error: 'rawIdea is required' });
+    }
+    try {
+      return await client.refineFeature(rawIdea);
+    } catch (err: unknown) {
+      return reply.status(502).send({ error: errorMessage(err, 'Failed to refine feature') });
+    }
+  });
 
   // --- Node action endpoints ---
 
