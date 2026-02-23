@@ -12,7 +12,7 @@ let app: ReturnType<typeof Fastify>;
 
 const testConfig: WinstonConfig = {
   server: { port: 0, host: '127.0.0.1' },
-  llm: { baseUrl: '', apiKey: '', model: '', systemPrompt: '' },
+  llm: { baseUrl: '', apiKey: '', model: '', systemPrompt: '', providers: [] },
   agent: { maxIterations: 1, allowedCommands: [] },
   terminal: { shell: '/bin/sh', cwd: '/tmp' },
   project: { directory: '/tmp' },

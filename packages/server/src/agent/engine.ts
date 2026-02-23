@@ -11,13 +11,20 @@ export interface AgentEvent {
   toolResult?: string;
 }
 
+export interface ProviderOverride {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+}
+
 export class AgentEngine {
   private provider: OpenAICompatibleProvider;
   private maxIterations: number;
   private allowedCommands: string[];
 
-  constructor(config: WinstonConfig) {
-    this.provider = new OpenAICompatibleProvider(config);
+  constructor(config: WinstonConfig, providerOverride?: ProviderOverride) {
+    const effectiveConfig = providerOverride ? { ...config, llm: { ...config.llm, ...providerOverride } } : config;
+    this.provider = new OpenAICompatibleProvider(effectiveConfig);
     this.maxIterations = config.agent.maxIterations;
     this.allowedCommands = config.agent.allowedCommands;
   }

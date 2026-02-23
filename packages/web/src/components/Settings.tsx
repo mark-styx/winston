@@ -22,6 +22,14 @@ const THEMES: { id: string; name: string; colors: [string, string, string] }[] =
   { id: 'github-light', name: 'Light', colors: ['#ffffff', '#0969da', '#1a7f37'] },
 ];
 
+interface ProviderConfig {
+  id: string;
+  name: string;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+}
+
 interface LLMConfig {
   baseUrl: string;
   model: string;
@@ -65,6 +73,7 @@ export default function Settings({ open, onClose, onProjectDirChange, isMobile, 
   });
   const [projectDir, setProjectDir] = useState('');
   const [formatOnSave, setFormatOnSave] = useState(false);
+  const [providers, setProviders] = useState<ProviderConfig[]>([]);
   const [quickCommands, setQuickCommands] = useState<Array<{ name: string; cmd: string }>>([]);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState('');
@@ -130,6 +139,9 @@ export default function Settings({ open, onClose, onProjectDirChange, isMobile, 
         if (data.editor !== undefined) {
           setFormatOnSave(data.editor.formatOnSave ?? false);
         }
+        if (data.llm.providers) {
+          setProviders(data.llm.providers);
+        }
         if (data.quickCommands) {
           setQuickCommands(data.quickCommands);
         }
@@ -140,19 +152,20 @@ export default function Settings({ open, onClose, onProjectDirChange, isMobile, 
     setSaving(true);
     setStatus('');
     try {
-      // Save LLM config
-      const body: Record<string, string> = {
+      // Save LLM config (including providers)
+      const llmBody: Record<string, unknown> = {
         baseUrl: config.baseUrl,
         model: config.model,
         systemPrompt: config.systemPrompt,
+        providers: providers.filter((p) => p.id && p.name),
       };
       if (config.apiKey) {
-        body.apiKey = config.apiKey;
+        llmBody.apiKey = config.apiKey;
       }
       const llmRes = await fetch('/api/config/llm', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify(llmBody),
       });
 
       // Save project directory
@@ -187,7 +200,7 @@ export default function Settings({ open, onClose, onProjectDirChange, isMobile, 
     } finally {
       setSaving(false);
     }
-  }, [config, projectDir, formatOnSave, quickCommands, onProjectDirChange]);
+  }, [config, projectDir, formatOnSave, quickCommands, providers, onProjectDirChange]);
 
   if (!open) return null;
 
@@ -267,6 +280,72 @@ export default function Settings({ open, onClose, onProjectDirChange, isMobile, 
             rows={3}
           />
         </label>
+
+        <div className="settings-section-title">LLM Providers</div>
+        <p className="settings-hint">
+          Add external LLM APIs (e.g. GLM-5, OpenRouter). They appear in the agent dropdown.
+        </p>
+        <div className="settings-providers">
+          {providers.map((p, i) => (
+            <div key={i} className="settings-provider-card">
+              <div className="settings-provider-row">
+                <input
+                  className="settings-input settings-provider-id"
+                  value={p.id}
+                  onChange={(e) =>
+                    setProviders((prev) => prev.map((x, j) => (j === i ? { ...x, id: e.target.value } : x)))
+                  }
+                  placeholder="ID (e.g. glm-5)"
+                />
+                <input
+                  className="settings-input settings-provider-name"
+                  value={p.name}
+                  onChange={(e) =>
+                    setProviders((prev) => prev.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))
+                  }
+                  placeholder="Display Name"
+                />
+                <button
+                  className="settings-qc-delete"
+                  onClick={() => setProviders((prev) => prev.filter((_, j) => j !== i))}
+                >
+                  &times;
+                </button>
+              </div>
+              <input
+                className="settings-input"
+                value={p.baseUrl}
+                onChange={(e) =>
+                  setProviders((prev) => prev.map((x, j) => (j === i ? { ...x, baseUrl: e.target.value } : x)))
+                }
+                placeholder="Base URL (e.g. https://api.openai.com/v1)"
+              />
+              <input
+                className="settings-input"
+                value={p.model}
+                onChange={(e) =>
+                  setProviders((prev) => prev.map((x, j) => (j === i ? { ...x, model: e.target.value } : x)))
+                }
+                placeholder="Model (e.g. gpt-4o)"
+              />
+              <input
+                className="settings-input"
+                type="password"
+                value={p.apiKey}
+                onChange={(e) =>
+                  setProviders((prev) => prev.map((x, j) => (j === i ? { ...x, apiKey: e.target.value } : x)))
+                }
+                placeholder="API Key"
+              />
+            </div>
+          ))}
+          <button
+            className="settings-qc-add"
+            onClick={() => setProviders((prev) => [...prev, { id: '', name: '', baseUrl: '', apiKey: '', model: '' }])}
+          >
+            + Add Provider
+          </button>
+        </div>
 
         <div className="settings-section-title">Agent</div>
         <label className="settings-label">

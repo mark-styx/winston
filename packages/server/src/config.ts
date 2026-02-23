@@ -13,6 +13,13 @@ export interface WinstonConfig {
     apiKey: string;
     model: string;
     systemPrompt: string;
+    providers: Array<{
+      id: string;
+      name: string;
+      baseUrl: string;
+      apiKey: string;
+      model: string;
+    }>;
   };
   agent: {
     maxIterations: number;
@@ -61,6 +68,7 @@ const defaults: WinstonConfig = {
     apiKey: '',
     model: 'llama3.2',
     systemPrompt: 'You are a helpful coding assistant.',
+    providers: [],
   },
   agent: {
     maxIterations: 10,
@@ -164,6 +172,7 @@ export function saveConfig(config: WinstonConfig): void {
       model: config.llm.model,
       systemPrompt: config.llm.systemPrompt,
       ...(config.llm.apiKey ? { apiKey: config.llm.apiKey } : {}),
+      ...(config.llm.providers.length > 0 ? { providers: config.llm.providers } : {}),
     },
     project: {
       directory: config.project.directory,

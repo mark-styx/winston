@@ -3,7 +3,7 @@ import type { WebSocket } from 'ws';
 import type { WinstonConfig } from '../config.js';
 import type { ChatMessage } from '../llm/provider.js';
 import { OpenAICompatibleProvider } from '../llm/openai.js';
-import { AgentEngine } from '../agent/engine.js';
+import { AgentEngine, type ProviderOverride } from '../agent/engine.js';
 import { CLIProvider } from '../llm/cli.js';
 import { loadState, saveState } from '../state.js';
 import { handlePing } from './heartbeat.js';
@@ -231,6 +231,14 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
 
           const ollamaModel = selectedAgent?.startsWith('ollama:') ? selectedAgent.slice('ollama:'.length) : undefined;
 
+          // Resolve custom provider config (if selected)
+          const providerOverride: ProviderOverride | undefined = selectedAgent?.startsWith('provider:')
+            ? (() => {
+                const p = config.llm.providers.find((p) => p.id === selectedAgent!.slice('provider:'.length));
+                return p ? { baseUrl: p.baseUrl, apiKey: p.apiKey, model: p.model } : undefined;
+              })()
+            : undefined;
+
           // Begin streaming — buffer all output for replay resilience
           session!.isStreaming = true;
           session!.streamBuffer = [];
@@ -354,8 +362,9 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
 
           if (useAgent) {
             // Agent mode — tool-calling loop
+            const activeAgentEngine = providerOverride ? new AgentEngine(config, providerOverride) : agentEngine;
             try {
-              for await (const event of agentEngine.run(session!.messages)) {
+              for await (const event of activeAgentEngine.run(session!.messages)) {
                 switch (event.type) {
                   case 'text':
                     sessionSend(session!, { type: 'token', content: event.content });
@@ -428,9 +437,13 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
             }
           } else {
             // Simple chat mode — stream tokens
+            const activeProvider = providerOverride
+              ? new OpenAICompatibleProvider({ ...config, llm: { ...config.llm, ...providerOverride } })
+              : provider;
+            const chatModel = providerOverride ? undefined : ollamaModel;
             let assistantContent = '';
             try {
-              for await (const token of provider.chat(session!.messages, ollamaModel)) {
+              for await (const token of activeProvider.chat(session!.messages, chatModel)) {
                 assistantContent += token;
                 sessionSend(session!, { type: 'token', content: token });
 

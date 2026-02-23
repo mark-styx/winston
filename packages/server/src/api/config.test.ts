@@ -42,7 +42,13 @@ vi.mock('../llm/cli.js', () => ({
 function makeConfig(overrides?: Partial<WinstonConfig>): WinstonConfig {
   return {
     server: { port: 3000, host: '0.0.0.0' },
-    llm: { baseUrl: 'http://localhost:11434/v1', apiKey: 'sk-secret', model: 'llama3', systemPrompt: 'Be helpful' },
+    llm: {
+      baseUrl: 'http://localhost:11434/v1',
+      apiKey: 'sk-secret',
+      model: 'llama3',
+      systemPrompt: 'Be helpful',
+      providers: [],
+    },
     agent: { maxIterations: 10, allowedCommands: ['git', 'npm'] },
     terminal: { shell: '/bin/zsh', cwd: '/tmp' },
     project: { directory: '/tmp' },
@@ -80,7 +86,10 @@ describe('GET /api/config', () => {
 
   it('returns empty string for apiKey when not set', async () => {
     const emptyKeyApp = Fastify({ logger: false });
-    registerConfigApi(emptyKeyApp, makeConfig({ llm: { baseUrl: '', apiKey: '', model: '', systemPrompt: '' } }));
+    registerConfigApi(
+      emptyKeyApp,
+      makeConfig({ llm: { baseUrl: '', apiKey: '', model: '', systemPrompt: '', providers: [] } }),
+    );
     await emptyKeyApp.ready();
     const res = await emptyKeyApp.inject({ method: 'GET', url: '/api/config' });
     expect(res.json().llm.apiKey).toBe('');

@@ -5234,3 +5234,28 @@ button, a, [role="button"], select,
   border-color: var(--accent);
   color: var(--accent);
 }
+.settings-providers {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.settings-provider-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+}
+.settings-provider-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.settings-provider-id {
+  flex: 0 0 30%;
+}
+.settings-provider-name {
+  flex: 1;
+}

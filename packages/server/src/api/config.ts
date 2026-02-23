@@ -20,6 +20,10 @@ export function registerConfigApi(app: FastifyInstance, config: WinstonConfig) {
         model: config.llm.model,
         systemPrompt: config.llm.systemPrompt,
         apiKey: config.llm.apiKey ? '***' : '',
+        providers: config.llm.providers.map((p) => ({
+          ...p,
+          apiKey: p.apiKey ? '***' : '',
+        })),
       },
       agent: config.agent,
       terminal: config.terminal,
@@ -50,26 +54,45 @@ export function registerConfigApi(app: FastifyInstance, config: WinstonConfig) {
     },
   );
 
-  app.put<{ Body: { baseUrl?: string; model?: string; apiKey?: string; systemPrompt?: string } }>(
-    '/api/config/llm',
-    async (req) => {
-      const { baseUrl, model, apiKey, systemPrompt } = req.body;
-      if (baseUrl !== undefined) config.llm.baseUrl = baseUrl;
-      if (model !== undefined) config.llm.model = model;
-      if (apiKey !== undefined) config.llm.apiKey = apiKey;
-      if (systemPrompt !== undefined) config.llm.systemPrompt = systemPrompt;
-      saveConfig(config);
-      return {
-        success: true,
-        llm: {
-          baseUrl: config.llm.baseUrl,
-          model: config.llm.model,
-          systemPrompt: config.llm.systemPrompt,
-          apiKey: config.llm.apiKey ? '***' : '',
-        },
-      };
-    },
-  );
+  app.put<{
+    Body: {
+      baseUrl?: string;
+      model?: string;
+      apiKey?: string;
+      systemPrompt?: string;
+      providers?: Array<{ id: string; name: string; baseUrl: string; apiKey: string; model: string }>;
+    };
+  }>('/api/config/llm', async (req) => {
+    const { baseUrl, model, apiKey, systemPrompt, providers } = req.body;
+    if (baseUrl !== undefined) config.llm.baseUrl = baseUrl;
+    if (model !== undefined) config.llm.model = model;
+    if (apiKey !== undefined) config.llm.apiKey = apiKey;
+    if (systemPrompt !== undefined) config.llm.systemPrompt = systemPrompt;
+    if (providers !== undefined) {
+      // Preserve existing apiKeys for entries sent as '***'
+      config.llm.providers = providers.map((p) => {
+        if (p.apiKey === '***') {
+          const existing = config.llm.providers.find((e) => e.id === p.id);
+          return { ...p, apiKey: existing?.apiKey || '' };
+        }
+        return p;
+      });
+    }
+    saveConfig(config);
+    return {
+      success: true,
+      llm: {
+        baseUrl: config.llm.baseUrl,
+        model: config.llm.model,
+        systemPrompt: config.llm.systemPrompt,
+        apiKey: config.llm.apiKey ? '***' : '',
+        providers: config.llm.providers.map((p) => ({
+          ...p,
+          apiKey: p.apiKey ? '***' : '',
+        })),
+      },
+    };
+  });
 
   app.put<{ Body: { directory?: string } }>('/api/config/project', async (req) => {
     const { directory } = req.body;
@@ -134,6 +157,11 @@ export function registerConfigApi(app: FastifyInstance, config: WinstonConfig) {
       }
       const name = agentId === 'claude' ? 'Claude Code' : agentId === 'cursor' ? 'Cursor Agent' : agentId;
       agents.push({ id: agentId, name, type: 'cli', available });
+    }
+
+    // Custom LLM providers from config
+    for (const p of config.llm.providers) {
+      agents.push({ id: `provider:${p.id}`, name: p.name, type: 'openai', available: true });
     }
 
     return agents;
