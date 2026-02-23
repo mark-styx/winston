@@ -161,7 +161,7 @@ export function registerConfigApi(app: FastifyInstance, config: WinstonConfig) {
 
     // Custom LLM providers from config
     for (const p of config.llm.providers) {
-      agents.push({ id: `provider:${p.id}`, name: p.name, type: 'openai', available: true });
+      agents.push({ id: `provider:${p.id}`, name: p.name, type: 'openai', available: !!p.apiKey });
     }
 
     return agents;

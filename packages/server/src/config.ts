@@ -68,7 +68,15 @@ const defaults: WinstonConfig = {
     apiKey: '',
     model: 'llama3.2',
     systemPrompt: 'You are a helpful coding assistant.',
-    providers: [],
+    providers: [
+      {
+        id: 'glm-5',
+        name: 'GLM-5',
+        baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+        apiKey: '',
+        model: 'glm-4-plus',
+      },
+    ],
   },
   agent: {
     maxIterations: 10,
