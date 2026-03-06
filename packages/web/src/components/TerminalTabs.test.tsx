@@ -71,6 +71,21 @@ describe('TerminalTabs', () => {
   beforeEach(() => {
     vi.stubGlobal('localStorage', makeStorageMock());
     vi.stubGlobal('sessionStorage', makeStorageMock());
+
+    // Mock matchMedia for hardware keyboard detection (Phase 1.1)
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: false, // Default: no hardware keyboard
+        media: query,
+        onchange: null,
+        addListener: vi.fn(), // deprecated
+        removeListener: vi.fn(), // deprecated
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
   });
 
   afterEach(() => {
