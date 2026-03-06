@@ -310,4 +310,148 @@ describe('TerminalTabs', () => {
       expect(screen.queryByDisplayValue('should-not-save')).toBeNull();
     });
   });
+
+  // Phase 2.1: Ctrl shortcut panel tests
+  it('long-pressing Ctrl shows shortcut panel', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', mockFetch([{ id: 'term-1', name: 'Terminal 1', alive: true }]));
+    render(<TerminalTabs isMobile />);
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      vi.runAllTimers();
+    });
+
+    const ctrlBtn = document.querySelector('.action-bar-modifier') as HTMLButtonElement;
+    expect(ctrlBtn).toBeTruthy();
+
+    // Start long-press
+    fireEvent.pointerDown(ctrlBtn);
+
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+
+    // Panel should appear
+    expect(document.querySelector('.shortcut-panel-overlay')).toBeInTheDocument();
+    expect(screen.getByText('Ctrl Shortcuts')).toBeInTheDocument();
+
+    vi.useRealTimers();
+  });
+
+  it('quick tap Ctrl does not show panel', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', mockFetch([{ id: 'term-1', name: 'Terminal 1', alive: true }]));
+    render(<TerminalTabs isMobile />);
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      vi.runAllTimers();
+    });
+
+    const ctrlBtn = document.querySelector('.action-bar-modifier') as HTMLButtonElement;
+
+    // Quick tap (less than 500ms)
+    fireEvent.pointerDown(ctrlBtn);
+
+    await act(async () => {
+      vi.advanceTimersByTime(200);
+    });
+
+    fireEvent.pointerUp(ctrlBtn);
+
+    // Panel should NOT appear
+    expect(document.querySelector('.shortcut-panel-overlay')).toBeNull();
+
+    vi.useRealTimers();
+  });
+
+  it('clicking shortcut sends it and closes panel', async () => {
+    vi.useFakeTimers();
+    const fetch = mockFetch([{ id: 'term-1', name: 'Terminal 1', alive: true }]);
+    vi.stubGlobal('fetch', fetch);
+    render(<TerminalTabs isMobile />);
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      vi.runAllTimers();
+    });
+
+    const ctrlBtn = document.querySelector('.action-bar-modifier') as HTMLButtonElement;
+
+    // Show panel
+    fireEvent.pointerDown(ctrlBtn);
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+
+    expect(document.querySelector('.shortcut-panel-overlay')).toBeInTheDocument();
+
+    // Switch to real timers for the click handler
+    vi.useRealTimers();
+
+    // Click a shortcut (^C)
+    const cancelBtn = screen.getByText('Cancel').closest('button')!;
+    fireEvent.click(cancelBtn);
+
+    // Panel should close
+    await waitFor(
+      () => {
+        expect(document.querySelector('.shortcut-panel-overlay')).toBeNull();
+      },
+      { timeout: 1000 },
+    );
+  });
+
+  it('clicking overlay closes panel', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', mockFetch([{ id: 'term-1', name: 'Terminal 1', alive: true }]));
+    render(<TerminalTabs isMobile />);
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      vi.runAllTimers();
+    });
+
+    const ctrlBtn = document.querySelector('.action-bar-modifier') as HTMLButtonElement;
+
+    // Show panel
+    fireEvent.pointerDown(ctrlBtn);
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+
+    expect(document.querySelector('.shortcut-panel-overlay')).toBeInTheDocument();
+
+    // Switch to real timers for the click handler
+    vi.useRealTimers();
+
+    // Click overlay
+    const overlay = document.querySelector('.shortcut-panel-overlay')!;
+    fireEvent.click(overlay);
+
+    // Panel should close
+    await waitFor(
+      () => {
+        expect(document.querySelector('.shortcut-panel-overlay')).toBeNull();
+      },
+      { timeout: 1000 },
+    );
+  });
 });

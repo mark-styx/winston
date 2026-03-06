@@ -235,3 +235,53 @@ describe('GET /api/terminals/:id/scrollback', () => {
     await deadApp.close();
   });
 });
+
+// Phase 2.3: tmux detection tests
+describe('GET /api/terminal/env', () => {
+  let app: ReturnType<typeof Fastify>;
+  let ptyManager: PtyManager;
+
+  beforeAll(async () => {
+    ptyManager = makeMockPtyManager();
+    app = buildApp(ptyManager);
+    await app.ready();
+  });
+
+  afterAll(() => app.close());
+
+  it('returns environment variables', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/terminal/env' });
+    expect(res.statusCode).toBe(200);
+    const data = res.json();
+    expect(data).toHaveProperty('TMUX');
+    expect(data).toHaveProperty('TERM_PROGRAM');
+  });
+
+  it('returns null when TMUX not set', async () => {
+    delete process.env.TMUX;
+    delete process.env.TERM_PROGRAM;
+
+    const res = await app.inject({ method: 'GET', url: '/api/terminal/env' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({
+      TMUX: null,
+      TERM_PROGRAM: null,
+    });
+  });
+
+  it('returns TMUX value when set', async () => {
+    process.env.TMUX = '/tmp/tmux-1000/default,1234,0';
+    process.env.TERM_PROGRAM = 'tmux';
+
+    const res = await app.inject({ method: 'GET', url: '/api/terminal/env' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({
+      TMUX: '/tmp/tmux-1000/default,1234,0',
+      TERM_PROGRAM: 'tmux',
+    });
+
+    // Cleanup
+    delete process.env.TMUX;
+    delete process.env.TERM_PROGRAM;
+  });
+});

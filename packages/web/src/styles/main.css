@@ -4172,6 +4172,89 @@ button, a, [role="button"], select,
   50% { opacity: 0.5; }
 }
 
+/* Phase 2.1/2.2: Shortcut panel overlay */
+.shortcut-panel-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+.shortcut-panel {
+  background: var(--bg-surface);
+  border-radius: 12px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+  max-width: 90vw;
+  max-height: 80vh;
+  overflow: auto;
+  padding: 16px;
+}
+
+.shortcut-panel-header {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-bottom: 12px;
+  text-align: center;
+}
+
+.shortcut-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(80px, 1fr));
+  gap: 8px;
+}
+
+.shortcut-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 8px;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.shortcut-btn:hover {
+  background: var(--accent-bg);
+  border-color: var(--accent);
+}
+
+.shortcut-btn:active {
+  transform: scale(0.95);
+}
+
+.shortcut-key {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+  font-family: 'SF Mono', Monaco, 'Cascadia Code', monospace;
+}
+
+.shortcut-label {
+  font-size: 10px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+/* Phase 2.4: tmux button styling */
+.action-bar-tmux {
+  background: var(--purple-bg, rgba(139, 92, 246, 0.15));
+  color: var(--purple, #8b5cf6);
+  font-weight: 600;
+  border: 1px solid var(--purple, #8b5cf6);
+}
+
 /* Bigger touch targets on mobile */
 .app.mobile .tree-node {
   padding: 10px 14px;

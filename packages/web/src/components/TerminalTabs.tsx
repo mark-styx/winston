@@ -25,6 +25,39 @@ const FONT_SIZE_KEY = 'winston-terminal-font-size';
 const FONT_SIZE_MIN = 9;
 const FONT_SIZE_MAX = 20;
 const TAB_CACHE_KEY = 'winston-terminal-tabs';
+const LONG_PRESS_DELAY = 500; // ms before showing shortcut panel
+
+// Ctrl shortcut definitions (Phase 2.1)
+const CTRL_SHORTCUTS = [
+  { key: 'C', code: '\x03', label: 'Cancel' },
+  { key: 'D', code: '\x04', label: 'EOF' },
+  { key: 'Z', code: '\x1a', label: 'Suspend' },
+  { key: 'L', code: '\x0c', label: 'Clear' },
+  { key: 'A', code: '\x01', label: 'Start' },
+  { key: 'E', code: '\x05', label: 'End' },
+  { key: 'R', code: '\x12', label: 'Search' },
+  { key: 'W', code: '\x17', label: 'Del Word' },
+];
+
+// Alt shortcut definitions (Phase 2.2)
+const ALT_SHORTCUTS = [
+  { key: 'B', code: '\x1bb', label: 'Back' },
+  { key: 'F', code: '\x1bf', label: 'Forward' },
+  { key: 'D', code: '\x1bd', label: 'Del Word' },
+  { key: '⌫', code: '\x1b\x7f', label: 'Del Word' },
+  { key: '.', code: '\x1b.', label: 'Last Arg' },
+];
+
+// tmux shortcut definitions (Phase 2.4)
+const TMUX_SHORTCUTS = [
+  { key: 'D', label: 'Detach' },
+  { key: 'C', label: 'New Win' },
+  { key: 'N', label: 'Next' },
+  { key: 'P', label: 'Prev' },
+  { key: '%', label: 'V Split' },
+  { key: '"', label: 'H Split' },
+  { key: '[', label: 'Copy Mode' },
+];
 
 export default function TerminalTabs({
   projectDir,
@@ -76,6 +109,16 @@ export default function TerminalTabs({
     if (typeof window === 'undefined') return false;
     return window.matchMedia('(pointer: fine)').matches;
   });
+
+  // Shortcut panels (Phase 2.1, 2.2)
+  const [ctrlPanelOpen, setCtrlPanelOpen] = useState(false);
+  const [altPanelOpen, setAltPanelOpen] = useState(false);
+  const ctrlTimerRef = useRef<ReturnType<typeof setTimeout>>();
+  const altTimerRef = useRef<ReturnType<typeof setTimeout>>();
+
+  // tmux detection (Phase 2.3)
+  const [isTmux, setIsTmux] = useState(false);
+  const [tmuxPanelOpen, setTmuxPanelOpen] = useState(false);
 
   // Font size state
   const [fontSize, setFontSize] = useState(() => {
@@ -140,6 +183,19 @@ export default function TerminalTabs({
 
     return () => clearInterval(interval);
   }, [ctrlMode, altMode, shiftMode]);
+
+  // Phase 2.3: Detect tmux session
+  useEffect(() => {
+    fetch('/api/terminal/env')
+      .then((r) => r.json())
+      .then((env) => {
+        const inTmux = !!(env.TMUX || env.TERM_PROGRAM === 'tmux');
+        setIsTmux(inTmux);
+      })
+      .catch(() => {
+        // Ignore errors
+      });
+  }, []);
 
   // Expose runCommand to parent
   useEffect(() => {
@@ -469,7 +525,7 @@ export default function TerminalTabs({
     termRefs.current[activeTab]?.clear();
   }, [activeTab, haptic]);
 
-  // Modifier tap handlers with double-tap detection and distinct haptic (Phase 1.3)
+  // Modifier tap handlers with double-tap detection, long-press panels, and distinct haptic (Phase 1.3, 2.1, 2.2)
   const handleCtrlTap = useCallback(() => {
     const now = Date.now();
     if (ctrlMode === 'locked') {
@@ -487,6 +543,20 @@ export default function TerminalTabs({
     lastCtrlTapRef.current = now;
   }, [ctrlMode, haptic]);
 
+  // Phase 2.1: Long-press Ctrl shows shortcut panel
+  const handleCtrlPointerDown = useCallback(() => {
+    ctrlTimerRef.current = setTimeout(() => {
+      setCtrlPanelOpen(true);
+      haptic(20);
+    }, LONG_PRESS_DELAY);
+  }, [haptic]);
+
+  const handleCtrlPointerUp = useCallback(() => {
+    if (ctrlTimerRef.current) {
+      clearTimeout(ctrlTimerRef.current);
+    }
+  }, []);
+
   const handleAltTap = useCallback(() => {
     const now = Date.now();
     if (altMode === 'locked') {
@@ -503,6 +573,20 @@ export default function TerminalTabs({
     setAltMode('once');
     lastAltTapRef.current = now;
   }, [altMode, haptic]);
+
+  // Phase 2.2: Long-press Alt shows shortcut panel
+  const handleAltPointerDown = useCallback(() => {
+    altTimerRef.current = setTimeout(() => {
+      setAltPanelOpen(true);
+      haptic(20);
+    }, LONG_PRESS_DELAY);
+  }, [haptic]);
+
+  const handleAltPointerUp = useCallback(() => {
+    if (altTimerRef.current) {
+      clearTimeout(altTimerRef.current);
+    }
+  }, []);
 
   const handleShiftTap = useCallback(() => {
     const now = Date.now();
@@ -573,6 +657,36 @@ export default function TerminalTabs({
     haptic();
     onToggleFullscreen?.();
   }, [onToggleFullscreen, haptic]);
+
+  // Shortcut panel handlers (Phase 2.1, 2.2)
+  const sendCtrlShortcut = useCallback(
+    (code: string) => {
+      haptic();
+      termRefs.current[activeTab]?.writeInput(code);
+      setCtrlPanelOpen(false);
+    },
+    [activeTab, haptic],
+  );
+
+  const sendAltShortcut = useCallback(
+    (code: string) => {
+      haptic();
+      termRefs.current[activeTab]?.writeInput(code);
+      setAltPanelOpen(false);
+    },
+    [activeTab, haptic],
+  );
+
+  // Phase 2.4: tmux shortcut handler (sends Ctrl+B prefix + key)
+  const sendTmuxShortcut = useCallback(
+    (key: string) => {
+      haptic();
+      // Send Ctrl+B (tmux prefix), then the key
+      termRefs.current[activeTab]?.writeInput('\x02' + key);
+      setTmuxPanelOpen(false);
+    },
+    [activeTab, haptic],
+  );
 
   // Swipe zone: horizontal swipe sends arrow keys
   useEffect(() => {
@@ -696,16 +810,22 @@ export default function TerminalTabs({
 
             <div className="action-bar-separator" />
 
-            {/* Modifier keys (Phase 1.4: Add badge for locked state) */}
+            {/* Modifier keys (Phase 1.4: Add badge for locked state, Phase 2.1/2.2: Long-press panels) */}
             <button
               className={`action-bar-modifier ${ctrlMode === 'once' ? 'active' : ''} ${ctrlMode === 'locked' ? 'locked' : ''}`}
               onClick={handleCtrlTap}
+              onPointerDown={handleCtrlPointerDown}
+              onPointerUp={handleCtrlPointerUp}
+              onPointerLeave={handleCtrlPointerUp}
             >
               Ctrl{ctrlMode === 'locked' && <span className="modifier-badge">⌁</span>}
             </button>
             <button
               className={`action-bar-modifier ${altMode === 'once' ? 'active' : ''} ${altMode === 'locked' ? 'locked' : ''}`}
               onClick={handleAltTap}
+              onPointerDown={handleAltPointerDown}
+              onPointerUp={handleAltPointerUp}
+              onPointerLeave={handleAltPointerUp}
             >
               Alt{altMode === 'locked' && <span className="modifier-badge">⌁</span>}
             </button>
@@ -780,6 +900,22 @@ export default function TerminalTabs({
             {/* Paste */}
             <button onClick={handlePaste}>Paste</button>
 
+            {/* Phase 2.4: tmux button (only visible when in tmux session) */}
+            {isTmux && (
+              <>
+                <div className="action-bar-separator" />
+                <button
+                  onClick={() => {
+                    haptic();
+                    setTmuxPanelOpen(true);
+                  }}
+                  className="action-bar-tmux"
+                >
+                  tmux
+                </button>
+              </>
+            )}
+
             {/* Font size */}
             <button onClick={() => changeFontSize(-1)}>A-</button>
             <button onClick={() => changeFontSize(1)}>A+</button>
@@ -822,6 +958,54 @@ export default function TerminalTabs({
             </div>
           )}
         </>
+      )}
+      {/* Phase 2.1: Ctrl shortcut panel */}
+      {ctrlPanelOpen && (
+        <div className="shortcut-panel-overlay" onClick={() => setCtrlPanelOpen(false)}>
+          <div className="shortcut-panel" onClick={(e) => e.stopPropagation()}>
+            <div className="shortcut-panel-header">Ctrl Shortcuts</div>
+            <div className="shortcut-grid">
+              {CTRL_SHORTCUTS.map((s) => (
+                <button key={s.key} className="shortcut-btn" onClick={() => sendCtrlShortcut(s.code)}>
+                  <span className="shortcut-key">^{s.key}</span>
+                  <span className="shortcut-label">{s.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Phase 2.2: Alt shortcut panel */}
+      {altPanelOpen && (
+        <div className="shortcut-panel-overlay" onClick={() => setAltPanelOpen(false)}>
+          <div className="shortcut-panel" onClick={(e) => e.stopPropagation()}>
+            <div className="shortcut-panel-header">Alt Shortcuts</div>
+            <div className="shortcut-grid">
+              {ALT_SHORTCUTS.map((s) => (
+                <button key={s.key} className="shortcut-btn" onClick={() => sendAltShortcut(s.code)}>
+                  <span className="shortcut-key">M-{s.key}</span>
+                  <span className="shortcut-label">{s.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Phase 2.4: tmux shortcut panel */}
+      {tmuxPanelOpen && (
+        <div className="shortcut-panel-overlay" onClick={() => setTmuxPanelOpen(false)}>
+          <div className="shortcut-panel" onClick={(e) => e.stopPropagation()}>
+            <div className="shortcut-panel-header">tmux Shortcuts</div>
+            <div className="shortcut-grid">
+              {TMUX_SHORTCUTS.map((s) => (
+                <button key={s.key} className="shortcut-btn" onClick={() => sendTmuxShortcut(s.key)}>
+                  <span className="shortcut-key">⌃B {s.key}</span>
+                  <span className="shortcut-label">{s.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
       )}
       {/* Phase 1.1: Hardware keyboard detected hint */}
       {isMobile && hasHardwareKeyboard && (

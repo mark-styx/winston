@@ -21,6 +21,14 @@ export function registerTerminalsApi(app: FastifyInstance, ptyManager: PtyManage
     }));
   });
 
+  /** Get environment variables for terminal context (Phase 2.3: tmux detection). */
+  app.get('/api/terminal/env', async () => {
+    return {
+      TMUX: process.env.TMUX || null,
+      TERM_PROGRAM: process.env.TERM_PROGRAM || null,
+    };
+  });
+
   /** Create a new terminal session (tmux). */
   app.post<{ Body: { name?: string; id?: string } }>('/api/terminals', async (req) => {
     const id = req.body?.id || ptyManager.generateId();
