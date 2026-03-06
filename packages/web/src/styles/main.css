@@ -4132,6 +4132,46 @@ button, a, [role="button"], select,
   50% { opacity: 1; }
 }
 
+/* Phase 1.1: Hardware keyboard detected hint */
+.terminal-hardware-kb-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  background: var(--bg-tertiary);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.terminal-hardware-kb-hint button {
+  margin-left: auto;
+  font-size: 11px;
+  padding: 2px 8px;
+  background: var(--accent);
+  border: none;
+  color: var(--bg);
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+/* Phase 1.4: Modifier lock badge */
+.modifier-badge {
+  display: inline-block;
+  margin-left: 4px;
+  font-size: 10px;
+  opacity: 0.9;
+}
+
+.action-bar-modifier.locked .modifier-badge {
+  animation: badge-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes badge-pulse {
+  0%, 100% { opacity: 0.9; }
+  50% { opacity: 0.5; }
+}
+
 /* Bigger touch targets on mobile */
 .app.mobile .tree-node {
   padding: 10px 14px;

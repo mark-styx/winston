@@ -69,6 +69,13 @@ export default function TerminalTabs({
   const lastCtrlTapRef = useRef(0);
   const lastAltTapRef = useRef(0);
   const lastShiftTapRef = useRef(0);
+  const lastInputTimeRef = useRef(Date.now());
+
+  // Hardware keyboard detection (Phase 1.1)
+  const [hasHardwareKeyboard, setHasHardwareKeyboard] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return window.matchMedia('(pointer: fine)').matches;
+  });
 
   // Font size state
   const [fontSize, setFontSize] = useState(() => {
@@ -101,6 +108,38 @@ export default function TerminalTabs({
       }
     } catch {}
   }, [tabs]);
+
+  // Hardware keyboard detection (Phase 1.1)
+  useEffect(() => {
+    if (!isMobile) return;
+
+    const mq = window.matchMedia('(pointer: fine)');
+    const handleChange = (e: MediaQueryListEvent) => {
+      setHasHardwareKeyboard(e.matches);
+    };
+
+    mq.addEventListener('change', handleChange);
+    return () => mq.removeEventListener('change', handleChange);
+  }, [isMobile]);
+
+  // Auto-dismiss locked modifiers after 5s inactivity (Phase 1.2)
+  useEffect(() => {
+    if (ctrlMode !== 'locked' && altMode !== 'locked' && shiftMode !== 'locked') {
+      return;
+    }
+
+    const LOCK_TIMEOUT = 5000;
+    const interval = setInterval(() => {
+      const elapsed = Date.now() - lastInputTimeRef.current;
+      if (elapsed > LOCK_TIMEOUT) {
+        setCtrlMode((prev) => (prev === 'locked' ? 'off' : prev));
+        setAltMode((prev) => (prev === 'locked' ? 'off' : prev));
+        setShiftMode((prev) => (prev === 'locked' ? 'off' : prev));
+      }
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [ctrlMode, altMode, shiftMode]);
 
   // Expose runCommand to parent
   useEffect(() => {
@@ -368,6 +407,8 @@ export default function TerminalTabs({
   // Send key with modifier handling
   const sendKey = useCallback(
     (data: string) => {
+      lastInputTimeRef.current = Date.now(); // Phase 1.2: Track input time
+
       let finalData = data;
 
       // Shift modifier - convert to uppercase or shifted character
@@ -428,48 +469,54 @@ export default function TerminalTabs({
     termRefs.current[activeTab]?.clear();
   }, [activeTab, haptic]);
 
-  // Modifier tap handlers with double-tap detection
+  // Modifier tap handlers with double-tap detection and distinct haptic (Phase 1.3)
   const handleCtrlTap = useCallback(() => {
-    haptic();
     const now = Date.now();
     if (ctrlMode === 'locked') {
+      haptic(10);
       setCtrlMode('off');
       return;
     }
     if (ctrlMode === 'once' && now - lastCtrlTapRef.current < 300) {
+      haptic(30); // Locked: stronger haptic
       setCtrlMode('locked');
       return;
     }
+    haptic(10); // Once: light haptic
     setCtrlMode('once');
     lastCtrlTapRef.current = now;
   }, [ctrlMode, haptic]);
 
   const handleAltTap = useCallback(() => {
-    haptic();
     const now = Date.now();
     if (altMode === 'locked') {
+      haptic(10);
       setAltMode('off');
       return;
     }
     if (altMode === 'once' && now - lastAltTapRef.current < 300) {
+      haptic(30); // Locked: stronger haptic
       setAltMode('locked');
       return;
     }
+    haptic(10); // Once: light haptic
     setAltMode('once');
     lastAltTapRef.current = now;
   }, [altMode, haptic]);
 
   const handleShiftTap = useCallback(() => {
-    haptic();
     const now = Date.now();
     if (shiftMode === 'locked') {
+      haptic(10);
       setShiftMode('off');
       return;
     }
     if (shiftMode === 'once' && now - lastShiftTapRef.current < 300) {
+      haptic(30); // Locked: stronger haptic
       setShiftMode('locked');
       return;
     }
+    haptic(10); // Once: light haptic
     setShiftMode('once');
     lastShiftTapRef.current = now;
   }, [shiftMode, haptic]);
@@ -639,7 +686,8 @@ export default function TerminalTabs({
           </button>
         )}
       </div>
-      {isMobile && (
+      {/* Phase 1.1: Hide action bar when hardware keyboard detected */}
+      {isMobile && !hasHardwareKeyboard && (
         <>
           <div className="terminal-action-bar">
             {/* Escape & Tab */}
@@ -648,24 +696,24 @@ export default function TerminalTabs({
 
             <div className="action-bar-separator" />
 
-            {/* Modifier keys */}
+            {/* Modifier keys (Phase 1.4: Add badge for locked state) */}
             <button
               className={`action-bar-modifier ${ctrlMode === 'once' ? 'active' : ''} ${ctrlMode === 'locked' ? 'locked' : ''}`}
               onClick={handleCtrlTap}
             >
-              Ctrl
+              Ctrl{ctrlMode === 'locked' && <span className="modifier-badge">⌁</span>}
             </button>
             <button
               className={`action-bar-modifier ${altMode === 'once' ? 'active' : ''} ${altMode === 'locked' ? 'locked' : ''}`}
               onClick={handleAltTap}
             >
-              Alt
+              Alt{altMode === 'locked' && <span className="modifier-badge">⌁</span>}
             </button>
             <button
               className={`action-bar-modifier ${shiftMode === 'once' ? 'active' : ''} ${shiftMode === 'locked' ? 'locked' : ''}`}
               onClick={handleShiftTap}
             >
-              Shift
+              Shift{shiftMode === 'locked' && <span className="modifier-badge">⌁</span>}
             </button>
 
             {/* Ctrl+C / Ctrl+D shortcuts */}
@@ -774,6 +822,13 @@ export default function TerminalTabs({
             </div>
           )}
         </>
+      )}
+      {/* Phase 1.1: Hardware keyboard detected hint */}
+      {isMobile && hasHardwareKeyboard && (
+        <div className="terminal-hardware-kb-hint">
+          💡 Hardware keyboard detected — extra keys hidden
+          <button onClick={() => setHasHardwareKeyboard(false)}>Show Anyway</button>
+        </div>
       )}
       {error && (
         <div className="terminal-error-bar">
