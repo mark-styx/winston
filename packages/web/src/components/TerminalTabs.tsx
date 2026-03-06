@@ -124,17 +124,70 @@ export default function TerminalTabs({
   // Phase 3.1: Active task tracking
   const [activeTask, setActiveTask] = useState<string | null>(null);
   const [notifyRequested, setNotifyRequested] = useState(false);
+  const completedTaskRef = useRef<string | null>(null);
 
-  // Clear notification request when task completes
-  useEffect(() => {
-    if (!activeTask) {
-      if (notifyRequested) {
-        // Task completed and notification was requested - could trigger notification here
-        // For now just clear the state
-        setNotifyRequested(false);
-      }
+  // Phase 3.3: Request notification permission
+  const requestNotificationPermission = useCallback(async () => {
+    if (!('Notification' in window)) {
+      onToast?.('Notifications not supported in this browser', 'error');
+      return false;
     }
-  }, [activeTask, notifyRequested]);
+
+    if (Notification.permission === 'granted') {
+      return true;
+    }
+
+    if (Notification.permission === 'denied') {
+      onToast?.('Notifications blocked. Enable in browser settings.', 'error');
+      return false;
+    }
+
+    const permission = await Notification.requestPermission();
+    if (permission === 'granted') {
+      return true;
+    } else {
+      onToast?.('Notification permission denied', 'error');
+      return false;
+    }
+  }, [onToast]);
+
+  // Phase 3.3: Show notification when task completes
+  const showTaskCompleteNotification = useCallback((taskName: string) => {
+    if (Notification.permission === 'granted') {
+      const notification = new Notification('Task Complete', {
+        body: taskName,
+        icon: '/icon-192.png',
+        badge: '/icon-192.png',
+        tag: 'winston-task-complete',
+        requireInteraction: false,
+      });
+
+      // Auto-close after 5 seconds
+      setTimeout(() => notification.close(), 5000);
+
+      // Focus window when notification is clicked
+      notification.onclick = () => {
+        window.focus();
+        notification.close();
+      };
+    }
+  }, []);
+
+  // Clear notification request when task completes + show notification
+  useEffect(() => {
+    if (!activeTask && notifyRequested) {
+      // Task completed and notification was requested
+      const completedTask = completedTaskRef.current;
+      if (completedTask) {
+        showTaskCompleteNotification(completedTask);
+      }
+      setNotifyRequested(false);
+      completedTaskRef.current = null;
+    } else if (activeTask && notifyRequested) {
+      // Store task name for notification when it completes
+      completedTaskRef.current = activeTask;
+    }
+  }, [activeTask, notifyRequested, showTaskCompleteNotification]);
 
   // Font size state
   const [fontSize, setFontSize] = useState(() => {
@@ -1040,7 +1093,13 @@ export default function TerminalTabs({
       {activeTask && isMobile && (
         <TaskStatusBar
           taskName={activeTask}
-          onRequestNotification={() => setNotifyRequested(true)}
+          onRequestNotification={async () => {
+            const granted = await requestNotificationPermission();
+            if (granted) {
+              setNotifyRequested(true);
+              completedTaskRef.current = activeTask;
+            }
+          }}
           notifyRequested={notifyRequested}
         />
       )}
