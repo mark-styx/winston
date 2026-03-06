@@ -2,8 +2,10 @@ import type { FastifyInstance } from 'fastify';
 import type { WebSocket } from 'ws';
 import type { WinstonConfig } from '../config.js';
 import type { ChatMessage } from '../llm/provider.js';
+import type { ApprovalRequest } from '../agent/approval.js';
+import type { ProviderOverride } from '../agent/engine.js';
 import { OpenAICompatibleProvider } from '../llm/openai.js';
-import { AgentEngine, type ProviderOverride } from '../agent/engine.js';
+import { AgentEngine } from '../agent/engine.js';
 import { CLIProvider } from '../llm/cli.js';
 import { loadState, saveState } from '../state.js';
 import { handlePing } from './heartbeat.js';
@@ -42,6 +44,15 @@ interface ChatSession {
   streamTokenCount: number;
   // Interrupted stream from previous session
   interruptedStream?: ActiveStreamState;
+  // Phase 3.4: Pending approval requests (requestId -> { resolve, reject, timeout })
+  pendingApprovals: Map<
+    string,
+    {
+      resolve: (approved: boolean) => void;
+      reject: (error: Error) => void;
+      timeout: ReturnType<typeof setTimeout>;
+    }
+  >;
 }
 
 // Sessions persist across WS reconnects, keyed by project directory
@@ -71,9 +82,6 @@ async function saveStreamState(projectDir: string, session: ChatSession, config:
 }
 
 export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
-  const provider = new OpenAICompatibleProvider(config);
-  const agentEngine = new AgentEngine(config);
-
   app.get('/ws/chat', { websocket: true }, (socket) => {
     const projectDir = config.project.directory;
 
@@ -104,12 +112,35 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
         displaySelectedAgent: state.selectedAgent || '',
         streamTokenCount: 0,
         interruptedStream,
+        pendingApprovals: new Map(),
       };
       sessions.set(projectDir, session);
     }
 
     // Add this socket to the session (supports multiple tabs/windows)
     session.sockets.add(socket);
+
+    // Phase 3.4: Approval callback for agent tools
+    const approvalCallback = async (request: ApprovalRequest): Promise<boolean> => {
+      return new Promise((resolve, reject) => {
+        // Store the promise callbacks
+        const timeout = setTimeout(() => {
+          session!.pendingApprovals.delete(request.requestId);
+          // Send timeout notification to client
+          sessionSend(session!, {
+            type: 'approval_timeout',
+            requestId: request.requestId,
+            timestamp: Date.now(),
+          });
+          resolve(false); // Auto-reject on timeout
+        }, 30000); // 30 second timeout
+
+        session!.pendingApprovals.set(request.requestId, { resolve, reject, timeout });
+
+        // Send approval request to client
+        sessionSend(session!, request);
+      });
+    };
 
     // Send history from session memory (always up-to-date, survives WS drops)
     if (session.displayItems.length > 0) {
@@ -170,6 +201,18 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
         // Application-level heartbeat — reply immediately so the client
         // can detect silent connection deaths (common on iOS).
         if (handlePing(msg, socket)) return;
+
+        // Phase 3.4: Handle approval response from client
+        if (msg.type === 'approval_response') {
+          const { requestId, approved } = msg;
+          const pending = session!.pendingApprovals.get(requestId);
+          if (pending) {
+            clearTimeout(pending.timeout);
+            session!.pendingApprovals.delete(requestId);
+            pending.resolve(approved);
+          }
+          return;
+        }
 
         if (msg.type === 'restart_interrupted_stream') {
           // User wants to retry the interrupted stream
@@ -362,9 +405,11 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
 
           if (useAgent) {
             // Agent mode — tool-calling loop
-            const activeAgentEngine = providerOverride ? new AgentEngine(config, providerOverride) : agentEngine;
+            const activeAgentEngine = providerOverride
+              ? new AgentEngine(config, providerOverride, approvalCallback)
+              : new AgentEngine(config, undefined, approvalCallback);
             try {
-              for await (const event of activeAgentEngine.run(session!.messages)) {
+              for await (const event of activeAgentEngine.run(session!.messages, selectedAgent || 'Agent')) {
                 switch (event.type) {
                   case 'text':
                     sessionSend(session!, { type: 'token', content: event.content });
@@ -389,6 +434,12 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
                         args: event.toolArgs || '',
                       });
                       await saveStreamState(projectDir, session!, config);
+                    }
+                    break;
+                  case 'tool_approval':
+                    // Send approval request to client
+                    if (event.approvalRequest) {
+                      sessionSend(session!, event.approvalRequest);
                     }
                     break;
                   case 'tool_result':
@@ -437,9 +488,10 @@ export function registerChatWs(app: FastifyInstance, config: WinstonConfig) {
             }
           } else {
             // Simple chat mode — stream tokens
+            const baseProvider = new OpenAICompatibleProvider(config);
             const activeProvider = providerOverride
               ? new OpenAICompatibleProvider({ ...config, llm: { ...config.llm, ...providerOverride } })
-              : provider;
+              : baseProvider;
             const chatModel = providerOverride ? undefined : ollamaModel;
             let assistantContent = '';
             try {

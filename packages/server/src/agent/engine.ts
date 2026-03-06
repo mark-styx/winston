@@ -2,14 +2,18 @@ import type { WinstonConfig } from '../config.js';
 import type { ChatMessage } from '../llm/provider.js';
 import { OpenAICompatibleProvider } from '../llm/openai.js';
 import { agentToolDefinitions, executeTool } from './tools.js';
+import { TOOLS_REQUIRING_APPROVAL, type ApprovalRequest } from './approval.js';
 
 export interface AgentEvent {
-  type: 'text' | 'tool_call' | 'tool_result' | 'done' | 'error';
+  type: 'text' | 'tool_call' | 'tool_result' | 'tool_approval' | 'done' | 'error';
   content?: string;
   toolName?: string;
   toolArgs?: string;
   toolResult?: string;
+  approvalRequest?: ApprovalRequest;
 }
+
+export type ApprovalCallback = (request: ApprovalRequest) => Promise<boolean>;
 
 export interface ProviderOverride {
   baseUrl: string;
@@ -21,15 +25,17 @@ export class AgentEngine {
   private provider: OpenAICompatibleProvider;
   private maxIterations: number;
   private allowedCommands: string[];
+  private approvalCallback?: ApprovalCallback;
 
-  constructor(config: WinstonConfig, providerOverride?: ProviderOverride) {
+  constructor(config: WinstonConfig, providerOverride?: ProviderOverride, approvalCallback?: ApprovalCallback) {
     const effectiveConfig = providerOverride ? { ...config, llm: { ...config.llm, ...providerOverride } } : config;
     this.provider = new OpenAICompatibleProvider(effectiveConfig);
     this.maxIterations = config.agent.maxIterations;
     this.allowedCommands = config.agent.allowedCommands;
+    this.approvalCallback = approvalCallback;
   }
 
-  async *run(messages: ChatMessage[]): AsyncIterable<AgentEvent> {
+  async *run(messages: ChatMessage[], agentName: string = 'Agent'): AsyncIterable<AgentEvent> {
     let iterations = 0;
 
     while (iterations < this.maxIterations) {
@@ -101,6 +107,43 @@ export class AgentEngine {
           args = JSON.parse(tc.arguments);
         } catch {
           args = {};
+        }
+
+        // Check if this tool requires approval
+        if (this.approvalCallback && TOOLS_REQUIRING_APPROVAL.has(tc.name)) {
+          const approvalRequest: ApprovalRequest = {
+            type: 'approval_request',
+            requestId: `approval_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+            agentName,
+            action: `Execute ${tc.name}`,
+            toolName: tc.name,
+            toolArgs: args,
+            timestamp: Date.now(),
+          };
+
+          // Emit approval request event
+          yield {
+            type: 'tool_approval',
+            approvalRequest,
+          };
+
+          // Wait for approval
+          const approved = await this.approvalCallback(approvalRequest);
+
+          if (!approved) {
+            const result = JSON.stringify({ error: 'Tool execution denied by user', approved: false });
+            yield {
+              type: 'tool_result',
+              toolName: tc.name,
+              toolResult: result,
+            };
+            messages.push({
+              role: 'tool',
+              content: result,
+              tool_call_id: tc.id,
+            });
+            continue;
+          }
         }
 
         const result = executeTool(tc.name, args, this.allowedCommands);

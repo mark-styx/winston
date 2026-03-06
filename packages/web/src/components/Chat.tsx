@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import ChatMessage from './ChatMessage';
+import AgentApprovalModal, { type ApprovalRequest } from './AgentApprovalModal';
 import { startHeartbeat, heartbeatOnMessage, stopHeartbeat } from '../hooks/wsHeartbeat';
 import type { HeartbeatRefs } from '../hooks/wsHeartbeat';
 import { handleOffline, handleOnline, shouldReconnectOnClose } from '../hooks/wsOnlineOffline';
@@ -107,6 +108,7 @@ export default function Chat({
   const [showChatSearch, setShowChatSearch] = useState(false);
   const [autoScroll, setAutoScroll] = useState(true);
   const [pinnedMessages, setPinnedMessages] = useState<number[]>([]);
+  const [approvalRequest, setApprovalRequest] = useState<ApprovalRequest | null>(null);
   const fileDiffsRef = useRef<Map<string, { oldContent: string; newContent: string }>>(new Map());
   const chatMessagesRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
@@ -474,6 +476,23 @@ export default function Chat({
             oldContent: msg.oldContent || '',
             newContent: msg.newContent || '',
           });
+        }
+
+        // Phase 3.4: Agent approval request
+        if (msg.type === 'approval_request') {
+          setApprovalRequest({
+            requestId: msg.requestId,
+            agentName: msg.agentName,
+            action: msg.action,
+            toolName: msg.toolName,
+            toolArgs: msg.toolArgs,
+            timestamp: msg.timestamp,
+          });
+        }
+
+        if (msg.type === 'approval_timeout') {
+          // Clear the modal if it's still showing for this request
+          setApprovalRequest((prev) => (prev?.requestId === msg.requestId ? null : prev));
         }
 
         if (msg.type === 'display_cleared') {
@@ -923,6 +942,21 @@ export default function Chat({
   const selectedAgentName = agents.find((a) => a.id === selectedAgent)?.name || 'AI';
   const fileName = selectedFile?.split('/').pop();
 
+  // Phase 3.4: Handle approval response
+  const handleApprovalResponse = useCallback((requestId: string, approved: boolean) => {
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(
+        JSON.stringify({
+          type: 'approval_response',
+          requestId,
+          approved,
+          timestamp: Date.now(),
+        }),
+      );
+    }
+    setApprovalRequest(null);
+  }, []);
+
   return (
     <div className="chat-panel">
       <div className="chat-header">
@@ -1219,6 +1253,9 @@ export default function Chat({
           </button>
         </div>
       </div>
+
+      {/* Phase 3.4: Agent approval modal */}
+      <AgentApprovalModal request={approvalRequest} onRespond={handleApprovalResponse} />
     </div>
   );
 }
