@@ -1,6 +1,7 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import Terminal, { type TerminalHandle } from './Terminal';
 import TaskStatusBar from './TaskStatusBar';
+import SnippetLibrary from './SnippetLibrary';
 
 interface TerminalTabsProps {
   projectDir?: string;
@@ -120,6 +121,9 @@ export default function TerminalTabs({
   // tmux detection (Phase 2.3)
   const [isTmux, setIsTmux] = useState(false);
   const [tmuxPanelOpen, setTmuxPanelOpen] = useState(false);
+
+  // Phase 3.5: Snippet library
+  const [snippetLibraryOpen, setSnippetLibraryOpen] = useState(false);
 
   // Phase 3.1: Active task tracking
   const [activeTask, setActiveTask] = useState<string | null>(null);
@@ -702,6 +706,17 @@ export default function TerminalTabs({
     [activeTab],
   );
 
+  // Phase 3.5: Insert snippet into terminal
+  const handleInsertSnippet = useCallback(
+    (command: string) => {
+      const activeTerminal = termRefs.current[activeTab];
+      if (activeTerminal) {
+        activeTerminal.writeInput(command + '\r');
+      }
+    },
+    [activeTab],
+  );
+
   // Font size handlers
   const changeFontSize = useCallback(
     (delta: number) => {
@@ -969,6 +984,16 @@ export default function TerminalTabs({
             {/* Paste */}
             <button onClick={handlePaste}>Paste</button>
 
+            {/* Phase 3.5: Snippets button */}
+            <button
+              onClick={() => {
+                haptic();
+                setSnippetLibraryOpen(true);
+              }}
+            >
+              Snippets
+            </button>
+
             {/* Phase 2.4: tmux button (only visible when in tmux session) */}
             {isTmux && (
               <>
@@ -1135,6 +1160,13 @@ export default function TerminalTabs({
           </div>
         ))}
       </div>
+
+      {/* Phase 3.5: Snippet library modal */}
+      <SnippetLibrary
+        open={snippetLibraryOpen}
+        onClose={() => setSnippetLibraryOpen(false)}
+        onInsert={handleInsertSnippet}
+      />
     </div>
   );
 }
