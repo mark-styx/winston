@@ -1,5 +1,6 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import Terminal, { type TerminalHandle } from './Terminal';
+import TaskStatusBar from './TaskStatusBar';
 
 interface TerminalTabsProps {
   projectDir?: string;
@@ -119,6 +120,21 @@ export default function TerminalTabs({
   // tmux detection (Phase 2.3)
   const [isTmux, setIsTmux] = useState(false);
   const [tmuxPanelOpen, setTmuxPanelOpen] = useState(false);
+
+  // Phase 3.1: Active task tracking
+  const [activeTask, setActiveTask] = useState<string | null>(null);
+  const [notifyRequested, setNotifyRequested] = useState(false);
+
+  // Clear notification request when task completes
+  useEffect(() => {
+    if (!activeTask) {
+      if (notifyRequested) {
+        // Task completed and notification was requested - could trigger notification here
+        // For now just clear the state
+        setNotifyRequested(false);
+      }
+    }
+  }, [activeTask, notifyRequested]);
 
   // Font size state
   const [fontSize, setFontSize] = useState(() => {
@@ -1020,6 +1036,14 @@ export default function TerminalTabs({
           <button onClick={() => window.location.reload()}>Retry</button>
         </div>
       )}
+      {/* Phase 3.2: Task status bar */}
+      {activeTask && isMobile && (
+        <TaskStatusBar
+          taskName={activeTask}
+          onRequestNotification={() => setNotifyRequested(true)}
+          notifyRequested={notifyRequested}
+        />
+      )}
       <div className="terminal-tab-content">
         {tabs.map((tab) => (
           <div key={tab.id} className={`terminal-tab-pane ${activeTab === tab.id ? 'active' : ''}`}>
@@ -1046,6 +1070,7 @@ export default function TerminalTabs({
                 onFontSizeChange={isMobile ? handleFontSizeChange : undefined}
                 onToast={onToast}
                 onSendToChat={onSendToChat}
+                onActiveTask={tab.id === activeTab ? setActiveTask : undefined}
               />
             )}
           </div>

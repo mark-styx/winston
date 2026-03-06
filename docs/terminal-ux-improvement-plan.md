@@ -249,50 +249,50 @@ This plan addresses gaps identified in mobile terminal UX research. Tasks are pr
 
 **Goal**: Enable AI-assisted development workflows on mobile
 **Estimated Effort**: 1-2 weeks
-**Status**: ⬜ Not Started
+**Status**: 🔄 In Progress
 **Depends On**: Phase 1, Phase 2
 
-### 3.1 Long-Running Task Detection ⬜
+### 3.1 Long-Running Task Detection ✅
 **Priority**: High | **Effort**: 4h | **Impact**: High (AI workflows)
 
 **Tasks**:
-- ⬜ Define patterns for long-running commands: `npm install`, `yarn`, `make`, `cargo build`, `pip install`, etc.
-- ⬜ Add state `const [activeTask, setActiveTask] = useState<string | null>(null)`
-- ⬜ Monitor terminal output for command start patterns
-- ⬜ Monitor for command completion (prompt returns)
-- ⬜ Extract task name from command (e.g., "npm install" → "Installing dependencies")
-- ⬜ Expose `activeTask` via callback to parent
+- ✅ Define patterns for long-running commands: `npm install`, `yarn`, `make`, `cargo build`, `pip install`, etc.
+- ✅ Add state `const [activeTask, setActiveTask] = useState<string | null>(null)`
+- ✅ Monitor terminal output for command start patterns
+- ✅ Monitor for command completion (prompt returns)
+- ✅ Extract task name from command (e.g., "npm install" → "Installing dependencies")
+- ✅ Expose `activeTask` via callback to parent
 
 **Files**: `packages/web/src/components/Terminal.tsx`
 
 **Acceptance Criteria**:
-- Detects common build/install commands
-- Sets activeTask on start, clears on completion
-- Works with various shell prompts
-- Doesn't false-positive on short commands
+- ✅ Detects common build/install commands
+- ✅ Sets activeTask on start, clears on completion
+- ✅ Works with various shell prompts
+- ✅ Doesn't false-positive on short commands
 
 **Commit Message**: `feat(terminal): detect long-running tasks`
 
 ---
 
-### 3.2 Task Status Bar ⬜
+### 3.2 Task Status Bar ✅
 **Priority**: Medium | **Effort**: 2h | **Impact**: Medium (visibility)
 
 **Tasks**:
-- ⬜ Create `TaskStatusBar` component
-- ⬜ Show task name + elapsed timer (updates every second)
-- ⬜ Add "Notify When Done" button (sets a flag)
-- ⬜ Show in terminal UI when `activeTask !== null`
-- ⬜ Add CSS for task bar
-- ⬜ Test timer accuracy
+- ✅ Create `TaskStatusBar` component
+- ✅ Show task name + elapsed timer (updates every second)
+- ✅ Add "Notify When Done" button (sets a flag)
+- ✅ Show in terminal UI when `activeTask !== null`
+- ✅ Add CSS for task bar
+- ✅ Test timer accuracy
 
 **Files**: New `packages/web/src/components/TaskStatusBar.tsx`, `packages/web/src/components/TerminalTabs.tsx`, `packages/web/src/styles/main.css`
 
 **Acceptance Criteria**:
-- Shows when task detected
-- Timer counts up accurately
-- Button visible and tappable
-- Bar hides when task completes
+- ✅ Shows when task detected
+- ✅ Timer counts up accurately
+- ✅ Button visible and tappable
+- ✅ Bar hides when task completes
 
 **Commit Message**: `feat(terminal): task status bar with timer`
 
@@ -440,8 +440,8 @@ This plan addresses gaps identified in mobile terminal UX research. Tasks are pr
 ### Overall Progress
 - **Phase 1**: 4/4 tasks (100%) ✅
 - **Phase 2**: 4/4 mandatory tasks (100%) ✅
-- **Phase 3**: 0/5 tasks (0%)
-- **Total**: 8/13 tasks (62%)
+- **Phase 3**: 2/5 tasks (40%) 🔄
+- **Total**: 10/13 tasks (77%)
 
 ### Time Tracking
 - **Phase 1 Estimated**: 1 day
@@ -449,9 +449,9 @@ This plan addresses gaps identified in mobile terminal UX research. Tasks are pr
 - **Phase 2 Estimated**: 3-5 days
 - **Phase 2 Actual**: ~2 hours
 - **Phase 3 Estimated**: 1-2 weeks
-- **Phase 3 Actual**: ⬜
+- **Phase 3 Actual**: ~1 hour (tasks 3.1, 3.2)
 - **Total Estimated**: 8-12 days
-- **Total Actual**: ~3 hours
+- **Total Actual**: ~4 hours
 
 ---
 

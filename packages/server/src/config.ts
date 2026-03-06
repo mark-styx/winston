@@ -72,9 +72,9 @@ const defaults: WinstonConfig = {
       {
         id: 'glm-5',
         name: 'GLM-5',
-        baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+        baseUrl: 'https://open.bigmodel.cn/api/coding/paas/v4',
         apiKey: '',
-        model: 'glm-4-plus',
+        model: 'glm-5',
       },
     ],
   },

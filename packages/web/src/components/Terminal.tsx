@@ -18,6 +18,7 @@ interface TerminalProps {
   onFontSizeChange?: (size: number) => void;
   onToast?: (msg: string, type: 'success' | 'error') => void;
   onSendToChat?: (text: string) => void;
+  onActiveTask?: (task: string | null) => void;
 }
 
 export interface TerminalHandle {
@@ -29,7 +30,17 @@ export interface TerminalHandle {
 }
 
 const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
-  { sessionId = 'default', projectDir, isMobile, fontSize, onDied, onFontSizeChange, onToast, onSendToChat },
+  {
+    sessionId = 'default',
+    projectDir,
+    isMobile,
+    fontSize,
+    onDied,
+    onFontSizeChange,
+    onToast,
+    onSendToChat,
+    onActiveTask,
+  },
   ref,
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -47,10 +58,29 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
   // Stable refs for callbacks — prevents main effect from re-running when parent re-renders
   const onDiedRef = useRef(onDied);
   onDiedRef.current = onDied;
+  const onActiveTaskRef = useRef(onActiveTask);
+  onActiveTaskRef.current = onActiveTask;
 
   // Context menu state
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied'>('idle');
+
+  // Phase 3.1: Long-running task detection
+  const activeTaskRef = useRef<string | null>(null);
+
+  // Common long-running command patterns
+  // Order matters: more specific patterns must come before general ones
+  const LONG_RUNNING_PATTERNS = [
+    { pattern: /^(npm run build|yarn build|pnpm build|make|cargo build|gradle build)/i, name: 'Building project' },
+    { pattern: /^(npm test|yarn test|pnpm test|pytest|cargo test)/i, name: 'Running tests' },
+    { pattern: /^(npm run dev|yarn dev|pnpm dev|npm start|yarn start)/i, name: 'Starting dev server' },
+    { pattern: /^(npm run|yarn run|pnpm run)/i, name: 'Running script' },
+    { pattern: /^(npm install|npm i|yarn install|pnpm install)/i, name: 'Installing dependencies' },
+    { pattern: /^yarn$/i, name: 'Installing dependencies' },
+    { pattern: /^(pip install|poetry install)/i, name: 'Installing Python dependencies' },
+    { pattern: /^(docker build|docker compose up)/i, name: 'Running Docker' },
+    { pattern: /^(git clone|git fetch|git pull)/i, name: 'Git operation' },
+  ];
 
   useImperativeHandle(ref, () => ({
     writeInput(data: string) {
@@ -213,10 +243,42 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
     let writeBuffer = '';
     let writeFrame: number | null = null;
 
+    // Phase 3.1: Task detection state
+    let lastCommandRef = '';
+    let taskActive = false;
+
     // Terminal input handler — always active regardless of WS state
     const onData = term.onData((data) => {
       if (wsRef.current?.readyState === WebSocket.OPEN) {
         wsRef.current.send(data);
+
+        // Phase 3.1: Detect long-running command start
+        // Check if data is a newline (command submission)
+        if (data === '\r' || data === '\n') {
+          const command = lastCommandRef.trim();
+          if (command && !taskActive) {
+            for (const { pattern, name } of LONG_RUNNING_PATTERNS) {
+              if (pattern.test(command)) {
+                taskActive = true;
+                if (!disposed && onActiveTaskRef.current) {
+                  activeTaskRef.current = name;
+                  onActiveTaskRef.current(name);
+                }
+                break;
+              }
+            }
+          }
+          lastCommandRef = '';
+        } else if (data.charCodeAt(0) >= 32) {
+          // Printable character - append to command buffer
+          lastCommandRef += data;
+        } else if (data === '\x7f' || data === '\x08') {
+          // Backspace - remove last character
+          lastCommandRef = lastCommandRef.slice(0, -1);
+        } else if (data === '\x15') {
+          // Ctrl+U - clear line
+          lastCommandRef = '';
+        }
       }
     });
 
@@ -292,6 +354,21 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
         // Heartbeat pong — exact string match avoids JSON.parse overhead
         // on high-volume terminal output
         if (data === '{"type":"pong"}') return;
+
+        // Phase 3.1: Task detection
+        // Check for command start (user input sent via onData)
+        // and command completion (prompt pattern in output)
+        const promptPattern = /\$ |❯ |› |➜ |#\s*$/;
+        const isPrompt = promptPattern.test(data);
+
+        if (taskActive && isPrompt) {
+          // Command completed - clear task
+          taskActive = false;
+          if (!disposed && onActiveTaskRef.current && activeTaskRef.current) {
+            activeTaskRef.current = null;
+            onActiveTaskRef.current(null);
+          }
+        }
 
         // Detect server-sent exit message
         if (data.includes('[Process exited with code')) {

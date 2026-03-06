@@ -4255,6 +4255,61 @@ button, a, [role="button"], select,
   border: 1px solid var(--purple, #8b5cf6);
 }
 
+/* Phase 3.2: Task status bar */
+.task-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 16px;
+  background: var(--yellow-bg);
+  border-top: 1px solid var(--yellow-border);
+  border-bottom: 1px solid var(--yellow-border);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.task-status-info {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+}
+
+.task-status-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--yellow);
+}
+
+.task-status-time {
+  font-size: 12px;
+  font-family: 'SF Mono', Monaco, 'Cascadia Code', monospace;
+  color: var(--text-secondary);
+  background: var(--bg-surface);
+  padding: 2px 8px;
+  border-radius: 4px;
+}
+
+.task-status-notify-btn {
+  font-size: 12px;
+  padding: 6px 12px;
+  background: var(--accent);
+  color: white;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.task-status-notify-btn:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.task-status-notify-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 /* Bigger touch targets on mobile */
 .app.mobile .tree-node {
   padding: 10px 14px;
