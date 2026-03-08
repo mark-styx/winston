@@ -2568,6 +2568,41 @@ button, a, [role="button"], select,
   background: var(--accent-bg);
 }
 
+.terminal-layout-btn.terminal-broadcast-active {
+  color: var(--yellow);
+  border-color: var(--yellow);
+  background: color-mix(in srgb, var(--yellow) 14%, transparent);
+}
+
+.terminal-broadcast-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--yellow) 12%, var(--bg-surface));
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 8px;
+}
+
+.terminal-broadcast-link,
+.terminal-broadcast-stop {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+
+.terminal-broadcast-stop {
+  border-color: var(--red);
+  color: var(--red);
+}
+
 .terminal-tab-content {
   flex: 1;
   overflow: hidden;
@@ -2994,6 +3029,77 @@ button, a, [role="button"], select,
   box-shadow: 0 16px 50px rgba(0, 0, 0, 0.5);
   align-self: flex-start;
   animation: modal-in 0.15s ease-out;
+}
+
+.terminal-broadcast-modal {
+  max-height: 520px;
+  padding: 12px;
+  gap: 10px;
+}
+
+.terminal-broadcast-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.terminal-broadcast-subtitle {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.terminal-broadcast-list {
+  max-height: 260px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.terminal-broadcast-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.terminal-broadcast-item:last-child {
+  border-bottom: none;
+}
+
+.terminal-broadcast-item.disabled {
+  opacity: 0.55;
+}
+
+.terminal-broadcast-chip {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 700;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  border-radius: 999px;
+  padding: 1px 6px;
+}
+
+.terminal-broadcast-confirm {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.terminal-broadcast-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.terminal-layout-btn.terminal-broadcast-danger {
+  border-color: var(--red);
+  color: var(--red);
 }
 
 .quickopen-input {

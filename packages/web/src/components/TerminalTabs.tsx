@@ -113,6 +113,10 @@ export default function TerminalTabs({
   const [focusedPane, setFocusedPane] = useState<'primary' | 'secondary'>('primary');
   const [sessionSwitcherOpen, setSessionSwitcherOpen] = useState(false);
   const [sessionSwitcherQuery, setSessionSwitcherQuery] = useState('');
+  const [broadcastOpen, setBroadcastOpen] = useState(false);
+  const [broadcastEnabled, setBroadcastEnabled] = useState(false);
+  const [broadcastTargets, setBroadcastTargets] = useState<string[]>([]);
+  const [broadcastConfirm, setBroadcastConfirm] = useState(false);
   const termRefs = useRef<Record<string, TerminalHandle | null>>({});
   const loadedRef = useRef(false);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout>>();
@@ -206,6 +210,7 @@ export default function TerminalTabs({
     if (!q) return tabs;
     return tabs.filter((tab) => tab.name.toLowerCase().includes(q) || tab.id.toLowerCase().includes(q));
   }, [sessionSwitcherQuery, tabs]);
+  const aliveTabIds = useMemo(() => tabs.filter((tab) => tab.alive !== false).map((tab) => tab.id), [tabs]);
   const tabList = useMemo(() => {
     const sorted = [...tabs].sort((a, b) => {
       const aFav = favoriteTabIds.includes(a.id);
@@ -323,6 +328,16 @@ export default function TerminalTabs({
     }
   }, [favoriteTabIds]);
 
+  useEffect(() => {
+    setBroadcastTargets((prev) => prev.filter((id) => aliveTabIds.includes(id)));
+  }, [aliveTabIds]);
+
+  useEffect(() => {
+    if (broadcastEnabled && broadcastTargets.length < 2) {
+      setBroadcastEnabled(false);
+    }
+  }, [broadcastEnabled, broadcastTargets.length]);
+
   // Hardware keyboard detection (Phase 1.1)
   useEffect(() => {
     if (!isMobile) return;
@@ -368,17 +383,34 @@ export default function TerminalTabs({
       });
   }, []);
 
+  const fanOutBroadcastCommand = useCallback(
+    (command: string, sourceTabId: string) => {
+      if (!broadcastEnabled || !broadcastTargets.includes(sourceTabId)) return;
+      const targets = broadcastTargets.filter(
+        (id) => id !== sourceTabId && tabs.some((tab) => tab.id === id && tab.alive !== false),
+      );
+      for (const targetId of targets) {
+        termRefs.current[targetId]?.writeInput(command + '\r');
+      }
+    },
+    [broadcastEnabled, broadcastTargets, tabs],
+  );
+
   // Expose runCommand to parent
   useEffect(() => {
     if (runCommandRef) {
       runCommandRef.current = (cmd: string) => {
-        termRefs.current[activeTab]?.writeInput(cmd + '\r');
+        const normalized = cmd.trim();
+        if (!normalized) return;
+        termRefs.current[activeTab]?.writeInput(normalized + '\r');
+        recordCommand(normalized);
+        fanOutBroadcastCommand(normalized, activeTab);
       };
     }
     return () => {
       if (runCommandRef) runCommandRef.current = null;
     };
-  }, [runCommandRef, activeTab]);
+  }, [runCommandRef, activeTab, fanOutBroadcastCommand, recordCommand]);
 
   // Swipe zone ref
   const swipeZoneRef = useRef<HTMLDivElement>(null);
@@ -877,9 +909,11 @@ export default function TerminalTabs({
       const activeTerminal = termRefs.current[activeTab];
       if (activeTerminal) {
         activeTerminal.writeInput(command + '\r');
+        recordCommand(command);
+        fanOutBroadcastCommand(command, activeTab);
       }
     },
-    [activeTab],
+    [activeTab, fanOutBroadcastCommand, recordCommand],
   );
 
   const runHistoryCommand = useCallback(
@@ -892,9 +926,45 @@ export default function TerminalTabs({
       activeTerminal.writeInput(command + '\r');
       setCommandHistoryOpen(false);
       recordCommand(command);
+      fanOutBroadcastCommand(command, activeTab);
     },
-    [activeTab, onToast, recordCommand],
+    [activeTab, fanOutBroadcastCommand, onToast, recordCommand],
   );
+
+  const handleCommandSubmitted = useCallback(
+    (sourceTabId: string, command: string) => {
+      recordCommand(command);
+      fanOutBroadcastCommand(command, sourceTabId);
+    },
+    [fanOutBroadcastCommand, recordCommand],
+  );
+
+  const handleToggleBroadcastTarget = useCallback((tabId: string) => {
+    setBroadcastTargets((prev) => (prev.includes(tabId) ? prev.filter((id) => id !== tabId) : [...prev, tabId]));
+  }, []);
+
+  const openBroadcastControls = useCallback(() => {
+    setBroadcastConfirm(false);
+    setBroadcastTargets((prev) => {
+      if (prev.length > 0) return prev;
+      return aliveTabIds.slice(0, 2);
+    });
+    setBroadcastOpen(true);
+  }, [aliveTabIds]);
+
+  const enableBroadcast = useCallback(() => {
+    if (broadcastTargets.length < 2) {
+      onToast?.('Select at least two live sessions for broadcast', 'error');
+      return;
+    }
+    if (!broadcastConfirm) {
+      onToast?.('Confirm broadcast mode before enabling', 'error');
+      return;
+    }
+    setBroadcastEnabled(true);
+    setBroadcastOpen(false);
+    onToast?.(`Broadcast enabled for ${broadcastTargets.length} sessions`, 'success');
+  }, [broadcastConfirm, broadcastTargets.length, onToast]);
 
   // Font size handlers
   const changeFontSize = useCallback(
@@ -1147,6 +1217,13 @@ export default function TerminalTabs({
             >
               Sessions
             </button>
+            <button
+              className={`terminal-layout-btn ${broadcastEnabled ? 'active terminal-broadcast-active' : ''}`}
+              onClick={openBroadcastControls}
+              title="Configure broadcast mode"
+            >
+              {broadcastEnabled ? `Broadcast ${broadcastTargets.length}` : 'Broadcast'}
+            </button>
           </>
         )}
         {onSendToChat && (
@@ -1176,6 +1253,23 @@ export default function TerminalTabs({
           History
         </button>
       </div>
+      {broadcastEnabled && (
+        <div className="terminal-broadcast-banner">
+          <span>Broadcast ON: commands from selected sessions run in {broadcastTargets.length} sessions.</span>
+          <button className="terminal-broadcast-link" onClick={openBroadcastControls}>
+            Targets
+          </button>
+          <button
+            className="terminal-broadcast-stop"
+            onClick={() => {
+              setBroadcastEnabled(false);
+              setBroadcastConfirm(false);
+            }}
+          >
+            Stop
+          </button>
+        </div>
+      )}
       {/* Phase 1.1: Hide action bar when hardware keyboard detected */}
       {isMobile && !hasHardwareKeyboard && (
         <>
@@ -1475,7 +1569,7 @@ export default function TerminalTabs({
                     ? setActiveTask
                     : undefined
                 }
-                onCommandSubmitted={recordCommand}
+                onCommandSubmitted={(command) => handleCommandSubmitted(tab.id, command)}
               />
             )}
           </div>
@@ -1522,6 +1616,84 @@ export default function TerminalTabs({
                 </div>
               ))}
               {filteredSessions.length === 0 && <div className="quickopen-empty">No sessions match</div>}
+            </div>
+          </div>
+        </div>
+      )}
+      {broadcastOpen && (
+        <div className="quickopen-overlay" onClick={() => setBroadcastOpen(false)}>
+          <div className="quickopen-modal terminal-broadcast-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="terminal-broadcast-title">Broadcast Commands</div>
+            <div className="terminal-broadcast-subtitle">
+              Commands from a selected source session will run across every selected target.
+            </div>
+            <div className="terminal-broadcast-list">
+              {tabs.map((tab) => {
+                const disabled = tab.alive === false;
+                return (
+                  <label
+                    key={tab.id}
+                    className={`terminal-broadcast-item ${disabled ? 'disabled' : ''}`}
+                    title={disabled ? 'Terminal is not running' : undefined}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={broadcastTargets.includes(tab.id)}
+                      onChange={() => handleToggleBroadcastTarget(tab.id)}
+                      disabled={disabled}
+                    />
+                    <span>{tab.name}</span>
+                    {tab.id === activeTab && <span className="terminal-broadcast-chip">active</span>}
+                  </label>
+                );
+              })}
+            </div>
+            {!broadcastEnabled && (
+              <label className="terminal-broadcast-confirm">
+                <input
+                  type="checkbox"
+                  checked={broadcastConfirm}
+                  onChange={(e) => setBroadcastConfirm(e.target.checked)}
+                />
+                I understand this can execute commands in multiple terminals at once.
+              </label>
+            )}
+            <div className="terminal-broadcast-actions">
+              {broadcastEnabled ? (
+                <>
+                  <button
+                    className="terminal-layout-btn"
+                    onClick={() => {
+                      if (broadcastTargets.length < 2) {
+                        onToast?.('Broadcast needs at least two live sessions', 'error');
+                        return;
+                      }
+                      setBroadcastOpen(false);
+                      onToast?.(`Broadcast targets updated (${broadcastTargets.length})`, 'success');
+                    }}
+                  >
+                    Update Targets
+                  </button>
+                  <button
+                    className="terminal-layout-btn terminal-broadcast-danger"
+                    onClick={() => {
+                      setBroadcastEnabled(false);
+                      setBroadcastConfirm(false);
+                      setBroadcastOpen(false);
+                    }}
+                  >
+                    Disable Broadcast
+                  </button>
+                </>
+              ) : (
+                <button
+                  className="terminal-layout-btn terminal-broadcast-danger"
+                  onClick={enableBroadcast}
+                  disabled={!broadcastConfirm || broadcastTargets.length < 2}
+                >
+                  Enable Broadcast
+                </button>
+              )}
             </div>
           </div>
         </div>

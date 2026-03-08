@@ -5,6 +5,8 @@ import { render, screen, fireEvent, act, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import TerminalTabs from './TerminalTabs';
 
+const terminalWrites = new Map<string, string[]>();
+
 // xterm.js relies on browser canvas APIs not available in jsdom.
 // Mock Terminal so tests focus on TerminalTabs tab-management logic.
 // forwardRef is required because TerminalTabs passes a ref to Terminal.
@@ -21,7 +23,11 @@ vi.mock('./Terminal', () => ({
       ref,
     ) => {
       useImperativeHandle(ref, () => ({
-        writeInput: vi.fn(),
+        writeInput: (data: string) => {
+          const writes = terminalWrites.get(sessionId) || [];
+          writes.push(data);
+          terminalWrites.set(sessionId, writes);
+        },
         clear: vi.fn(),
         getSelection: vi.fn(),
         focus: vi.fn(),
@@ -92,6 +98,7 @@ function mockFetch(initial: Tab[]) {
 
 describe('TerminalTabs', () => {
   beforeEach(() => {
+    terminalWrites.clear();
     vi.stubGlobal('localStorage', makeStorageMock());
     vi.stubGlobal('sessionStorage', makeStorageMock());
 
@@ -596,5 +603,55 @@ describe('TerminalTabs', () => {
     expect(screen.getByText('2/2 alive')).toBeInTheDocument();
     await user.type(screen.getByLabelText('Find session'), 'zzz');
     expect(screen.getByText('No sessions match filter')).toBeInTheDocument();
+  });
+
+  it('requires explicit confirmation before enabling broadcast mode', async () => {
+    vi.stubGlobal(
+      'fetch',
+      mockFetch([
+        { id: 'term-1', name: 'Terminal 1', alive: true },
+        { id: 'term-2', name: 'Terminal 2', alive: true },
+      ]),
+    );
+    const user = userEvent.setup();
+    render(<TerminalTabs />);
+    await waitFor(() => screen.getByText('Terminal 2'));
+
+    await user.click(screen.getByRole('button', { name: 'Broadcast' }));
+    expect(screen.getByText('Broadcast Commands')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Enable Broadcast' })).toBeDisabled();
+
+    await user.click(screen.getByLabelText('I understand this can execute commands in multiple terminals at once.'));
+    expect(screen.getByRole('button', { name: 'Enable Broadcast' })).toBeEnabled();
+  });
+
+  it('broadcasts submitted command from one selected session to other selected sessions', async () => {
+    vi.stubGlobal(
+      'fetch',
+      mockFetch([
+        { id: 'term-1', name: 'Terminal 1', alive: true },
+        { id: 'term-2', name: 'Terminal 2', alive: true },
+        { id: 'term-3', name: 'Terminal 3', alive: true },
+      ]),
+    );
+    const user = userEvent.setup();
+    render(<TerminalTabs />);
+    await waitFor(() => screen.getByText('Terminal 3'));
+
+    await user.click(screen.getByRole('button', { name: 'Broadcast' }));
+    const allChecks = screen.getAllByRole('checkbox');
+    await user.click(allChecks[2]!); // include term-3 in target set
+    await user.click(screen.getByLabelText('I understand this can execute commands in multiple terminals at once.'));
+    await user.click(screen.getByRole('button', { name: 'Enable Broadcast' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Broadcast ON: commands from selected sessions run in 3 sessions.')).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByTestId('emit-history-term-1'));
+
+    expect(terminalWrites.get('term-2')).toContain('npm test\r');
+    expect(terminalWrites.get('term-3')).toContain('npm test\r');
+    expect(terminalWrites.get('term-1') || []).toHaveLength(0);
   });
 });
