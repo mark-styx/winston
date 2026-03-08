@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { forwardRef } from 'react';
+import { forwardRef, useImperativeHandle } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -9,10 +9,33 @@ import TerminalTabs from './TerminalTabs';
 // Mock Terminal so tests focus on TerminalTabs tab-management logic.
 // forwardRef is required because TerminalTabs passes a ref to Terminal.
 vi.mock('./Terminal', () => ({
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  default: forwardRef(({ sessionId }: { sessionId: string }, _ref) => (
-    <div data-testid={`terminal-${sessionId}`} className="terminal-container" />
-  )),
+  default: forwardRef(
+    (
+      {
+        sessionId,
+        onCommandSubmitted,
+      }: {
+        sessionId: string;
+        onCommandSubmitted?: (command: string) => void;
+      },
+      ref,
+    ) => {
+      useImperativeHandle(ref, () => ({
+        writeInput: vi.fn(),
+        clear: vi.fn(),
+        getSelection: vi.fn(),
+        focus: vi.fn(),
+        getBufferContent: vi.fn(),
+      }));
+      return (
+        <div data-testid={`terminal-${sessionId}`} className="terminal-container">
+          <button data-testid={`emit-history-${sessionId}`} onClick={() => onCommandSubmitted?.('npm test')}>
+            emit-history
+          </button>
+        </div>
+      );
+    },
+  ),
 }));
 
 // jsdom doesn't fully implement Web Storage — stub both with a simple in-memory map.
@@ -453,5 +476,70 @@ describe('TerminalTabs', () => {
       },
       { timeout: 1000 },
     );
+  });
+
+  it('opens command history and filters stored commands', async () => {
+    vi.stubGlobal('fetch', mockFetch([{ id: 'term-1', name: 'Terminal 1', alive: true }]));
+    const user = userEvent.setup();
+    render(<TerminalTabs />);
+    await waitFor(() => screen.getByText('Terminal 1'));
+
+    await user.click(screen.getByTestId('emit-history-term-1'));
+    await user.click(screen.getByTestId('emit-history-term-1'));
+
+    const historyButton = screen.getByTitle('Command history');
+    await user.click(historyButton);
+
+    expect(screen.getByText('Command History')).toBeInTheDocument();
+    expect(screen.getByText('npm test')).toBeInTheDocument();
+    expect(screen.getByText('2x')).toBeInTheDocument();
+
+    const search = screen.getByPlaceholderText('Search commands...');
+    await user.type(search, 'deploy');
+    expect(screen.getByText('No matching commands')).toBeInTheDocument();
+  });
+
+  it('enables vertical split mode when Split V is clicked', async () => {
+    vi.stubGlobal(
+      'fetch',
+      mockFetch([
+        { id: 'term-1', name: 'Terminal 1', alive: true },
+        { id: 'term-2', name: 'Terminal 2', alive: true },
+      ]),
+    );
+    const user = userEvent.setup();
+    render(<TerminalTabs />);
+    await waitFor(() => screen.getByText('Terminal 2'));
+
+    await user.click(screen.getByRole('button', { name: 'Split V' }));
+
+    const content = document.querySelector('.terminal-tab-content');
+    expect(content).toHaveClass('split');
+    expect(content).toHaveClass('split-vertical');
+    expect(document.querySelectorAll('.terminal-tab-pane.active')).toHaveLength(2);
+  });
+
+  it('opens session switcher and can set secondary pane', async () => {
+    vi.stubGlobal(
+      'fetch',
+      mockFetch([
+        { id: 'term-1', name: 'Terminal 1', alive: true },
+        { id: 'term-2', name: 'Terminal 2', alive: true },
+      ]),
+    );
+    const user = userEvent.setup();
+    render(<TerminalTabs />);
+    await waitFor(() => screen.getByText('Terminal 2'));
+
+    await user.click(screen.getByRole('button', { name: 'Split V' }));
+    await user.click(screen.getByTitle('Session Switcher (Cmd/Ctrl+Shift+O)'));
+    expect(screen.getByPlaceholderText('Jump to terminal session...')).toBeInTheDocument();
+
+    const secondaryButtons = screen.getAllByRole('button', { name: 'Secondary' }) as HTMLButtonElement[];
+    const target = secondaryButtons.find((btn) => !btn.disabled)!;
+    await user.click(target);
+
+    expect(screen.queryByPlaceholderText('Jump to terminal session...')).not.toBeInTheDocument();
+    expect(document.querySelectorAll('.terminal-tab-pane.active')).toHaveLength(2);
   });
 });

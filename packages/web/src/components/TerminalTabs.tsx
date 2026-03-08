@@ -1,7 +1,8 @@
-import { useState, useCallback, useRef, useEffect } from 'react';
+import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import Terminal, { type TerminalHandle } from './Terminal';
 import TaskStatusBar from './TaskStatusBar';
 import SnippetLibrary from './SnippetLibrary';
+import CommandHistoryModal, { type CommandHistoryEntry } from './CommandHistoryModal';
 
 interface TerminalTabsProps {
   projectDir?: string;
@@ -27,6 +28,8 @@ const FONT_SIZE_KEY = 'winston-terminal-font-size';
 const FONT_SIZE_MIN = 9;
 const FONT_SIZE_MAX = 20;
 const TAB_CACHE_KEY = 'winston-terminal-tabs';
+const COMMAND_HISTORY_KEY = 'winston-terminal-command-history';
+const COMMAND_HISTORY_MAX = 200;
 const LONG_PRESS_DELAY = 500; // ms before showing shortcut panel
 
 // Ctrl shortcut definitions (Phase 2.1)
@@ -93,6 +96,11 @@ export default function TerminalTabs({
     return '';
   });
   const [error, setError] = useState('');
+  const [splitMode, setSplitMode] = useState<'single' | 'vertical' | 'horizontal'>('single');
+  const [secondaryTab, setSecondaryTab] = useState<string | null>(null);
+  const [focusedPane, setFocusedPane] = useState<'primary' | 'secondary'>('primary');
+  const [sessionSwitcherOpen, setSessionSwitcherOpen] = useState(false);
+  const [sessionSwitcherQuery, setSessionSwitcherQuery] = useState('');
   const termRefs = useRef<Record<string, TerminalHandle | null>>({});
   const loadedRef = useRef(false);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout>>();
@@ -124,11 +132,68 @@ export default function TerminalTabs({
 
   // Phase 3.5: Snippet library
   const [snippetLibraryOpen, setSnippetLibraryOpen] = useState(false);
+  const [commandHistoryOpen, setCommandHistoryOpen] = useState(false);
+  const [commandHistory, setCommandHistory] = useState<CommandHistoryEntry[]>(() => {
+    try {
+      const raw = localStorage.getItem(COMMAND_HISTORY_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as CommandHistoryEntry[];
+      if (!Array.isArray(parsed)) return [];
+      return parsed
+        .filter((x) => x && typeof x.command === 'string' && x.command.trim() && Number.isFinite(x.lastUsed))
+        .sort((a, b) => b.lastUsed - a.lastUsed)
+        .slice(0, COMMAND_HISTORY_MAX);
+    } catch {
+      return [];
+    }
+  });
 
   // Phase 3.1: Active task tracking
   const [activeTask, setActiveTask] = useState<string | null>(null);
   const [notifyRequested, setNotifyRequested] = useState(false);
   const completedTaskRef = useRef<string | null>(null);
+
+  const recordCommand = useCallback((command: string) => {
+    const normalized = command.trim();
+    if (!normalized) return;
+    setCommandHistory((prev) => {
+      const now = Date.now();
+      const existing = prev.find((x) => x.command === normalized);
+      let next: CommandHistoryEntry[];
+      if (existing) {
+        next = prev
+          .map((x) =>
+            x.command === normalized
+              ? {
+                  ...x,
+                  count: x.count + 1,
+                  lastUsed: now,
+                }
+              : x,
+          )
+          .sort((a, b) => b.lastUsed - a.lastUsed);
+      } else {
+        next = [{ command: normalized, count: 1, lastUsed: now }, ...prev].sort((a, b) => b.lastUsed - a.lastUsed);
+      }
+      return next.slice(0, COMMAND_HISTORY_MAX);
+    });
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(COMMAND_HISTORY_KEY, JSON.stringify(commandHistory.slice(0, COMMAND_HISTORY_MAX)));
+    } catch {
+      // best-effort only
+    }
+  }, [commandHistory]);
+
+  const hasHistory = useMemo(() => commandHistory.length > 0, [commandHistory.length]);
+  const isSplit = !isMobile && splitMode !== 'single';
+  const filteredSessions = useMemo(() => {
+    const q = sessionSwitcherQuery.trim().toLowerCase();
+    if (!q) return tabs;
+    return tabs.filter((tab) => tab.name.toLowerCase().includes(q) || tab.id.toLowerCase().includes(q));
+  }, [sessionSwitcherQuery, tabs]);
 
   // Phase 3.3: Request notification permission
   const requestNotificationPermission = useCallback(async () => {
@@ -354,6 +419,7 @@ export default function TerminalTabs({
         } else if (!hadCache) {
           // Only show error if we don't have a cached fallback
           setError('Failed to load terminals');
+          onToast?.('Failed to load terminals', 'error');
         }
       }
     }
@@ -377,23 +443,35 @@ export default function TerminalTabs({
         const newTab: TabInfo = await resp.json();
         setTabs((prev) => [...prev, newTab]);
         setActiveTabAndSync(newTab.id);
+      } else {
+        onToast?.('Failed to create terminal tab', 'error');
       }
     } catch {
-      // ignore
+      onToast?.('Failed to create terminal tab', 'error');
     }
-  }, [setActiveTabAndSync]);
+  }, [setActiveTabAndSync, onToast]);
 
   const closeTab = useCallback(
     async (id: string) => {
+      let deleteOk = true;
       try {
-        await fetch(`/api/terminals/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        const resp = await fetch(`/api/terminals/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        deleteOk = resp.ok;
       } catch {
-        // ignore
+        deleteOk = false;
+      }
+
+      if (!deleteOk) {
+        onToast?.('Failed to close terminal tab', 'error');
+        return;
       }
       delete termRefs.current[id];
 
       setTabs((prev) => {
         const filtered = prev.filter((t) => t.id !== id);
+        if (secondaryTab === id) {
+          setSecondaryTab(filtered.find((t) => t.id !== activeTab)?.id || null);
+        }
 
         // Determine next active tab from the freshest state
         setActiveTab((prevActive) => {
@@ -408,7 +486,7 @@ export default function TerminalTabs({
         return filtered;
       });
     },
-    [onActiveTabChange],
+    [activeTab, onActiveTabChange, onToast, secondaryTab],
   );
 
   // Restart a dead terminal — destroy old, create new with same slot
@@ -425,7 +503,7 @@ export default function TerminalTabs({
       try {
         await fetch(`/api/terminals/${encodeURIComponent(id)}`, { method: 'DELETE' });
       } catch {
-        /* ignore */
+        onToast?.('Failed to reset terminal', 'error');
       }
 
       try {
@@ -444,12 +522,14 @@ export default function TerminalTabs({
             }
             return prevActive;
           });
+        } else {
+          onToast?.('Failed to restart terminal', 'error');
         }
       } catch {
-        /* ignore */
+        onToast?.('Failed to restart terminal', 'error');
       }
     },
-    [onActiveTabChange],
+    [onActiveTabChange, onToast],
   );
 
   // If all tabs were closed, create a fresh one
@@ -491,11 +571,13 @@ export default function TerminalTabs({
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ name }),
-        }).catch(() => {});
+        }).catch(() => {
+          onToast?.('Failed to rename terminal tab', 'error');
+        });
       }
       setRenamingTab(null);
     },
-    [renameValue],
+    [renameValue, onToast],
   );
 
   // Two-click close confirmation
@@ -595,8 +677,54 @@ export default function TerminalTabs({
 
   const clearTerminal = useCallback(() => {
     haptic();
-    termRefs.current[activeTab]?.clear();
-  }, [activeTab, haptic]);
+    const primary = termRefs.current[activeTab];
+    const secondary = secondaryTab ? termRefs.current[secondaryTab] : null;
+    if (isSplit && secondary && focusedPane === 'secondary') {
+      secondary.clear();
+      return;
+    }
+    primary?.clear();
+  }, [activeTab, focusedPane, isSplit, haptic, secondaryTab]);
+
+  const cyclePrimaryTab = useCallback(
+    (direction: 1 | -1) => {
+      if (tabs.length < 2) return;
+      const idx = tabs.findIndex((t) => t.id === activeTab);
+      const next = tabs[(idx + direction + tabs.length) % tabs.length];
+      if (next) setActiveTabAndSync(next.id);
+    },
+    [activeTab, setActiveTabAndSync, tabs],
+  );
+
+  const ensureSecondaryTab = useCallback(
+    (preferred?: string | null) => {
+      if (preferred && preferred !== activeTab && tabs.some((t) => t.id === preferred)) {
+        return preferred;
+      }
+      return tabs.find((t) => t.id !== activeTab)?.id || null;
+    },
+    [activeTab, tabs],
+  );
+
+  const toggleSplit = useCallback(
+    (mode: 'vertical' | 'horizontal') => {
+      if (isMobile) return;
+      const nextSecondary = ensureSecondaryTab(secondaryTab);
+      if (!nextSecondary) {
+        onToast?.('Open at least two terminal sessions to split', 'error');
+        return;
+      }
+      setSplitMode((prev) => (prev === mode ? 'single' : mode));
+      setSecondaryTab(nextSecondary);
+      setFocusedPane('primary');
+    },
+    [ensureSecondaryTab, isMobile, onToast, secondaryTab],
+  );
+
+  const unsplit = useCallback(() => {
+    setSplitMode('single');
+    setFocusedPane('primary');
+  }, []);
 
   // Modifier tap handlers with double-tap detection, long-press panels, and distinct haptic (Phase 1.3, 2.1, 2.2)
   const handleCtrlTap = useCallback(() => {
@@ -717,6 +845,20 @@ export default function TerminalTabs({
     [activeTab],
   );
 
+  const runHistoryCommand = useCallback(
+    (command: string) => {
+      const activeTerminal = termRefs.current[activeTab];
+      if (!activeTerminal) {
+        onToast?.('No active terminal', 'error');
+        return;
+      }
+      activeTerminal.writeInput(command + '\r');
+      setCommandHistoryOpen(false);
+      recordCommand(command);
+    },
+    [activeTab, onToast, recordCommand],
+  );
+
   // Font size handlers
   const changeFontSize = useCallback(
     (delta: number) => {
@@ -824,6 +966,49 @@ export default function TerminalTabs({
     };
   }, [activeTab, isMobile]);
 
+  useEffect(() => {
+    if (splitMode === 'single') return;
+    if (!secondaryTab || secondaryTab === activeTab || !tabs.some((t) => t.id === secondaryTab)) {
+      const nextSecondary = ensureSecondaryTab(secondaryTab);
+      if (!nextSecondary) {
+        setSplitMode('single');
+        setSecondaryTab(null);
+      } else {
+        setSecondaryTab(nextSecondary);
+      }
+    }
+  }, [activeTab, ensureSecondaryTab, secondaryTab, splitMode, tabs]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const meta = e.metaKey || e.ctrlKey;
+      if (!meta || !e.shiftKey || isMobile) return;
+
+      if (e.key === '\\') {
+        e.preventDefault();
+        toggleSplit('vertical');
+      } else if (e.key === '-') {
+        e.preventDefault();
+        toggleSplit('horizontal');
+      } else if (e.key === '0') {
+        e.preventDefault();
+        unsplit();
+      } else if (e.key === 'o' || e.key === 'O') {
+        e.preventDefault();
+        setSessionSwitcherOpen(true);
+      } else if (e.key === ']') {
+        e.preventDefault();
+        cyclePrimaryTab(1);
+      } else if (e.key === '[') {
+        e.preventDefault();
+        cyclePrimaryTab(-1);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [cyclePrimaryTab, isMobile, toggleSplit, unsplit]);
+
   return (
     <div className="terminal-tabs-container">
       <div className="terminal-tab-bar">
@@ -870,6 +1055,36 @@ export default function TerminalTabs({
         <button className="terminal-tab-add" onClick={addTab} title="New terminal">
           +
         </button>
+        {!isMobile && (
+          <>
+            <button
+              className={`terminal-layout-btn ${splitMode === 'vertical' ? 'active' : ''}`}
+              onClick={() => toggleSplit('vertical')}
+              title="Split Vertical (Cmd/Ctrl+Shift+\\)"
+            >
+              Split V
+            </button>
+            <button
+              className={`terminal-layout-btn ${splitMode === 'horizontal' ? 'active' : ''}`}
+              onClick={() => toggleSplit('horizontal')}
+              title="Split Horizontal (Cmd/Ctrl+Shift+-)"
+            >
+              Split H
+            </button>
+            {isSplit && (
+              <button className="terminal-layout-btn" onClick={unsplit} title="Unsplit (Cmd/Ctrl+Shift+0)">
+                Unsplit
+              </button>
+            )}
+            <button
+              className="terminal-layout-btn"
+              onClick={() => setSessionSwitcherOpen(true)}
+              title="Session Switcher (Cmd/Ctrl+Shift+O)"
+            >
+              Sessions
+            </button>
+          </>
+        )}
         {onSendToChat && (
           <button
             className="terminal-send-to-chat"
@@ -883,6 +1098,19 @@ export default function TerminalTabs({
             &rarr; Chat
           </button>
         )}
+        <button
+          className="terminal-send-to-chat"
+          onClick={() => {
+            if (!hasHistory) {
+              onToast?.('No command history yet', 'error');
+              return;
+            }
+            setCommandHistoryOpen(true);
+          }}
+          title="Command history"
+        >
+          History
+        </button>
       </div>
       {/* Phase 1.1: Hide action bar when hardware keyboard detected */}
       {isMobile && !hasHardwareKeyboard && (
@@ -983,6 +1211,19 @@ export default function TerminalTabs({
 
             {/* Paste */}
             <button onClick={handlePaste}>Paste</button>
+
+            <button
+              onClick={() => {
+                haptic();
+                if (!hasHistory) {
+                  onToast?.('No command history yet', 'error');
+                  return;
+                }
+                setCommandHistoryOpen(true);
+              }}
+            >
+              History
+            </button>
 
             {/* Phase 3.5: Snippets button */}
             <button
@@ -1128,9 +1369,20 @@ export default function TerminalTabs({
           notifyRequested={notifyRequested}
         />
       )}
-      <div className="terminal-tab-content">
+      <div className={`terminal-tab-content ${isSplit ? `split split-${splitMode}` : ''}`}>
         {tabs.map((tab) => (
-          <div key={tab.id} className={`terminal-tab-pane ${activeTab === tab.id ? 'active' : ''}`}>
+          <div
+            key={tab.id}
+            className={`terminal-tab-pane ${(!isSplit && activeTab === tab.id) || (isSplit && (tab.id === activeTab || tab.id === secondaryTab)) ? 'active' : ''} ${
+              isSplit && tab.id === activeTab ? 'split-primary' : ''
+            } ${isSplit && tab.id === secondaryTab ? 'split-secondary' : ''} ${
+              isSplit && tab.id === activeTab && focusedPane === 'primary' ? 'focused' : ''
+            } ${isSplit && tab.id === secondaryTab && focusedPane === 'secondary' ? 'focused' : ''}`}
+            onClick={() => {
+              if (!isSplit) return;
+              setFocusedPane(tab.id === secondaryTab ? 'secondary' : 'primary');
+            }}
+          >
             {tab.alive === false ? (
               <div className="terminal-dead-overlay">
                 <div className="terminal-dead-message">Terminal process has exited</div>
@@ -1154,18 +1406,75 @@ export default function TerminalTabs({
                 onFontSizeChange={isMobile ? handleFontSizeChange : undefined}
                 onToast={onToast}
                 onSendToChat={onSendToChat}
-                onActiveTask={tab.id === activeTab ? setActiveTask : undefined}
+                onActiveTask={
+                  tab.id === activeTab || (isSplit && tab.id === secondaryTab && focusedPane === 'secondary')
+                    ? setActiveTask
+                    : undefined
+                }
+                onCommandSubmitted={recordCommand}
               />
             )}
           </div>
         ))}
       </div>
+      {sessionSwitcherOpen && (
+        <div className="quickopen-overlay" onClick={() => setSessionSwitcherOpen(false)}>
+          <div className="quickopen-modal" onClick={(e) => e.stopPropagation()}>
+            <input
+              className="quickopen-input"
+              value={sessionSwitcherQuery}
+              onChange={(e) => setSessionSwitcherQuery(e.target.value)}
+              placeholder="Jump to terminal session..."
+              autoFocus
+            />
+            <div className="quickopen-results">
+              {filteredSessions.map((tab) => (
+                <div key={tab.id} className="quickopen-item">
+                  <button
+                    className="terminal-session-action"
+                    onClick={() => {
+                      setActiveTabAndSync(tab.id);
+                      setFocusedPane('primary');
+                      setSessionSwitcherOpen(false);
+                    }}
+                  >
+                    {tab.name}
+                  </button>
+                  {isSplit && (
+                    <button
+                      className="terminal-session-secondary"
+                      onClick={() => {
+                        if (tab.id === activeTab) return;
+                        setSecondaryTab(tab.id);
+                        setFocusedPane('secondary');
+                        setSessionSwitcherOpen(false);
+                      }}
+                      disabled={tab.id === activeTab}
+                      title={tab.id === activeTab ? 'Primary pane already uses this tab' : 'Use in secondary pane'}
+                    >
+                      Secondary
+                    </button>
+                  )}
+                </div>
+              ))}
+              {filteredSessions.length === 0 && <div className="quickopen-empty">No sessions match</div>}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Phase 3.5: Snippet library modal */}
       <SnippetLibrary
         open={snippetLibraryOpen}
         onClose={() => setSnippetLibraryOpen(false)}
         onInsert={handleInsertSnippet}
+      />
+
+      <CommandHistoryModal
+        open={commandHistoryOpen}
+        history={commandHistory}
+        onRun={runHistoryCommand}
+        onClose={() => setCommandHistoryOpen(false)}
       />
     </div>
   );
