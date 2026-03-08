@@ -655,6 +655,12 @@ button, a, [role="button"], select,
   cursor: not-allowed;
 }
 
+.terminal-search-toggle.active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-bg);
+}
+
 .terminal-search-count {
   min-width: 44px;
   text-align: center;

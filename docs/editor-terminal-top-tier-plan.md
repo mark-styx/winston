@@ -160,6 +160,7 @@ Acceptance criteria:
 - [x] P1: Added favorite sessions with persistent ordering
 - [x] P1: Added terminal rail status summary (`alive/total`) and no-match filter feedback
 - [x] P2: Added guarded broadcast mode with multi-session target selection + explicit confirm state
+- [x] P2: Added advanced terminal scrollback search (case-sensitive + regex + keyboard next/prev flow)
 - [x] P4: Added editor floating-toolbar `Run` action to send selected text directly to terminal
 - [x] P4: Added command palette + keyboard shortcuts for `Run Current Line` and `Run Selection`
 - [x] P6: Added/updated component tests for split + session switcher UX

@@ -8,6 +8,9 @@ import { startHeartbeat, heartbeatOnMessage, stopHeartbeat } from '../hooks/wsHe
 import type { HeartbeatRefs } from '../hooks/wsHeartbeat';
 import { handleOffline, handleOnline, shouldReconnectOnClose } from '../hooks/wsOnlineOffline';
 import type { OnlineOfflineRefs } from '../hooks/wsOnlineOffline';
+import { copyTextToClipboard } from '../utils/clipboard';
+import { buildWsUrl } from '../utils/auth';
+import { findScrollbackMatches } from '../utils/terminalSearch';
 
 interface TerminalProps {
   sessionId?: string;
@@ -19,6 +22,7 @@ interface TerminalProps {
   onToast?: (msg: string, type: 'success' | 'error') => void;
   onSendToChat?: (text: string) => void;
   onActiveTask?: (task: string | null) => void;
+  onCommandSubmitted?: (command: string) => void;
 }
 
 export interface TerminalHandle {
@@ -40,6 +44,7 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
     onToast,
     onSendToChat,
     onActiveTask,
+    onCommandSubmitted,
   },
   ref,
 ) {
@@ -64,6 +69,21 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
   // Context menu state
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied'>('idle');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchMatches, setSearchMatches] = useState<number[]>([]);
+  const [activeMatchIdx, setActiveMatchIdx] = useState(0);
+  const [searchCaseSensitive, setSearchCaseSensitive] = useState(false);
+  const [searchRegex, setSearchRegex] = useState(false);
+  const [searchRunKey, setSearchRunKey] = useState('');
+  const [bookmarks, setBookmarks] = useState<Array<{ line: number; preview: string }>>([]);
+  const [recording, setRecording] = useState(false);
+  const recordingChunksRef = useRef<string[]>([]);
+  const recordingRef = useRef(false);
+  const onCommandSubmittedRef = useRef(onCommandSubmitted);
+  onCommandSubmittedRef.current = onCommandSubmitted;
+
+  const bookmarksStorageKey = `winston-terminal-bookmarks:${sessionId}`;
 
   // Phase 3.1: Long-running task detection
   const activeTaskRef = useRef<string | null>(null);
@@ -81,6 +101,21 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
     { pattern: /^(docker build|docker compose up)/i, name: 'Running Docker' },
     { pattern: /^(git clone|git fetch|git pull)/i, name: 'Git operation' },
   ];
+
+  const getAllBufferLines = useCallback((): string[] => {
+    const term = termRef.current;
+    if (!term) return [];
+    const buffer = term.buffer.active;
+    const lines: string[] = [];
+    for (let i = 0; i < buffer.length; i++) {
+      const line = buffer.getLine(i);
+      if (line) lines.push(line.translateToString(true));
+    }
+    while (lines.length > 0 && lines[lines.length - 1]!.trim() === '') {
+      lines.pop();
+    }
+    return lines;
+  }, []);
 
   useImperativeHandle(ref, () => ({
     writeInput(data: string) {
@@ -132,7 +167,8 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
     }
 
     try {
-      await navigator.clipboard.writeText(selection);
+      const copied = await copyTextToClipboard(selection);
+      if (!copied) throw new Error('Copy failed');
       haptic();
       setCopyStatus('copied');
       setTimeout(() => {
@@ -145,23 +181,30 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
     }
   }, [onToast]);
 
+  const handlePasteFromClipboard = useCallback(async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text) {
+        onToast?.('Clipboard is empty', 'error');
+        return;
+      }
+      if (wsRef.current?.readyState === WebSocket.OPEN) {
+        wsRef.current.send(text);
+      } else {
+        onToast?.('Terminal is disconnected', 'error');
+      }
+    } catch {
+      onToast?.('Failed to paste', 'error');
+    }
+  }, [onToast]);
+
+  const handleSelectAll = useCallback(() => {
+    termRef.current?.selectAll();
+  }, []);
+
   // Copy all terminal content handler
   const handleCopyAll = useCallback(async () => {
-    const term = termRef.current;
-    if (!term) return;
-
-    // Get all buffer content (visible + scrollback)
-    const buffer = term.buffer.active;
-    const lines: string[] = [];
-    for (let i = 0; i < buffer.length; i++) {
-      const line = buffer.getLine(i);
-      if (line) lines.push(line.translateToString(true));
-    }
-
-    // Trim trailing empty lines
-    while (lines.length > 0 && lines[lines.length - 1]!.trim() === '') {
-      lines.pop();
-    }
+    const lines = getAllBufferLines();
 
     const text = lines.join('\n');
     if (!text.trim()) {
@@ -170,7 +213,8 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
     }
 
     try {
-      await navigator.clipboard.writeText(text);
+      const copied = await copyTextToClipboard(text);
+      if (!copied) throw new Error('Copy failed');
       haptic();
       setCopyStatus('copied');
       setTimeout(() => {
@@ -181,11 +225,219 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
     } catch {
       onToast?.('Failed to copy', 'error');
     }
+  }, [getAllBufferLines, onToast]);
+
+  const jumpToLine = useCallback((line: number) => {
+    const term = termRef.current;
+    if (!term) return;
+    term.scrollToLine(Math.max(0, line));
+  }, []);
+
+  const runSearch = useCallback(
+    (query: string, direction: 1 | -1 = 1, suppressNoMatchToast = false) => {
+      const key = `${query.trim()}|${searchCaseSensitive ? '1' : '0'}|${searchRegex ? '1' : '0'}`;
+      if (!query.trim()) {
+        setSearchMatches([]);
+        setActiveMatchIdx(0);
+        setSearchRunKey('');
+        return;
+      }
+      const lines = getAllBufferLines();
+      const { matches, invalidRegex } = findScrollbackMatches(lines, query, {
+        caseSensitive: searchCaseSensitive,
+        regex: searchRegex,
+      });
+      if (invalidRegex) {
+        onToast?.('Invalid regular expression', 'error');
+        setSearchMatches([]);
+        setActiveMatchIdx(0);
+        setSearchRunKey(key);
+        return;
+      }
+      setSearchMatches(matches);
+      const firstMatchIdx = direction === -1 ? Math.max(matches.length - 1, 0) : 0;
+      setActiveMatchIdx(firstMatchIdx);
+      setSearchRunKey(key);
+      if (matches.length > 0) {
+        jumpToLine(matches[firstMatchIdx]!);
+      }
+      if (!suppressNoMatchToast && matches.length === 0) {
+        onToast?.('No matches in terminal scrollback', 'error');
+      }
+    },
+    [getAllBufferLines, jumpToLine, onToast, searchCaseSensitive, searchRegex],
+  );
+
+  const jumpSearch = useCallback(
+    (direction: 1 | -1) => {
+      if (searchMatches.length === 0) return;
+      const nextIdx = (activeMatchIdx + direction + searchMatches.length) % searchMatches.length;
+      setActiveMatchIdx(nextIdx);
+      jumpToLine(searchMatches[nextIdx]!);
+    },
+    [activeMatchIdx, jumpToLine, searchMatches],
+  );
+
+  const addBookmark = useCallback(() => {
+    const term = termRef.current;
+    if (!term) return;
+    const buffer = term.buffer.active;
+    const currentLine = buffer.viewportY + buffer.cursorY;
+    const preview = buffer.getLine(currentLine)?.translateToString(true).trim() || `Line ${currentLine + 1}`;
+    setBookmarks((prev) => {
+      if (prev.some((b) => b.line === currentLine)) return prev;
+      return [...prev, { line: currentLine, preview: preview.slice(0, 120) }].sort((a, b) => a.line - b.line);
+    });
+    onToast?.(`Bookmarked line ${currentLine + 1}`, 'success');
   }, [onToast]);
+
+  const jumpToNextBookmark = useCallback(() => {
+    if (bookmarks.length === 0) {
+      onToast?.('No terminal bookmarks', 'error');
+      return;
+    }
+    const term = termRef.current;
+    if (!term) return;
+    const currentLine = term.buffer.active.viewportY + term.buffer.active.cursorY;
+    const next = bookmarks.find((b) => b.line > currentLine) || bookmarks[0]!;
+    jumpToLine(next.line);
+    onToast?.(`Jumped to bookmark at line ${next.line + 1}`, 'success');
+  }, [bookmarks, jumpToLine, onToast]);
+
+  const exportTerminalLog = useCallback(() => {
+    const text =
+      recording && recordingChunksRef.current.length > 0
+        ? recordingChunksRef.current.join('')
+        : getAllBufferLines().join('\n');
+    if (!text.trim()) {
+      onToast?.('Nothing to export', 'error');
+      return;
+    }
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    a.href = url;
+    a.download = `terminal-${sessionId}-${stamp}.log`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    onToast?.('Terminal log exported', 'success');
+  }, [getAllBufferLines, onToast, recording, sessionId]);
+
+  const toggleRecording = useCallback(() => {
+    setRecording((prev) => {
+      const next = !prev;
+      if (next) {
+        recordingChunksRef.current = [];
+        onToast?.('Session recording started', 'success');
+      } else {
+        onToast?.('Session recording stopped', 'success');
+      }
+      return next;
+    });
+  }, [onToast]);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(bookmarksStorageKey);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as Array<{ line: number; preview: string }>;
+      setBookmarks(Array.isArray(parsed) ? parsed : []);
+    } catch {
+      setBookmarks([]);
+    }
+  }, [bookmarksStorageKey]);
+
+  useEffect(() => {
+    localStorage.setItem(bookmarksStorageKey, JSON.stringify(bookmarks));
+  }, [bookmarks, bookmarksStorageKey]);
+
+  useEffect(() => {
+    recordingRef.current = recording;
+  }, [recording]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const container = containerRef.current;
+      const isTerminalFocused = !!(container && document.activeElement && container.contains(document.activeElement));
+      if (!isTerminalFocused) return;
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setSearchOpen(true);
+        return;
+      }
+      if (searchOpen && e.key === 'F3') {
+        e.preventDefault();
+        jumpSearch(e.shiftKey ? -1 : 1);
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'c') {
+        e.preventDefault();
+        void handleCopySelection();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'v') {
+        e.preventDefault();
+        void handlePasteFromClipboard();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        handleSelectAll();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        addBookmark();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        jumpToNextBookmark();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'r') {
+        e.preventDefault();
+        toggleRecording();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'e') {
+        e.preventDefault();
+        exportTerminalLog();
+        return;
+      }
+
+      if (searchOpen && e.key === 'Escape') {
+        setSearchOpen(false);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    addBookmark,
+    exportTerminalLog,
+    handleCopySelection,
+    handlePasteFromClipboard,
+    handleSelectAll,
+    jumpToNextBookmark,
+    jumpSearch,
+    searchOpen,
+    toggleRecording,
+  ]);
+
+  useEffect(() => {
+    if (!searchOpen || !searchQuery.trim()) return;
+    runSearch(searchQuery, 1, true);
+  }, [runSearch, searchCaseSensitive, searchOpen, searchQuery, searchRegex]);
 
   useEffect(() => {
     if (!containerRef.current) return;
     const container = containerRef.current; // capture for cleanup closure
+    const heartbeat = heartbeatRef.current;
 
     const initialFontSize = fontSize ?? (isMobile ? 13 : 14);
 
@@ -246,6 +498,22 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
     // Phase 3.1: Task detection state
     let lastCommandRef = '';
     let taskActive = false;
+    let lastCommandSubmittedAt = 0;
+
+    const stripAnsi = (text: string): string =>
+      text
+        .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
+        .replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, '')
+        .replace(/\r/g, '');
+
+    const hasOsc133CommandDone = (text: string): boolean => /\x1b\]133;D(?:;[0-9]+)?(?:\x07|\x1b\\)/.test(text);
+    const hasOsc133PromptStart = (text: string): boolean => /\x1b\]133;A(?:;[^\x07\x1b]*)?(?:\x07|\x1b\\)/.test(text);
+    const fallbackPromptDetected = (text: string): boolean => {
+      const clean = stripAnsi(text).trimEnd();
+      if (!clean) return false;
+      const lastLine = clean.split('\n').at(-1) || '';
+      return /(?:^| )(\$|#|❯|›|➜)\s*$/.test(lastLine);
+    };
 
     // Terminal input handler — always active regardless of WS state
     const onData = term.onData((data) => {
@@ -256,7 +524,11 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
         // Check if data is a newline (command submission)
         if (data === '\r' || data === '\n') {
           const command = lastCommandRef.trim();
+          if (command) {
+            onCommandSubmittedRef.current?.(command);
+          }
           if (command && !taskActive) {
+            lastCommandSubmittedAt = Date.now();
             for (const { pattern, name } of LONG_RUNNING_PATTERNS) {
               if (pattern.test(command)) {
                 taskActive = true;
@@ -292,6 +564,12 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
       }
     };
     container.addEventListener('paste', onContainerPaste);
+
+    const onContextMenu = (e: MouseEvent) => {
+      e.preventDefault();
+      setContextMenu({ x: e.clientX, y: e.clientY });
+    };
+    container.addEventListener('contextmenu', onContextMenu);
 
     const onResize = term.onResize(({ cols, rows }) => {
       if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -333,8 +611,7 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
         prev.close();
       }
 
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const wsUrl = `${protocol}//${window.location.host}/ws/terminal?session=${sessionId}&cols=${term.cols}&rows=${term.rows}`;
+      const wsUrl = buildWsUrl('/ws/terminal', { session: sessionId, cols: term.cols, rows: term.rows });
       const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
 
@@ -343,13 +620,16 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
         reconnectDelayRef.current = 1000;
 
         // Client-side heartbeat: detect silent iOS connection deaths
-        startHeartbeat(ws, heartbeatRef.current);
+        startHeartbeat(ws, heartbeat);
       };
 
       ws.onmessage = (event) => {
         receivedData = true;
-        heartbeatOnMessage(heartbeatRef.current);
+        heartbeatOnMessage(heartbeat);
         const data = event.data as string;
+        if (recordingRef.current) {
+          recordingChunksRef.current.push(data);
+        }
 
         // Heartbeat pong — exact string match avoids JSON.parse overhead
         // on high-volume terminal output
@@ -358,10 +638,9 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
         // Phase 3.1: Task detection
         // Check for command start (user input sent via onData)
         // and command completion (prompt pattern in output)
-        const promptPattern = /\$ |❯ |› |➜ |#\s*$/;
-        const isPrompt = promptPattern.test(data);
-
-        if (taskActive && isPrompt) {
+        const isPrompt = hasOsc133CommandDone(data) || hasOsc133PromptStart(data) || fallbackPromptDetected(data);
+        const enoughTimeElapsed = Date.now() - lastCommandSubmittedAt > 150;
+        if (taskActive && isPrompt && enoughTimeElapsed) {
           // Command completed - clear task
           taskActive = false;
           if (!disposed && onActiveTaskRef.current && activeTaskRef.current) {
@@ -391,7 +670,7 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
       };
 
       ws.onclose = () => {
-        stopHeartbeat(heartbeatRef.current);
+        stopHeartbeat(heartbeat);
         if (disposed) return;
 
         consecutiveFailsRef.current++;
@@ -914,8 +1193,9 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
       if (writeFrame !== null) cancelAnimationFrame(writeFrame);
       if (resizeFrame !== null) clearTimeout(resizeFrame);
       container.removeEventListener('paste', onContainerPaste);
+      container.removeEventListener('contextmenu', onContextMenu);
       clearTimeout(reconnectTimerRef.current);
-      stopHeartbeat(heartbeatRef.current);
+      stopHeartbeat(heartbeat);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('online', onOnline);
@@ -944,8 +1224,68 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
   return (
     <>
       <div ref={containerRef} className="terminal-container" />
+      {searchOpen && (
+        <div className="terminal-search-bar">
+          <input
+            autoFocus
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.altKey && e.key.toLowerCase() === 'c') {
+                e.preventDefault();
+                setSearchCaseSensitive((prev) => !prev);
+                return;
+              }
+              if (e.altKey && e.key.toLowerCase() === 'r') {
+                e.preventDefault();
+                setSearchRegex((prev) => !prev);
+                return;
+              }
+              if (e.key === 'Enter') {
+                const key = `${searchQuery.trim()}|${searchCaseSensitive ? '1' : '0'}|${searchRegex ? '1' : '0'}`;
+                if (searchMatches.length > 0 && key === searchRunKey) {
+                  jumpSearch(e.shiftKey ? -1 : 1);
+                } else {
+                  runSearch(searchQuery, e.shiftKey ? -1 : 1);
+                }
+                e.preventDefault();
+              }
+              if (e.key === 'Escape') {
+                setSearchOpen(false);
+                e.preventDefault();
+              }
+            }}
+            placeholder="Find in scrollback..."
+          />
+          <button
+            className={`terminal-search-toggle ${searchCaseSensitive ? 'active' : ''}`}
+            onClick={() => setSearchCaseSensitive((prev) => !prev)}
+            title="Toggle case sensitive (Alt+C)"
+          >
+            Aa
+          </button>
+          <button
+            className={`terminal-search-toggle ${searchRegex ? 'active' : ''}`}
+            onClick={() => setSearchRegex((prev) => !prev)}
+            title="Toggle regex (Alt+R)"
+          >
+            .*
+          </button>
+          <span className="terminal-search-count">
+            {searchMatches.length > 0 ? `${activeMatchIdx + 1}/${searchMatches.length}` : '0/0'}
+          </span>
+          <button onClick={() => jumpSearch(-1)} disabled={searchMatches.length === 0}>
+            Prev
+          </button>
+          <button onClick={() => jumpSearch(1)} disabled={searchMatches.length === 0}>
+            Next
+          </button>
+          <button onClick={() => runSearch(searchQuery)}>Find</button>
+          <button onClick={() => setSearchOpen(false)}>Close</button>
+        </div>
+      )}
 
-      {contextMenu && isMobile && (
+      {contextMenu && (
         <>
           {/* Backdrop to dismiss menu */}
           <div
@@ -974,6 +1314,67 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
 
             <button className="terminal-context-item" onClick={handleCopyAll}>
               {copyStatus === 'copied' ? '✓ Copied!' : 'Copy All'}
+            </button>
+
+            <button
+              className="terminal-context-item"
+              onClick={() => {
+                void handlePasteFromClipboard();
+                setContextMenu(null);
+              }}
+            >
+              Paste
+            </button>
+
+            <button
+              className="terminal-context-item"
+              onClick={() => {
+                handleSelectAll();
+              }}
+            >
+              Select All
+            </button>
+
+            <div className="terminal-context-separator" />
+
+            <button
+              className="terminal-context-item"
+              onClick={() => {
+                addBookmark();
+                setContextMenu(null);
+              }}
+            >
+              Add Bookmark
+            </button>
+
+            <button
+              className="terminal-context-item"
+              onClick={() => {
+                jumpToNextBookmark();
+                setContextMenu(null);
+              }}
+            >
+              Next Bookmark
+            </button>
+
+            <button
+              className="terminal-context-item"
+              onClick={() => {
+                toggleRecording();
+                setContextMenu(null);
+              }}
+            >
+              {recording ? 'Stop Recording' : 'Start Recording'}
+            </button>
+
+            <button
+              className="terminal-context-item"
+              onClick={() => {
+                exportTerminalLog();
+                setContextMenu(null);
+              }}
+            >
+              Export Log
             </button>
 
             {onSendToChat && termRef.current?.getSelection()?.trim() && (
