@@ -28,6 +28,7 @@ const FONT_SIZE_KEY = 'winston-terminal-font-size';
 const FONT_SIZE_MIN = 9;
 const FONT_SIZE_MAX = 20;
 const TAB_CACHE_KEY = 'winston-terminal-tabs';
+const FAVORITE_TABS_KEY = 'winston-terminal-favorite-tabs';
 const COMMAND_HISTORY_KEY = 'winston-terminal-command-history';
 const COMMAND_HISTORY_MAX = 200;
 const LONG_PRESS_DELAY = 500; // ms before showing shortcut panel
@@ -96,6 +97,17 @@ export default function TerminalTabs({
     return '';
   });
   const [error, setError] = useState('');
+  const [tabQuery, setTabQuery] = useState('');
+  const [favoriteTabIds, setFavoriteTabIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(FAVORITE_TABS_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as string[];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
   const [splitMode, setSplitMode] = useState<'single' | 'vertical' | 'horizontal'>('single');
   const [secondaryTab, setSecondaryTab] = useState<string | null>(null);
   const [focusedPane, setFocusedPane] = useState<'primary' | 'secondary'>('primary');
@@ -194,6 +206,21 @@ export default function TerminalTabs({
     if (!q) return tabs;
     return tabs.filter((tab) => tab.name.toLowerCase().includes(q) || tab.id.toLowerCase().includes(q));
   }, [sessionSwitcherQuery, tabs]);
+  const tabList = useMemo(() => {
+    const sorted = [...tabs].sort((a, b) => {
+      const aFav = favoriteTabIds.includes(a.id);
+      const bFav = favoriteTabIds.includes(b.id);
+      if (aFav && !bFav) return -1;
+      if (!aFav && bFav) return 1;
+      return 0;
+    });
+    const q = tabQuery.trim().toLowerCase();
+    if (!q) return sorted;
+    const matched = sorted.filter((tab) => tab.name.toLowerCase().includes(q) || tab.id.toLowerCase().includes(q));
+    if (matched.some((tab) => tab.id === activeTab)) return matched;
+    const active = sorted.find((tab) => tab.id === activeTab);
+    return active ? [active, ...matched] : matched;
+  }, [activeTab, favoriteTabIds, tabQuery, tabs]);
 
   // Phase 3.3: Request notification permission
   const requestNotificationPermission = useCallback(async () => {
@@ -289,6 +316,14 @@ export default function TerminalTabs({
       }
     } catch {}
   }, [tabs]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(FAVORITE_TABS_KEY, JSON.stringify(favoriteTabIds));
+    } catch {
+      // best effort
+    }
+  }, [favoriteTabIds]);
 
   // Hardware keyboard detection (Phase 1.1)
   useEffect(() => {
@@ -604,6 +639,10 @@ export default function TerminalTabs({
   // Handle terminal death callback
   const handleTerminalDied = useCallback((sessionId: string) => {
     setTabs((prev) => prev.map((t) => (t.id === sessionId ? { ...t, alive: false } : t)));
+  }, []);
+
+  const toggleFavoriteTab = useCallback((id: string) => {
+    setFavoriteTabIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   }, []);
 
   // Haptic feedback helper
@@ -1012,7 +1051,7 @@ export default function TerminalTabs({
   return (
     <div className="terminal-tabs-container">
       <div className="terminal-tab-bar">
-        {tabs.map((tab) => (
+        {tabList.map((tab) => (
           <div
             key={tab.id}
             className={`terminal-tab ${activeTab === tab.id ? 'active' : ''} ${tab.alive === false ? 'dead' : ''}`}
@@ -1036,7 +1075,19 @@ export default function TerminalTabs({
                 autoFocus
               />
             ) : (
-              <span className="terminal-tab-name">{tab.name}</span>
+              <>
+                <button
+                  className={`terminal-favorite-btn ${favoriteTabIds.includes(tab.id) ? 'active' : ''}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleFavoriteTab(tab.id);
+                  }}
+                  title={favoriteTabIds.includes(tab.id) ? 'Remove favorite' : 'Favorite session'}
+                >
+                  ★
+                </button>
+                <span className="terminal-tab-name">{tab.name}</span>
+              </>
             )}
             {tab.alive === false && <span className="terminal-tab-dead-dot" title="Terminal exited" />}
             {tabs.length > 1 && (
@@ -1055,6 +1106,15 @@ export default function TerminalTabs({
         <button className="terminal-tab-add" onClick={addTab} title="New terminal">
           +
         </button>
+        {!isMobile && (
+          <input
+            className="terminal-tab-search"
+            value={tabQuery}
+            onChange={(e) => setTabQuery(e.target.value)}
+            placeholder="Find session..."
+            aria-label="Find session"
+          />
+        )}
         {!isMobile && (
           <>
             <button

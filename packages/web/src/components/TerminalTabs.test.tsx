@@ -542,4 +542,42 @@ describe('TerminalTabs', () => {
     expect(screen.queryByPlaceholderText('Jump to terminal session...')).not.toBeInTheDocument();
     expect(document.querySelectorAll('.terminal-tab-pane.active')).toHaveLength(2);
   });
+
+  it('favorites a session and moves it to the front of the tab list', async () => {
+    vi.stubGlobal(
+      'fetch',
+      mockFetch([
+        { id: 'term-1', name: 'Terminal 1', alive: true },
+        { id: 'term-2', name: 'Terminal 2', alive: true },
+      ]),
+    );
+    const user = userEvent.setup();
+    render(<TerminalTabs />);
+    await waitFor(() => screen.getByText('Terminal 2'));
+
+    const favoriteButtons = screen.getAllByTitle('Favorite session');
+    await user.click(favoriteButtons[1]!);
+
+    const names = Array.from(document.querySelectorAll('.terminal-tab-name')).map((el) => el.textContent?.trim());
+    expect(names[0]).toBe('Terminal 2');
+  });
+
+  it('filters session tabs using Find session input', async () => {
+    vi.stubGlobal(
+      'fetch',
+      mockFetch([
+        { id: 'term-1', name: 'Terminal 1', alive: true },
+        { id: 'term-2', name: 'Terminal 2', alive: true },
+      ]),
+    );
+    const user = userEvent.setup();
+    render(<TerminalTabs />);
+    await waitFor(() => screen.getByText('Terminal 2'));
+
+    await user.click(screen.getByText('Terminal 2'));
+    await user.type(screen.getByLabelText('Find session'), '2');
+
+    const names = Array.from(document.querySelectorAll('.terminal-tab-name')).map((el) => el.textContent?.trim());
+    expect(names).toEqual(['Terminal 2']);
+  });
 });

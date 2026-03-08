@@ -156,7 +156,10 @@ Acceptance criteria:
 - [x] P2: Added secondary-pane session assignment via session switcher
 - [x] P3: Added keyboard shortcuts for split/layout/session switching
 - [x] P3: Added fast session switcher modal (search + primary/secondary assignment)
+- [x] P1: Added session rail search (`Find session...`) for fast terminal discovery
+- [x] P1: Added favorite sessions with persistent ordering
 - [x] P6: Added/updated component tests for split + session switcher UX
+- [x] P6: Added/updated component tests for session favorites + filtering UX
 
 ## Validation Gate Per Phase
 

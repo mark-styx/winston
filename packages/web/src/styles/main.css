@@ -2448,6 +2448,39 @@ button, a, [role="button"], select,
   border-radius: 6px 6px 0 0;
 }
 
+.terminal-favorite-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 10px;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.terminal-favorite-btn.active {
+  color: var(--yellow);
+}
+
+.terminal-tab-search {
+  margin-left: auto;
+  width: 160px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 11px;
+  padding: 3px 8px;
+  outline: none;
+}
+
+.terminal-tab-search:focus {
+  border-color: var(--accent);
+}
+
+.terminal-tab-search::placeholder {
+  color: var(--text-muted);
+}
+
 .terminal-tab:hover {
   color: var(--text-secondary);
   background: var(--bg-surface);
