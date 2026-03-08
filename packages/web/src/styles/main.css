@@ -2481,6 +2481,21 @@ button, a, [role="button"], select,
   color: var(--text-muted);
 }
 
+.terminal-tab-status {
+  font-size: 10px;
+  color: var(--text-muted);
+  font-weight: 600;
+  padding: 0 6px;
+  white-space: nowrap;
+}
+
+.terminal-tab-empty {
+  font-size: 11px;
+  color: var(--text-muted);
+  padding: 0 10px;
+  white-space: nowrap;
+}
+
 .terminal-tab:hover {
   color: var(--text-secondary);
   background: var(--bg-surface);

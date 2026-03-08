@@ -216,11 +216,9 @@ export default function TerminalTabs({
     });
     const q = tabQuery.trim().toLowerCase();
     if (!q) return sorted;
-    const matched = sorted.filter((tab) => tab.name.toLowerCase().includes(q) || tab.id.toLowerCase().includes(q));
-    if (matched.some((tab) => tab.id === activeTab)) return matched;
-    const active = sorted.find((tab) => tab.id === activeTab);
-    return active ? [active, ...matched] : matched;
-  }, [activeTab, favoriteTabIds, tabQuery, tabs]);
+    return sorted.filter((tab) => tab.name.toLowerCase().includes(q) || tab.id.toLowerCase().includes(q));
+  }, [favoriteTabIds, tabQuery, tabs]);
+  const aliveCount = useMemo(() => tabs.filter((t) => t.alive !== false).length, [tabs]);
 
   // Phase 3.3: Request notification permission
   const requestNotificationPermission = useCallback(async () => {
@@ -1103,6 +1101,7 @@ export default function TerminalTabs({
             )}
           </div>
         ))}
+        {!isMobile && tabList.length === 0 && <div className="terminal-tab-empty">No sessions match filter</div>}
         <button className="terminal-tab-add" onClick={addTab} title="New terminal">
           +
         </button>
@@ -1114,6 +1113,11 @@ export default function TerminalTabs({
             placeholder="Find session..."
             aria-label="Find session"
           />
+        )}
+        {!isMobile && (
+          <div className="terminal-tab-status" title="Alive sessions">
+            {aliveCount}/{tabs.length} alive
+          </div>
         )}
         {!isMobile && (
           <>

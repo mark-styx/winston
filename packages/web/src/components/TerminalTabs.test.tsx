@@ -580,4 +580,21 @@ describe('TerminalTabs', () => {
     const names = Array.from(document.querySelectorAll('.terminal-tab-name')).map((el) => el.textContent?.trim());
     expect(names).toEqual(['Terminal 2']);
   });
+
+  it('shows status summary and no-match feedback while filtering', async () => {
+    vi.stubGlobal(
+      'fetch',
+      mockFetch([
+        { id: 'term-1', name: 'Terminal 1', alive: true },
+        { id: 'term-2', name: 'Terminal 2', alive: true },
+      ]),
+    );
+    const user = userEvent.setup();
+    render(<TerminalTabs />);
+    await waitFor(() => screen.getByText('Terminal 2'));
+
+    expect(screen.getByText('2/2 alive')).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Find session'), 'zzz');
+    expect(screen.getByText('No sessions match filter')).toBeInTheDocument();
+  });
 });

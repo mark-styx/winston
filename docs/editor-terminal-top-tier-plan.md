@@ -158,6 +158,7 @@ Acceptance criteria:
 - [x] P3: Added fast session switcher modal (search + primary/secondary assignment)
 - [x] P1: Added session rail search (`Find session...`) for fast terminal discovery
 - [x] P1: Added favorite sessions with persistent ordering
+- [x] P1: Added terminal rail status summary (`alive/total`) and no-match filter feedback
 - [x] P6: Added/updated component tests for split + session switcher UX
 - [x] P6: Added/updated component tests for session favorites + filtering UX
 
