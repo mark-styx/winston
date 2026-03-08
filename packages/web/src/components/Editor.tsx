@@ -5,6 +5,8 @@ import type { editor } from 'monaco-editor';
 const MonacoEditor = lazy(() => import('@monaco-editor/react'));
 import remarkGfm from 'remark-gfm';
 import { useFiles } from '../hooks/useFiles';
+import { copyTextToClipboard } from '../utils/clipboard';
+import { useToast } from './Toast';
 
 type IStandaloneCodeEditor = editor.IStandaloneCodeEditor;
 type IEditorDecorationsCollection = ReturnType<IStandaloneCodeEditor['createDecorationsCollection']>;
@@ -30,6 +32,7 @@ interface EditorProps {
   onCursorChange?: (line: number, col: number) => void;
   onSelectionChange?: (info: SelectionInfo | null) => void;
   onSendToChat?: (text: string) => void;
+  onRunInTerminal?: (text: string) => void;
   onRevealInTree?: (path: string) => void;
   theme?: string;
   fontSize?: number;
@@ -86,6 +89,7 @@ export default function Editor({
   onCursorChange,
   onSelectionChange,
   onSendToChat,
+  onRunInTerminal,
   onRevealInTree,
   theme,
   fontSize = 14,
@@ -128,9 +132,15 @@ export default function Editor({
   const contentRef = useRef<string>('');
   const savedContentRef = useRef<string>('');
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout>>();
+  const autoSaveRetryTimerRef = useRef<ReturnType<typeof setTimeout>>();
+  const saveQueueRef = useRef<{ content: string; attempts: number } | null>(null);
+  const saveInFlightRef = useRef(false);
+  const loadRequestSeqRef = useRef(0);
   const editorRef = useRef<IStandaloneCodeEditor | null>(null);
   const settingsRef = useRef<HTMLDivElement>(null);
   const { readFile, writeFile } = useFiles();
+  const { toast } = useToast();
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   // Editor config (format on save, history)
   const [formatOnSave, setFormatOnSave] = useState(false);
@@ -349,69 +359,138 @@ export default function Editor({
     return () => window.removeEventListener('keydown', handler);
   }, [toggleBookmark, nextBookmark]);
 
+  const flushSaveQueue = useCallback(async () => {
+    if (saveInFlightRef.current || !filePath) return;
+    const queued = saveQueueRef.current;
+    if (!queued) return;
+
+    saveInFlightRef.current = true;
+    setSaving(true);
+    clearTimeout(autoSaveRetryTimerRef.current);
+
+    let scheduledRetry = false;
+    try {
+      await writeFile(filePath, queued.content);
+      if (saveQueueRef.current === queued) {
+        saveQueueRef.current = null;
+      }
+      savedContentRef.current = queued.content;
+      if (contentRef.current === queued.content) {
+        setDirty(false);
+      }
+      setSaveError(null);
+    } catch {
+      queued.attempts += 1;
+      const retryDelayMs = Math.min(1000 * 2 ** (queued.attempts - 1), 10000);
+      setSaveError('Failed to save changes. Retrying...');
+      scheduledRetry = true;
+      autoSaveRetryTimerRef.current = setTimeout(() => {
+        saveInFlightRef.current = false;
+        void flushSaveQueue();
+      }, retryDelayMs);
+    } finally {
+      if (!scheduledRetry) {
+        saveInFlightRef.current = false;
+        setSaving(false);
+        if (saveQueueRef.current) {
+          void flushSaveQueue();
+        }
+      } else {
+        setSaving(false);
+      }
+    }
+  }, [filePath, writeFile]);
+
+  const enqueueSave = useCallback(
+    (nextContent: string) => {
+      saveQueueRef.current = { content: nextContent, attempts: 0 };
+      void flushSaveQueue();
+    },
+    [flushSaveQueue],
+  );
+
   // Load file content when path changes
   useEffect(() => {
     if (!filePath) return;
+    const seq = ++loadRequestSeqRef.current;
     setDirty(false);
-    readFile(filePath).then((text) => {
-      setContent(text);
-      contentRef.current = text;
-      savedContentRef.current = text;
-    });
-  }, [filePath, readFile]);
+    setSaveError(null);
+    readFile(filePath)
+      .then((text) => {
+        if (seq !== loadRequestSeqRef.current) return;
+        setContent(text);
+        contentRef.current = text;
+        savedContentRef.current = text;
+      })
+      .catch(() => {
+        if (seq !== loadRequestSeqRef.current) return;
+        toast(`Failed to load ${filePath.split('/').pop() || 'file'}`, 'error');
+      });
+  }, [filePath, readFile, toast]);
+
+  const applyFormattedContent = useCallback((formatted: string) => {
+    const editor = editorRef.current;
+    const model = editor?.getModel();
+    if (!editor || !model) {
+      contentRef.current = formatted;
+      setContent(formatted);
+      return;
+    }
+
+    const fullRange = model.getFullModelRange();
+    const selection = editor.getSelection();
+    editor.pushUndoStop();
+    editor.executeEdits('winston-format', [{ range: fullRange, text: formatted, forceMoveMarkers: true }]);
+    editor.pushUndoStop();
+    if (selection) {
+      editor.setSelection(model.validateRange(selection));
+      editor.revealPositionInCenter(editor.getPosition() || selection.getEndPosition());
+    }
+    contentRef.current = formatted;
+    setContent(formatted);
+  }, []);
 
   // Save handler
   const save = useCallback(async () => {
     if (!filePath || !dirty) return;
-    setSaving(true);
-    try {
-      let contentToSave = contentRef.current;
-      if (formatOnSave) {
-        try {
-          const res = await fetch('/api/files/format', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ path: filePath, content: contentToSave }),
-          });
-          if (res.ok) {
-            const data = await res.json();
-            if (data.changed) {
-              contentToSave = data.formatted;
-              contentRef.current = contentToSave;
-              setContent(contentToSave);
-              editorRef.current?.getModel()?.setValue(contentToSave);
-            }
+    let contentToSave = contentRef.current;
+    if (formatOnSave) {
+      try {
+        const res = await fetch('/api/files/format', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: filePath, content: contentToSave }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.changed) {
+            contentToSave = data.formatted;
+            applyFormattedContent(contentToSave);
           }
-        } catch {
-          // Format failed — save anyway
         }
+      } catch {
+        // Format failed — continue with raw content
       }
-      await writeFile(filePath, contentToSave);
-      savedContentRef.current = contentToSave;
-      setDirty(false);
-    } finally {
-      setSaving(false);
     }
-  }, [filePath, dirty, writeFile, formatOnSave]);
+    enqueueSave(contentToSave);
+  }, [filePath, dirty, formatOnSave, applyFormattedContent, enqueueSave]);
 
   // Auto-save after 1.5s of inactivity
   const scheduleAutoSave = useCallback(() => {
     clearTimeout(autoSaveTimerRef.current);
     autoSaveTimerRef.current = setTimeout(() => {
       if (filePath && contentRef.current !== savedContentRef.current) {
-        writeFile(filePath, contentRef.current)
-          .then(() => {
-            savedContentRef.current = contentRef.current;
-            setDirty(false);
-          })
-          .catch(() => {});
+        enqueueSave(contentRef.current);
       }
     }, 1500);
-  }, [filePath, writeFile]);
+  }, [filePath, enqueueSave]);
 
   // Cleanup auto-save timer
   useEffect(() => {
-    return () => clearTimeout(autoSaveTimerRef.current);
+    return () => {
+      clearTimeout(autoSaveTimerRef.current);
+      clearTimeout(autoSaveRetryTimerRef.current);
+    };
   }, []);
 
   // Keyboard shortcut: Cmd+S / Ctrl+S
@@ -793,6 +872,19 @@ export default function Editor({
             );
           })}
           {saving && <span className="editor-saving">Saving...</span>}
+          {saveError && (
+            <button
+              className="editor-save-error"
+              onClick={() => {
+                if (contentRef.current !== savedContentRef.current) {
+                  enqueueSave(contentRef.current);
+                }
+              }}
+              title="Retry save now"
+            >
+              {saveError}
+            </button>
+          )}
           <div className="editor-toolbar-right">
             {isMobile && dirty && (
               <button
@@ -1088,7 +1180,9 @@ export default function Editor({
           <div
             className="editor-tab-menu-item"
             onClick={() => {
-              navigator.clipboard.writeText(tabMenu.tab);
+              void copyTextToClipboard(tabMenu.tab).then((copied) => {
+                if (!copied) toast('Failed to copy', 'error');
+              });
               setTabMenu(null);
             }}
           >
@@ -1167,7 +1261,9 @@ export default function Editor({
         <div className="editor-floating-toolbar" style={{ top: floatingToolbar.y, left: floatingToolbar.x }}>
           <button
             onClick={() => {
-              navigator.clipboard.writeText(floatingToolbar.text);
+              void copyTextToClipboard(floatingToolbar.text).then((copied) => {
+                if (!copied) toast('Failed to copy', 'error');
+              });
               setFloatingToolbar(null);
             }}
           >
@@ -1208,6 +1304,16 @@ export default function Editor({
                 Test
               </button>
             </>
+          )}
+          {onRunInTerminal && (
+            <button
+              onClick={() => {
+                onRunInTerminal(floatingToolbar.text);
+                setFloatingToolbar(null);
+              }}
+            >
+              Run
+            </button>
           )}
           <button
             onClick={() => {

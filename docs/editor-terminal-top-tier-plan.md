@@ -159,8 +159,11 @@ Acceptance criteria:
 - [x] P1: Added session rail search (`Find session...`) for fast terminal discovery
 - [x] P1: Added favorite sessions with persistent ordering
 - [x] P1: Added terminal rail status summary (`alive/total`) and no-match filter feedback
+- [x] P4: Added editor floating-toolbar `Run` action to send selected text directly to terminal
+- [x] P4: Added command palette + keyboard shortcuts for `Run Current Line` and `Run Selection`
 - [x] P6: Added/updated component tests for split + session switcher UX
 - [x] P6: Added/updated component tests for session favorites + filtering UX
+- [x] P6: Validated with full `@winston/web` suite (`304 passed, 2 skipped`)
 
 ## Validation Gate Per Phase
 

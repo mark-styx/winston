@@ -460,11 +460,12 @@ function AppInner() {
     localStorage.setItem('winston-workspaces', JSON.stringify(workspaces));
   }, [workspaces]);
 
-  // Collect Monaco diagnostics periodically
+  // Collect Monaco diagnostics via marker-change events (no polling loop)
   useEffect(() => {
-    const interval = setInterval(() => {
-      const monaco = (window as unknown as Record<string, MonacoEditor>).monaco;
-      if (!monaco) return;
+    let disposed = false;
+    let markerSub: { dispose: () => void } | null = null;
+
+    const syncMarkers = (monaco: MonacoEditor) => {
       const markers = monaco.editor.getModelMarkers({});
       const problems = markers
         .filter((m: { severity: number }) => m.severity >= 4) // warning & error
@@ -476,8 +477,26 @@ function AppInner() {
         }))
         .slice(0, 50);
       setDiagnostics(problems);
-    }, 3000);
-    return () => clearInterval(interval);
+    };
+
+    const tryAttach = () => {
+      const monaco = (window as unknown as Record<string, MonacoEditor>).monaco;
+      if (!monaco || markerSub || disposed) return;
+      syncMarkers(monaco);
+      markerSub = monaco.editor.onDidChangeMarkers(() => syncMarkers(monaco));
+    };
+
+    tryAttach();
+    const waitForMonaco = setInterval(() => {
+      tryAttach();
+      if (markerSub) clearInterval(waitForMonaco);
+    }, 500);
+
+    return () => {
+      disposed = true;
+      clearInterval(waitForMonaco);
+      markerSub?.dispose();
+    };
   }, []);
 
   // Track elapsed time since disconnect for the banner
@@ -616,6 +635,36 @@ function AppInner() {
     setSelectedFile(path);
   }, []);
 
+  const runInTerminal = useCallback(
+    (command: string, source: string) => {
+      const normalized = command.trim();
+      if (!normalized) {
+        toast(`No command in ${source}`, 'error');
+        return;
+      }
+      runCommandRef.current?.(normalized);
+      if (isMobile) setActiveTab('terminal');
+      toast(`Sent ${source} to terminal`, 'success');
+    },
+    [isMobile, toast],
+  );
+
+  const getSelectionText = useCallback(() => {
+    const editor = editorRef.current;
+    const model = editor?.getModel();
+    const selection = editor?.getSelection();
+    if (!editor || !model || !selection) return '';
+    return model.getValueInRange(selection);
+  }, []);
+
+  const getCurrentLineText = useCallback(() => {
+    const editor = editorRef.current;
+    const model = editor?.getModel();
+    const position = editor?.getPosition();
+    if (!editor || !model || !position) return '';
+    return model.getLineContent(position.lineNumber);
+  }, []);
+
   const handleFileSelect = useCallback(
     (path: string) => {
       if (!path) {
@@ -742,6 +791,18 @@ function AppInner() {
         setGoToLineOpen((v) => !v);
       }
 
+      // Cmd+Enter — run current line in terminal
+      if (meta && e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        runInTerminal(getCurrentLineText(), 'current line');
+      }
+
+      // Cmd+Shift+Enter — run selection in terminal
+      if (meta && e.key === 'Enter' && e.shiftKey) {
+        e.preventDefault();
+        runInTerminal(getSelectionText(), 'selection');
+      }
+
       // Cmd+= / Cmd+- — Font size
       if (meta && (e.key === '=' || e.key === '+')) {
         e.preventDefault();
@@ -759,7 +820,7 @@ function AppInner() {
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [zenMode]);
+  }, [getCurrentLineText, getSelectionText, runInTerminal, zenMode]);
 
   // Close overflow menu on outside click
   useEffect(() => {
@@ -880,6 +941,18 @@ function AppInner() {
         setSnippets((prev) => [...prev, { name, code, language: lang }]);
         toast(`Snippet "${name}" saved`, 'success');
       },
+    },
+    {
+      id: 'run-selection-terminal',
+      label: 'Run Selection in Terminal',
+      shortcut: 'Cmd+Shift+Enter',
+      action: () => runInTerminal(getSelectionText(), 'selection'),
+    },
+    {
+      id: 'run-line-terminal',
+      label: 'Run Current Line in Terminal',
+      shortcut: 'Cmd+Enter',
+      action: () => runInTerminal(getCurrentLineText(), 'current line'),
     },
     ...snippets.map((s, i) => ({
       id: `snippet-${i}`,
@@ -1044,6 +1117,7 @@ function AppInner() {
                 onOpenFilesChange={setOpenFiles}
                 onFileSelect={handleFileSelect}
                 theme={resolvedTheme}
+                onRunInTerminal={(text) => runInTerminal(text, 'selection')}
                 isMobile
               />
             </div>
@@ -1182,6 +1256,7 @@ function AppInner() {
           onFileSelect={handleFileSelect}
           onCursorChange={(line, col) => setCursorPos({ line, col })}
           onSelectionChange={setSelectionInfo}
+          onRunInTerminal={(text) => runInTerminal(text, 'selection')}
           theme={resolvedTheme}
           fontSize={fontSize}
           editorInstanceRef={editorRef}
@@ -1324,6 +1399,7 @@ function AppInner() {
                         onCursorChange={(line, col) => setCursorPos({ line, col })}
                         onSelectionChange={setSelectionInfo}
                         onSendToChat={sendTextToChat}
+                        onRunInTerminal={(text) => runInTerminal(text, 'selection')}
                         onRevealInTree={revealInTree}
                         theme={resolvedTheme}
                         fontSize={fontSize}
@@ -1356,6 +1432,7 @@ function AppInner() {
                     onCursorChange={(line, col) => setCursorPos({ line, col })}
                     onSelectionChange={setSelectionInfo}
                     onSendToChat={sendTextToChat}
+                    onRunInTerminal={(text) => runInTerminal(text, 'selection')}
                     onRevealInTree={revealInTree}
                     theme={resolvedTheme}
                     fontSize={fontSize}
