@@ -20,6 +20,15 @@ function tmuxName(projectDir: string, sessionId: string): string {
   return `w_${projectHash(projectDir)}_${sessionId}`;
 }
 
+/**
+ * Build tmux bridge args that are resilient to session races:
+ * - attaches when session exists
+ * - recreates the session when it was removed between API/list and WS attach
+ */
+export function buildBridgeTmuxArgs(name: string, cols: number, rows: number, shell: string): string[] {
+  return ['new-session', '-A', '-D', '-s', name, '-x', String(cols), '-y', String(rows), shell];
+}
+
 /** Persistent virtual terminal emulator state for a session. */
 interface VTEState {
   bridge: IPty;
@@ -376,8 +385,9 @@ export class PtyManager {
       headless.write(scrollback);
     }
 
-    // Spawn bridge PTY attached to tmux session
-    const bridge = pty.spawn('tmux', ['attach-session', '-t', name], {
+    // Spawn bridge PTY attached to tmux session.
+    // Use `new-session -A` so stale/missing session races auto-recover.
+    const bridge = pty.spawn('tmux', buildBridgeTmuxArgs(name, cols, rows, this.config.terminal.shell), {
       name: 'xterm-256color',
       cols,
       rows,
