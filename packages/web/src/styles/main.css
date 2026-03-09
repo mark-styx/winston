@@ -1737,35 +1737,55 @@ button, a, [role="button"], select,
 }
 
 .app.mobile .terminal-tab-bar {
-  height: 38px;
-  padding: 0 6px;
-  gap: 4px;
+  height: 34px;
+  padding: 0 4px;
+  gap: 3px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.app.mobile .terminal-tab-bar::-webkit-scrollbar {
+  display: none;
 }
 
 .app.mobile .terminal-tab {
-  padding: 6px 14px;
-  font-size: 13px;
-  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 12px;
+  min-height: 28px;
+  flex: 0 0 auto;
+  max-width: 170px;
+}
+
+.app.mobile .terminal-tab-labels {
+  line-height: 1.1;
+}
+
+.app.mobile .terminal-tab-meta-row,
+.app.mobile .terminal-tab-active-chip {
+  display: none;
 }
 
 .app.mobile .terminal-tab-close {
-  font-size: 14px;
-  padding: 2px 6px;
-  min-width: 28px;
-  min-height: 28px;
+  font-size: 12px;
+  padding: 1px 4px;
+  min-width: 22px;
+  min-height: 22px;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
 .app.mobile .terminal-tab-add {
-  font-size: 18px;
-  padding: 4px 10px;
-  min-width: 36px;
-  min-height: 32px;
+  font-size: 16px;
+  padding: 3px 8px;
+  min-width: 30px;
+  min-height: 28px;
   display: flex;
   align-items: center;
   justify-content: center;
+  flex: 0 0 auto;
 }
 
 .app.mobile .tree-node {
@@ -6487,6 +6507,64 @@ button, a, [role="button"], select,
 .snippet-library-close:hover {
   background: var(--bg-surface);
   color: var(--text-primary);
+}
+
+@media (max-width: 1280px) {
+  .terminal-tab-bar {
+    padding: 0 4px;
+    gap: 3px;
+  }
+
+  .terminal-tab {
+    padding: 3px 7px;
+  }
+
+  .terminal-tab-name {
+    max-width: 122px;
+  }
+
+  .terminal-tab-host-badge {
+    max-width: 74px;
+  }
+
+  .terminal-tab-search {
+    width: 132px;
+  }
+
+  .terminal-layout-btn,
+  .terminal-toolbar-btn {
+    padding: 2px 6px;
+    font-size: 10px;
+  }
+}
+
+@media (max-width: 1080px) {
+  .terminal-tab-search,
+  .terminal-tab-status,
+  .terminal-tab-meta,
+  .terminal-pane-id {
+    display: none;
+  }
+
+  .terminal-tab-host-badge {
+    max-width: 58px;
+  }
+
+  .terminal-pane-header {
+    max-width: min(86%, 300px);
+    padding: 2px 7px;
+    font-size: 9.5px;
+  }
+}
+
+@media (max-width: 920px) {
+  .terminal-tab-active-chip {
+    display: none;
+  }
+
+  .terminal-pane-name {
+    max-width: 116px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

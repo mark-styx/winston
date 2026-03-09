@@ -168,6 +168,7 @@ Acceptance criteria:
 - [x] P5: Added split-pane context headers (Primary/Secondary session identity + focused pane cue) and tightened terminal rail spacing/typography
 - [x] P5: Added richer terminal tab scanability (live/dead status dot + host badge + unread activity cue)
 - [x] P5: Added intentional terminal motion system (tab/pane/session transitions + reduced-motion accessibility fallback)
+- [x] P5: Improved compact/mobile terminal rail behavior (dense controls + horizontal overflow) and adaptive split-header metadata
 - [x] P6: Added/updated component tests for split + session switcher UX
 - [x] P6: Added/updated component tests for session favorites + filtering UX
 - [x] P6: Validated with full `@winston/web` suite (`304 passed, 2 skipped`)
