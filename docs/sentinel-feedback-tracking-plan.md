@@ -289,7 +289,7 @@ Soak:
 
 - [x] Define request/project schema (in-memory v1) and migration placeholder
 - [x] Add server endpoints for projects/requests/events
-- [ ] Extend sentinel websocket payloads for request events
+- [x] Extend sentinel websocket payloads for request events
 - [x] Build `New Request` modal with required project picker
 - [x] Add `Requests` tab with list view + core filters
 - [x] Implement state transition UI + timeline + comments

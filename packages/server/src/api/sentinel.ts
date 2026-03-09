@@ -29,11 +29,15 @@ const VALID_TRANSITIONS: Record<string, string[]> = {
   rejected: ['triaged'],
 };
 
-export function registerSentinelApi(app: FastifyInstance, config: WinstonConfig) {
+export function registerSentinelApi(
+  app: FastifyInstance,
+  config: WinstonConfig,
+  providedRequestStore?: SentinelRequestStore,
+) {
   if (!config.sentinel.enabled) return;
 
   const client = new SentinelClient(config.sentinel.chesterGatewayUrl);
-  const requestStore = new SentinelRequestStore(config.project.directory);
+  const requestStore = providedRequestStore ?? new SentinelRequestStore(config.project.directory);
 
   app.get('/api/sentinel/projects', async () => {
     return requestStore.listProjects();

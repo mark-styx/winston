@@ -123,6 +123,11 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
     void refreshDetail();
   }, [refreshDetail]);
 
+  useEffect(() => {
+    if (!selected) return;
+    void refreshDetail();
+  }, [selected?.updatedAt, selected, refreshDetail]);
+
   const handleTransition = useCallback(
     async (toStatus: RequestStatus) => {
       if (!selected) return;

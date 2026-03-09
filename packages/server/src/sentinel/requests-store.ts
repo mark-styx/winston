@@ -57,6 +57,24 @@ export interface SentinelRequestLink {
   createdAt: string;
 }
 
+export type SentinelRequestRealtimeEventType =
+  | 'request.created'
+  | 'request.updated'
+  | 'request.transitioned'
+  | 'request.comment_added'
+  | 'request.linked';
+
+export interface SentinelRequestRealtimeEvent {
+  type: SentinelRequestRealtimeEventType;
+  requestId: string;
+  projectId: string;
+  at: string;
+  actor: string;
+  payload?: Record<string, unknown>;
+}
+
+type SentinelRequestRealtimeListener = (event: SentinelRequestRealtimeEvent) => void;
+
 export interface CreateProjectInput {
   name: string;
   path: string;
@@ -108,6 +126,7 @@ export class SentinelRequestStore {
   private readonly events = new Map<string, SentinelRequestEvent[]>();
   private readonly comments = new Map<string, SentinelRequestComment[]>();
   private readonly links = new Map<string, SentinelRequestLink[]>();
+  private readonly listeners = new Set<SentinelRequestRealtimeListener>();
 
   constructor(defaultProjectPath: string) {
     const path = normalizePath(defaultProjectPath);
@@ -141,6 +160,13 @@ export class SentinelRequestStore {
     return project;
   }
 
+  subscribe(listener: SentinelRequestRealtimeListener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
   getProject(id: string): SentinelProject | undefined {
     return this.projects.get(id);
   }
@@ -171,6 +197,14 @@ export class SentinelRequestStore {
         type: request.type,
         priority: request.priority,
       },
+    });
+    this.emit({
+      type: 'request.created',
+      requestId: request.id,
+      projectId: request.projectId,
+      at: request.updatedAt,
+      actor: request.reporter,
+      payload: { request },
     });
     return request;
   }
@@ -220,6 +254,21 @@ export class SentinelRequestStore {
       eventType: 'updated',
       payload: input as Record<string, unknown>,
     });
+    const eventType =
+      input.status !== undefined && input.status !== existing.status ? 'request.transitioned' : 'request.updated';
+    const payload: Record<string, unknown> = { request: updated };
+    if (eventType === 'request.transitioned') {
+      payload.fromStatus = existing.status;
+      payload.toStatus = updated.status;
+    }
+    this.emit({
+      type: eventType,
+      requestId: id,
+      projectId: updated.projectId,
+      at: updated.updatedAt,
+      actor,
+      payload,
+    });
 
     return updated;
   }
@@ -247,6 +296,19 @@ export class SentinelRequestStore {
       eventType: 'updated',
       payload: { commentId: created.id, comment: created.body },
     });
+    const request = this.requests.get(requestId);
+    if (request) {
+      const updated = { ...request, updatedAt: nowIso() };
+      this.requests.set(requestId, updated);
+      this.emit({
+        type: 'request.comment_added',
+        requestId,
+        projectId: updated.projectId,
+        at: updated.updatedAt,
+        actor: created.author,
+        payload: { comment: created, request: updated },
+      });
+    }
     return created;
   }
 
@@ -270,6 +332,19 @@ export class SentinelRequestStore {
       eventType: 'updated',
       payload: { linked: { linkType: created.linkType, externalId: created.externalId, url: created.url } },
     });
+    const request = this.requests.get(requestId);
+    if (request) {
+      const updated = { ...request, updatedAt: nowIso() };
+      this.requests.set(requestId, updated);
+      this.emit({
+        type: 'request.linked',
+        requestId,
+        projectId: updated.projectId,
+        at: updated.updatedAt,
+        actor: 'system',
+        payload: { link: created, request: updated },
+      });
+    }
     return created;
   }
 
@@ -288,6 +363,16 @@ export class SentinelRequestStore {
     const existing = this.events.get(requestId) ?? [];
     this.events.set(requestId, [...existing, created]);
     return created;
+  }
+
+  private emit(event: SentinelRequestRealtimeEvent): void {
+    for (const listener of this.listeners) {
+      try {
+        listener(event);
+      } catch {
+        // Ignore listener errors so request mutations remain resilient.
+      }
+    }
   }
 }
 

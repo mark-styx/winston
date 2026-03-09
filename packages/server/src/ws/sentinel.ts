@@ -2,9 +2,10 @@ import type { FastifyInstance } from 'fastify';
 import type { WebSocket } from 'ws';
 import type { WinstonConfig } from '../config.js';
 import { SentinelClient } from '../sentinel/client.js';
+import type { SentinelRequestStore } from '../sentinel/requests-store.js';
 import { handlePing } from './heartbeat.js';
 
-export function registerSentinelWs(app: FastifyInstance, config: WinstonConfig) {
+export function registerSentinelWs(app: FastifyInstance, config: WinstonConfig, requestStore?: SentinelRequestStore) {
   if (!config.sentinel.enabled) return;
 
   const client = new SentinelClient(config.sentinel.chesterGatewayUrl);
@@ -25,6 +26,7 @@ export function registerSentinelWs(app: FastifyInstance, config: WinstonConfig) 
   let lastProposals: string | null = null;
   let lastCampaigns: string | null = null;
   let lastElection: string | null = null;
+  let lastRequests: string | null = null;
 
   // SSE streaming state
   let sseController: AbortController | null = null;
@@ -302,7 +304,28 @@ export function registerSentinelWs(app: FastifyInstance, config: WinstonConfig) 
     if (lastElection) {
       ws.send(JSON.stringify({ type: 'election', data: JSON.parse(lastElection) }));
     }
+    if (lastRequests) {
+      ws.send(JSON.stringify({ type: 'requests', data: JSON.parse(lastRequests) }));
+    }
   }
+
+  function syncRequests() {
+    if (!requestStore || clients.size === 0) return;
+    const next = JSON.stringify(requestStore.listRequests({}));
+    if (next === lastRequests) return;
+    lastRequests = next;
+    broadcast({ type: 'requests', data: JSON.parse(next) });
+  }
+
+  const unsubscribeRequests = requestStore?.subscribe((event) => {
+    if (clients.size === 0) return;
+    broadcast({
+      type: 'request_event',
+      eventType: event.type,
+      data: event,
+    });
+    syncRequests();
+  });
 
   app.get('/ws/sentinel', { websocket: true }, (socket) => {
     clients.add(socket);
@@ -313,6 +336,7 @@ export function registerSentinelWs(app: FastifyInstance, config: WinstonConfig) 
       startFallbackPolling();
       // Immediate poll on first connect
       void pollAll();
+      syncRequests();
     }
 
     // Send current state immediately on connect if available
@@ -344,7 +368,13 @@ export function registerSentinelWs(app: FastifyInstance, config: WinstonConfig) 
         lastProposals = null;
         lastCampaigns = null;
         lastElection = null;
+        lastRequests = null;
       }
     });
+  });
+
+  app.addHook('onClose', (_instance, done) => {
+    unsubscribeRequests?.();
+    done();
   });
 }

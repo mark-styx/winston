@@ -13,6 +13,7 @@ import type {
   ElectionInfo,
   ProjectInfo,
   RequestInfo,
+  RequestRealtimeEvent,
 } from './types';
 import { buildWsUrl } from '../../utils/auth';
 
@@ -29,6 +30,7 @@ export interface SentinelData {
   election: ElectionInfo | null;
   alerts: AlertNotification[];
   sessionEvents: Record<string, SessionEventData[]>;
+  requestEvents: RequestRealtimeEvent[];
   loading: boolean;
   error: string | null;
   gatewayOnline: boolean;
@@ -50,6 +52,7 @@ const SentinelContext = createContext<SentinelData>({
   election: null,
   alerts: [],
   sessionEvents: {},
+  requestEvents: [],
   loading: true,
   error: null,
   gatewayOnline: true,
@@ -79,6 +82,7 @@ export function SentinelProvider({ children, onAlert }: SentinelProviderProps) {
   const [election, setElection] = useState<ElectionInfo | null>(null);
   const [alerts, setAlerts] = useState<AlertNotification[]>([]);
   const [sessionEvents, setSessionEvents] = useState<Record<string, SessionEventData[]>>({});
+  const [requestEvents, setRequestEvents] = useState<RequestRealtimeEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [gatewayOnline, setGatewayOnline] = useState(true);
@@ -168,6 +172,9 @@ export function SentinelProvider({ children, onAlert }: SentinelProviderProps) {
             break;
           case 'requests':
             setRequests(msg.data as RequestInfo[]);
+            break;
+          case 'request_event':
+            setRequestEvents((prev) => [msg.data as RequestRealtimeEvent, ...prev].slice(0, 200));
             break;
           case 'election':
             setElection(msg.data as ElectionInfo);
@@ -264,6 +271,7 @@ export function SentinelProvider({ children, onAlert }: SentinelProviderProps) {
     election,
     alerts,
     sessionEvents,
+    requestEvents,
     loading,
     error,
     gatewayOnline,

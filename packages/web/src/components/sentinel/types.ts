@@ -260,6 +260,22 @@ export interface RequestEventInfo {
   createdAt: string;
 }
 
+export type RequestRealtimeEventType =
+  | 'request.created'
+  | 'request.updated'
+  | 'request.transitioned'
+  | 'request.comment_added'
+  | 'request.linked';
+
+export interface RequestRealtimeEvent {
+  type: RequestRealtimeEventType;
+  requestId: string;
+  projectId: string;
+  at: string;
+  actor: string;
+  payload?: Record<string, unknown>;
+}
+
 export interface RequestCommentInfo {
   id: string;
   requestId: string;
