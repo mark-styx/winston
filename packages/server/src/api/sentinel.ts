@@ -24,7 +24,7 @@ const VALID_TRANSITIONS: Record<string, string[]> = {
   triaged: ['planned', 'in_progress', 'blocked', 'rejected'],
   planned: ['in_progress', 'blocked', 'rejected'],
   in_progress: ['blocked', 'done', 'rejected'],
-  blocked: ['in_progress', 'rejected'],
+  blocked: ['triaged', 'in_progress', 'rejected'],
   done: ['triaged'],
   rejected: ['triaged'],
 };
@@ -178,7 +178,7 @@ export function registerSentinelApi(
 
   app.post<{
     Params: { id: string };
-    Body: { toStatus?: string; actor?: string };
+    Body: { toStatus?: string; actor?: string; reopenReason?: string };
   }>('/api/sentinel/requests/:id/transition', async (req, reply) => {
     const request = requestStore.getRequest(req.params.id);
     if (!request) return reply.status(404).send({ error: 'request not found' });
@@ -190,7 +190,18 @@ export function registerSentinelApi(
     if (!allowed.includes(toStatus)) {
       return reply.status(400).send({ error: `invalid transition from ${request.status} to ${toStatus}` });
     }
-    return requestStore.updateRequest(req.params.id, { status: toStatus }, req.body.actor);
+    const isReopen =
+      (request.status === 'done' || request.status === 'rejected' || request.status === 'blocked') &&
+      toStatus === 'triaged';
+    const reopenReason = req.body.reopenReason?.trim();
+    if (isReopen && !reopenReason) {
+      return reply.status(400).send({ error: 'reopenReason is required when reopening an item' });
+    }
+    return requestStore.updateRequest(
+      req.params.id,
+      { status: toStatus, reopenReason: isReopen ? reopenReason : undefined },
+      req.body.actor,
+    );
   });
 
   app.get<{ Params: { id: string } }>('/api/sentinel/requests/:id/comments', async (req, reply) => {

@@ -50,6 +50,16 @@ function priorityColor(priority: RequestPriority): string {
 }
 
 const STATUS_FLOW: RequestStatus[] = ['new', 'triaged', 'planned', 'in_progress', 'blocked', 'done', 'rejected'];
+const VALID_TRANSITIONS: Record<RequestStatus, RequestStatus[]> = {
+  new: ['triaged', 'planned', 'rejected'],
+  triaged: ['planned', 'in_progress', 'blocked', 'rejected'],
+  planned: ['in_progress', 'blocked', 'rejected'],
+  in_progress: ['blocked', 'done', 'rejected'],
+  blocked: ['triaged', 'in_progress', 'rejected'],
+  done: ['triaged'],
+  rejected: ['triaged'],
+};
+const TERMINAL_REOPENABLE_STATUSES = new Set<RequestStatus>(['done', 'rejected', 'blocked']);
 
 export default function RequestList({ projects, requests, onRequestUpdated }: RequestListProps) {
   const [projectId, setProjectId] = useState('all');
@@ -63,6 +73,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
   const [comments, setComments] = useState<RequestCommentInfo[]>([]);
   const [links, setLinks] = useState<RequestLinkInfo[]>([]);
   const [commentBody, setCommentBody] = useState('');
+  const [reopenReason, setReopenReason] = useState('');
   const [linkType, setLinkType] = useState<RequestLinkType>('session');
   const [linkExternalId, setLinkExternalId] = useState('');
   const [linkUrl, setLinkUrl] = useState('');
@@ -129,20 +140,25 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
   }, [selected?.updatedAt, selected, refreshDetail]);
 
   const handleTransition = useCallback(
-    async (toStatus: RequestStatus) => {
+    async (toStatus: RequestStatus, requestedReopenReason?: string) => {
       if (!selected) return;
       setBusy(true);
       setError(null);
       try {
+        const isReopen = TERMINAL_REOPENABLE_STATUSES.has(selected.status) && toStatus === 'triaged';
         const res = await fetch(`/api/sentinel/requests/${selected.id}/transition`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ toStatus }),
+          body: JSON.stringify({
+            toStatus,
+            reopenReason: isReopen ? requestedReopenReason?.trim() || undefined : undefined,
+          }),
         });
         if (!res.ok) {
           const body = (await res.json()) as { error?: string };
           throw new Error(body.error ?? `HTTP ${res.status}`);
         }
+        if (isReopen) setReopenReason('');
         onRequestUpdated?.();
         await refreshDetail();
       } catch (err) {
@@ -377,29 +393,72 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
             </div>
 
             <p style={{ margin: 0, color: '#d4d4d4', fontSize: 13 }}>{selected.description || 'No description.'}</p>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-              {STATUS_FLOW.map((nextStatus) => (
-                <button
-                  key={nextStatus}
-                  type="button"
-                  disabled={busy || selected.status === nextStatus}
-                  onClick={() => void handleTransition(nextStatus)}
-                  style={{
-                    padding: '6px 8px',
-                    borderRadius: 4,
-                    border: '1px solid #444',
-                    background: selected.status === nextStatus ? '#2d2d2d' : '#202020',
-                    color: selected.status === nextStatus ? '#fff' : '#bbb',
-                    cursor: busy || selected.status === nextStatus ? 'not-allowed' : 'pointer',
-                    fontSize: 11,
-                    textTransform: 'capitalize',
-                  }}
-                >
-                  {nextStatus.replace('_', ' ')}
-                </button>
-              ))}
-            </div>
+            {(() => {
+              const nextStatuses = VALID_TRANSITIONS[selected.status] ?? [];
+              const showReopen = TERMINAL_REOPENABLE_STATUSES.has(selected.status) && nextStatuses.includes('triaged');
+              const actionStatuses = showReopen ? nextStatuses.filter((entry) => entry !== 'triaged') : nextStatuses;
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {actionStatuses.length > 0 && (
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                      {STATUS_FLOW.filter((entry) => actionStatuses.includes(entry)).map((nextStatus) => (
+                        <button
+                          key={nextStatus}
+                          type="button"
+                          disabled={busy || selected.status === nextStatus}
+                          onClick={() => void handleTransition(nextStatus)}
+                          style={{
+                            padding: '6px 8px',
+                            borderRadius: 4,
+                            border: '1px solid #444',
+                            background: selected.status === nextStatus ? '#2d2d2d' : '#202020',
+                            color: selected.status === nextStatus ? '#fff' : '#bbb',
+                            cursor: busy || selected.status === nextStatus ? 'not-allowed' : 'pointer',
+                            fontSize: 11,
+                            textTransform: 'capitalize',
+                          }}
+                        >
+                          {nextStatus.replace('_', ' ')}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {showReopen && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <div style={{ fontSize: 11, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: 0.4 }}>
+                        Reopen
+                      </div>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <input
+                          style={inputStyle}
+                          value={reopenReason}
+                          onChange={(e) => setReopenReason(e.target.value)}
+                          placeholder="Reason for reopening"
+                        />
+                        <button
+                          type="button"
+                          disabled={busy || !reopenReason.trim()}
+                          onClick={() => void handleTransition('triaged', reopenReason)}
+                          style={{
+                            padding: '7px 10px',
+                            borderRadius: 4,
+                            border: '1px solid #444',
+                            background: '#7c3aed',
+                            color: '#fff',
+                            fontSize: 12,
+                            cursor: busy || !reopenReason.trim() ? 'not-allowed' : 'pointer',
+                            opacity: busy || !reopenReason.trim() ? 0.5 : 1,
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          Reopen
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {error && <div style={{ color: '#f87171', fontSize: 12 }}>{error}</div>}
 

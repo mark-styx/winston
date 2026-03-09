@@ -70,6 +70,22 @@ interface SentinelProviderProps {
   onAlert?: (alert: AlertNotification) => void;
 }
 
+export function buildRequestTransitionAlert(event: RequestRealtimeEvent): AlertNotification | null {
+  if (event.type !== 'request.transitioned') return null;
+  const toStatus = typeof event.payload?.toStatus === 'string' ? event.payload.toStatus : '';
+  if (toStatus !== 'done' && toStatus !== 'rejected' && toStatus !== 'blocked') return null;
+  const request = (event.payload?.request as { title?: string } | undefined) ?? undefined;
+  const title = request?.title || `Request ${event.requestId}`;
+  const severity = toStatus === 'blocked' ? 'warning' : toStatus === 'rejected' ? 'error' : 'info';
+  return {
+    id: `request-${event.requestId}-${event.at}`,
+    severity,
+    title: `Request ${toStatus}: ${title}`,
+    message: `Status changed to ${toStatus.replace('_', ' ')} by ${event.actor}.`,
+    timestamp: event.at,
+  };
+}
+
 export function SentinelProvider({ children, onAlert }: SentinelProviderProps) {
   const [cluster, setCluster] = useState<ClusterState | null>(null);
   const [jobs, setJobs] = useState<JobInfo[]>([]);
@@ -175,6 +191,14 @@ export function SentinelProvider({ children, onAlert }: SentinelProviderProps) {
             break;
           case 'request_event':
             setRequestEvents((prev) => [msg.data as RequestRealtimeEvent, ...prev].slice(0, 200));
+            {
+              const requestEvent = msg.data as RequestRealtimeEvent;
+              const notification = buildRequestTransitionAlert(requestEvent);
+              if (notification) {
+                setAlerts((prev) => [notification, ...prev].slice(0, 50));
+                onAlertRef.current?.(notification);
+              }
+            }
             break;
           case 'election':
             setElection(msg.data as ElectionInfo);

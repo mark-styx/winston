@@ -97,4 +97,15 @@ describe('RequestList', () => {
     await waitFor(() => expect(screen.queryAllByText('Improve terminal split UX')).toHaveLength(0));
     expect(screen.getAllByText('Clipboard paste fails').length).toBeGreaterThan(0);
   });
+
+  it('shows reopen controls for terminal-status requests', async () => {
+    const terminalRequests: RequestInfo[] = [
+      { ...requests[0]!, status: 'done', id: 'r-done', updatedAt: '2026-03-08T03:00:00.000Z' },
+    ];
+    render(<RequestList projects={projects} requests={terminalRequests} />);
+
+    await waitFor(() => expect(screen.getAllByText('Improve terminal split UX').length).toBeGreaterThan(0));
+    expect(screen.getByPlaceholderText('Reason for reopening')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reopen' })).toBeDisabled();
+  });
 });

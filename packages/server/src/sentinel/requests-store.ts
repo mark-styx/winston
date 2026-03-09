@@ -101,6 +101,7 @@ export interface UpdateRequestInput {
   impactArea?: SentinelImpactArea;
   assignee?: string;
   reproducibility?: string;
+  reopenReason?: string;
 }
 
 export interface RequestQuery {
@@ -252,7 +253,10 @@ export class SentinelRequestStore {
     this.appendEvent(id, {
       actor,
       eventType: 'updated',
-      payload: input as Record<string, unknown>,
+      payload: {
+        ...input,
+        reopenReason: input.reopenReason?.trim() || undefined,
+      } as Record<string, unknown>,
     });
     const eventType =
       input.status !== undefined && input.status !== existing.status ? 'request.transitioned' : 'request.updated';
@@ -260,6 +264,9 @@ export class SentinelRequestStore {
     if (eventType === 'request.transitioned') {
       payload.fromStatus = existing.status;
       payload.toStatus = updated.status;
+      if (input.reopenReason?.trim()) {
+        payload.reopenReason = input.reopenReason.trim();
+      }
     }
     this.emit({
       type: eventType,

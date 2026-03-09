@@ -189,4 +189,69 @@ describe('Sentinel request tracking API', () => {
     });
     expect(transitionRes.statusCode).toBe(400);
   });
+
+  it('requires reopen reason and preserves closure history on reopen', async () => {
+    const projectsRes = await app.inject({ method: 'GET', url: '/api/sentinel/projects' });
+    const projects = projectsRes.json() as Array<{ id: string }>;
+    const projectId = projects[0]!.id;
+
+    const createRequestRes = await app.inject({
+      method: 'POST',
+      url: '/api/sentinel/requests',
+      payload: {
+        projectId,
+        type: 'feature',
+        title: 'Reopen workflow test',
+      },
+    });
+    expect(createRequestRes.statusCode).toBe(200);
+    const created = createRequestRes.json() as { id: string };
+
+    const toTriagedRes = await app.inject({
+      method: 'POST',
+      url: `/api/sentinel/requests/${created.id}/transition`,
+      payload: { toStatus: 'triaged' },
+    });
+    expect(toTriagedRes.statusCode).toBe(200);
+    const toInProgressRes = await app.inject({
+      method: 'POST',
+      url: `/api/sentinel/requests/${created.id}/transition`,
+      payload: { toStatus: 'in_progress' },
+    });
+    expect(toInProgressRes.statusCode).toBe(200);
+    const toDoneRes = await app.inject({
+      method: 'POST',
+      url: `/api/sentinel/requests/${created.id}/transition`,
+      payload: { toStatus: 'done' },
+    });
+    expect(toDoneRes.statusCode).toBe(200);
+
+    const reopenWithoutReason = await app.inject({
+      method: 'POST',
+      url: `/api/sentinel/requests/${created.id}/transition`,
+      payload: { toStatus: 'triaged' },
+    });
+    expect(reopenWithoutReason.statusCode).toBe(400);
+
+    const reopenWithReason = await app.inject({
+      method: 'POST',
+      url: `/api/sentinel/requests/${created.id}/transition`,
+      payload: { toStatus: 'triaged', reopenReason: 'Reporter says issue still reproduces' },
+    });
+    expect(reopenWithReason.statusCode).toBe(200);
+
+    const eventsRes = await app.inject({
+      method: 'GET',
+      url: `/api/sentinel/requests/${created.id}/events`,
+    });
+    expect(eventsRes.statusCode).toBe(200);
+    const events = eventsRes.json() as Array<{ payload?: { status?: string; reopenReason?: string } }>;
+    const statusEvents = events
+      .map((event) => event.payload?.status)
+      .filter((value): value is string => typeof value === 'string');
+    expect(statusEvents).toContain('done');
+    expect(statusEvents).toContain('triaged');
+    const reopenedEvent = events.find((event) => event.payload?.reopenReason);
+    expect(reopenedEvent?.payload?.reopenReason).toBe('Reporter says issue still reproduces');
+  });
 });
