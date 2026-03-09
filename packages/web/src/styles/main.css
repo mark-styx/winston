@@ -32,6 +32,11 @@
   --accent-bg: rgba(122, 162, 247, 0.1);
   --yellow-bg: rgba(224, 175, 104, 0.1);
   --yellow-border: rgba(224, 175, 104, 0.2);
+  --motion-fast: 120ms;
+  --motion-base: 180ms;
+  --motion-emphasized: 240ms;
+  --motion-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --motion-ease-emphasized: cubic-bezier(0.2, 0.8, 0.2, 1);
   --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5' viewBox='0 0 8 5'%3E%3Cpath fill='%23565f89' d='M0 0l4 5 4-5z'/%3E%3C/svg%3E");
 }
 
@@ -2453,7 +2458,11 @@ button, a, [role="button"], select,
   cursor: pointer;
   border-radius: 6px 6px 0 0;
   border: 1px solid transparent;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  transition:
+    background-color var(--motion-fast) var(--motion-ease-standard),
+    border-color var(--motion-fast) var(--motion-ease-standard),
+    color var(--motion-fast) var(--motion-ease-standard),
+    transform var(--motion-fast) var(--motion-ease-standard);
 }
 
 .terminal-tab.has-activity:not(.active) {
@@ -2526,6 +2535,7 @@ button, a, [role="button"], select,
   font-weight: 600;
   border-color: color-mix(in srgb, var(--accent) 45%, transparent);
   box-shadow: inset 0 2px 0 0 color-mix(in srgb, var(--accent) 70%, transparent);
+  animation: terminal-tab-activate var(--motion-base) var(--motion-ease-emphasized);
 }
 
 .terminal-tab-labels {
@@ -2609,6 +2619,7 @@ button, a, [role="button"], select,
   background: var(--accent);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);
   flex-shrink: 0;
+  animation: terminal-activity-ping 1.4s ease-in-out infinite;
 }
 
 .terminal-tab-close {
@@ -2712,6 +2723,7 @@ button, a, [role="button"], select,
   overflow: hidden;
   overscroll-behavior: contain;
   position: relative;
+  isolation: isolate;
 }
 
 .terminal-tab-pane {
@@ -2723,15 +2735,18 @@ button, a, [role="button"], select,
   visibility: hidden;
   pointer-events: none;
   opacity: 0;
-  transform: translateY(2px);
-  transition: opacity 140ms ease, transform 140ms ease;
+  transform: translateY(4px) scale(0.995);
+  transition:
+    opacity var(--motion-base) var(--motion-ease-standard),
+    transform var(--motion-base) var(--motion-ease-standard);
 }
 
 .terminal-tab-pane.active {
   visibility: visible;
   pointer-events: auto;
   opacity: 1;
-  transform: translateY(0);
+  transform: translateY(0) scale(1);
+  animation: terminal-pane-activate var(--motion-emphasized) var(--motion-ease-emphasized);
 }
 
 .terminal-tab-content.split {
@@ -2783,7 +2798,11 @@ button, a, [role="button"], select,
   font-size: 10px;
   line-height: 1.2;
   cursor: pointer;
-  transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+  transition:
+    border-color var(--motion-fast) var(--motion-ease-standard),
+    color var(--motion-fast) var(--motion-ease-standard),
+    background-color var(--motion-fast) var(--motion-ease-standard),
+    transform var(--motion-fast) var(--motion-ease-standard);
 }
 
 .terminal-pane-header.primary {
@@ -2797,6 +2816,7 @@ button, a, [role="button"], select,
 .terminal-pane-header.focused {
   color: var(--text-primary);
   background: color-mix(in srgb, var(--bg-surface) 88%, transparent);
+  transform: translateY(-1px);
 }
 
 .terminal-pane-role {
@@ -3169,7 +3189,7 @@ button, a, [role="button"], select,
   justify-content: center;
   padding-top: 15vh;
   z-index: 1500;
-  animation: overlay-in 0.1s ease-out;
+  animation: overlay-in var(--motion-fast) var(--motion-ease-standard);
 }
 
 .quickopen-modal {
@@ -3183,7 +3203,52 @@ button, a, [role="button"], select,
   overflow: hidden;
   box-shadow: 0 16px 50px rgba(0, 0, 0, 0.5);
   align-self: flex-start;
-  animation: modal-in 0.15s ease-out;
+  animation: terminal-session-switcher-in var(--motion-base) var(--motion-ease-emphasized);
+}
+
+@keyframes terminal-tab-activate {
+  from {
+    transform: translateY(2px);
+    opacity: 0.85;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes terminal-pane-activate {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.994);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes terminal-session-switcher-in {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes terminal-activity-ping {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.95;
+  }
+  50% {
+    transform: scale(1.16);
+    opacity: 1;
+  }
 }
 
 .terminal-broadcast-modal {
@@ -6422,6 +6487,27 @@ button, a, [role="button"], select,
 .snippet-library-close:hover {
   background: var(--bg-surface);
   color: var(--text-primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .terminal-tab,
+  .terminal-tab-pane,
+  .terminal-pane-header,
+  .quickopen-overlay,
+  .quickopen-modal {
+    transition-duration: 1ms !important;
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+  }
+
+  .terminal-tab.active,
+  .terminal-tab-pane.active,
+  .terminal-tab-activity-cue,
+  .terminal-tab-close.confirming,
+  .terminal-tab-status-dot.dead,
+  .connection-dot {
+    animation: none !important;
+  }
 }
 
 .snippet-library-toolbar {
