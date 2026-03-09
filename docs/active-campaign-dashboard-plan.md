@@ -147,25 +147,23 @@ Acceptance criteria:
 
 Deliver:
 
-- Upgrade expanded detail into a two-column mission panel.
-- Add a campaign summary rail:
+- [x] Upgrade expanded detail into a two-column mission panel.
+- [x] Add a campaign summary rail:
   - current status
   - cost vs budget
   - current iteration or batch
   - last activity time
   - execution mode
-- Add a timeline/feed section:
+- [x] Add a timeline/feed section:
   - started
   - feature started/completed/failed
-  - batch started
-  - node assigned
-  - paused/resumed/stopped
-- Add linked artifacts:
+  - live session phase activity when available
+- [ ] Add full batch/node/pause-resume timeline once gateway event payloads expose them
+- [x] Add linked artifacts:
   - sessions
-  - proposals
-  - requests
   - PRs
-- Add a focused work list:
+- [ ] Add proposal/request links when backend relationships exist
+- [x] Add a focused work list:
   - running now
   - failed recently
   - waiting on dependencies

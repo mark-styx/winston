@@ -42,6 +42,7 @@ export default function Dashboard() {
   const [showFeatureForm, setShowFeatureForm] = useState(false);
   const [showCampaignWizard, setShowCampaignWizard] = useState(false);
   const [campaignSavedView, setCampaignSavedView] = useState<CampaignSavedView>('all');
+  const [focusedSessionId, setFocusedSessionId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<
     'overview' | 'jobs' | 'sessions' | 'proposals' | 'campaigns' | 'requests' | 'metrics'
   >('overview');
@@ -89,6 +90,11 @@ export default function Dashboard() {
   const openCampaignsView = useCallback((view: CampaignSavedView) => {
     setCampaignSavedView(view);
     setActiveTab('campaigns');
+  }, []);
+
+  const openSessionView = useCallback((sessionId?: string) => {
+    setFocusedSessionId(sessionId ?? null);
+    setActiveTab('sessions');
   }, []);
 
   if (loading && !cluster) {
@@ -371,7 +377,12 @@ export default function Dashboard() {
         {activeTab === 'jobs' && <JobQueue jobs={jobs} onCancel={(id) => void handleCancelJob(id)} />}
 
         {activeTab === 'sessions' && (
-          <SessionList sessions={sessions} sessionEvents={sessionEvents} onCancelSession={handleCancelSession} />
+          <SessionList
+            sessions={sessions}
+            sessionEvents={sessionEvents}
+            onCancelSession={handleCancelSession}
+            initialExpandedId={focusedSessionId}
+          />
         )}
 
         {activeTab === 'proposals' && (
@@ -386,6 +397,7 @@ export default function Dashboard() {
             campaigns={campaigns}
             onNewCampaign={() => setShowCampaignWizard(true)}
             initialSavedView={campaignSavedView}
+            onOpenSession={openSessionView}
           />
         )}
 

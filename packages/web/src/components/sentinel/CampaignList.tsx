@@ -15,6 +15,7 @@ interface CampaignListProps {
   campaigns: CampaignInfo[];
   onNewCampaign: () => void;
   initialSavedView?: CampaignSavedView;
+  onOpenSession?: (sessionId?: string) => void;
 }
 
 const statusColors: Record<string, string> = {
@@ -61,7 +62,12 @@ function getHealthPalette(tone: 'critical' | 'warning' | 'info' | 'success' | 'm
   return healthColors[tone];
 }
 
-export default function CampaignList({ campaigns, onNewCampaign, initialSavedView = 'all' }: CampaignListProps) {
+export default function CampaignList({
+  campaigns,
+  onNewCampaign,
+  initialSavedView = 'all',
+  onOpenSession,
+}: CampaignListProps) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [section, setSection] = useState<'active' | 'history'>(
@@ -272,6 +278,7 @@ export default function CampaignList({ campaigns, onNewCampaign, initialSavedVie
               onToggle={() => setExpandedId(expandedId === campaign.id ? null : campaign.id)}
               onAction={handleAction}
               actionLoading={actionLoading}
+              onOpenSession={onOpenSession}
             />
           ))}
         </div>
@@ -376,9 +383,10 @@ interface CampaignCardProps {
   onToggle: () => void;
   onAction: (id: string, action: 'pause' | 'resume' | 'stop') => void;
   actionLoading: string | null;
+  onOpenSession?: (sessionId?: string) => void;
 }
 
-function CampaignCard({ campaign: c, expanded, onToggle, onAction, actionLoading }: CampaignCardProps) {
+function CampaignCard({ campaign: c, expanded, onToggle, onAction, actionLoading, onOpenSession }: CampaignCardProps) {
   const total = getCampaignTotal(c);
   const health = getCampaignHealth(c);
   const burn = getCampaignBudgetBurn(c);
@@ -486,7 +494,7 @@ function CampaignCard({ campaign: c, expanded, onToggle, onAction, actionLoading
 
       {expanded && (
         <div style={{ borderTop: '1px solid #2a2a2a' }}>
-          <CampaignDetail campaignId={c.id} campaign={c} />
+          <CampaignDetail campaignId={c.id} campaign={c} onOpenSession={onOpenSession} />
         </div>
       )}
     </div>

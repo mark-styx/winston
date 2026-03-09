@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { SessionInfo, SessionEventData } from './types';
 import SessionLive from './SessionLive';
 
@@ -24,10 +24,21 @@ interface SessionListProps {
   sessionEvents?: Record<string, SessionEventData[]>;
   onSelect?: (sessionId: string) => void;
   onCancelSession?: (id: string) => void;
+  initialExpandedId?: string | null;
 }
 
-export default function SessionList({ sessions, sessionEvents, onSelect, onCancelSession }: SessionListProps) {
-  const [expandedId, setExpandedId] = useState<string | null>(null);
+export default function SessionList({
+  sessions,
+  sessionEvents,
+  onSelect,
+  onCancelSession,
+  initialExpandedId = null,
+}: SessionListProps) {
+  const [expandedId, setExpandedId] = useState<string | null>(initialExpandedId);
+
+  useEffect(() => {
+    setExpandedId(initialExpandedId);
+  }, [initialExpandedId]);
 
   return (
     <div
