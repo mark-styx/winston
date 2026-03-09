@@ -148,7 +148,7 @@ Acceptance criteria:
 - [x] P4 Editor ↔ Terminal Workflow
 - [x] P5 Visual/UI Polish
 - [x] P6 Reliability + UX-Critical Tests
-- [ ] P7 Security/Ops Hardening
+- [x] P7 Security/Ops Hardening
 
 ## Iteration Progress (Checked Off As Implemented)
 
@@ -176,6 +176,7 @@ Acceptance criteria:
 - [x] P6: Added session-switcher Escape-close coverage (component + E2E) and fixed missing Escape handler regression
 - [x] P6: Added opt-in Playwright soak suite for websocket offline/online resilience and terminal tab churn (`npm run test:e2e:soak`)
 - [x] P6: Added deterministic command-history quality E2E coverage (persisted history modal/filter path)
+- [x] P7: Added in-app remote access diagnostics (auth mode + local/LAN URLs + token bootstrap guidance) with API/component test coverage
 
 ## Validation Gate Per Phase
 

@@ -52,6 +52,24 @@ interface ServerConfig {
   host: string;
 }
 
+interface ServerDiagnostics {
+  server: {
+    host: string;
+    port: number;
+    origin: string;
+  };
+  auth: {
+    enabled: boolean;
+    mode: 'token' | 'loopback-only';
+    cookieName: string;
+  };
+  access: {
+    loopbackUrl: string;
+    lanUrls: string[];
+    bootstrapTokenParam: string;
+  };
+}
+
 export default function Settings({ open, onClose, onProjectDirChange, isMobile, theme, onThemeChange }: SettingsProps) {
   const [config, setConfig] = useState<LLMConfig>({
     baseUrl: 'http://localhost:11434/v1',
@@ -77,6 +95,7 @@ export default function Settings({ open, onClose, onProjectDirChange, isMobile, 
   const [quickCommands, setQuickCommands] = useState<Array<{ name: string; cmd: string }>>([]);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState('');
+  const [serverDiagnostics, setServerDiagnostics] = useState<ServerDiagnostics | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout>>();
 
@@ -146,6 +165,10 @@ export default function Settings({ open, onClose, onProjectDirChange, isMobile, 
           setQuickCommands(data.quickCommands);
         }
       });
+    fetch('/api/config/server-diagnostics')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => setServerDiagnostics(data))
+      .catch(() => setServerDiagnostics(null));
   }, [open]);
 
   const save = useCallback(async () => {
@@ -436,6 +459,37 @@ export default function Settings({ open, onClose, onProjectDirChange, isMobile, 
             {serverConfig.host}:{serverConfig.port}
           </span>
         </div>
+        {serverDiagnostics && (
+          <>
+            <div className="settings-info-row">
+              <span className="settings-info-label">Auth Mode</span>
+              <span className="settings-info-value">
+                {serverDiagnostics.auth.mode === 'token' ? 'Token required' : 'Loopback only'}
+              </span>
+            </div>
+            <div className="settings-info-row">
+              <span className="settings-info-label">Local URL</span>
+              <span className="settings-info-value settings-mono">{serverDiagnostics.access.loopbackUrl}</span>
+            </div>
+            {serverDiagnostics.access.lanUrls.length > 0 && (
+              <div className="settings-info-row">
+                <span className="settings-info-label">LAN URL</span>
+                <span className="settings-info-value settings-mono">{serverDiagnostics.access.lanUrls[0]}</span>
+              </div>
+            )}
+            {serverDiagnostics.auth.enabled && (
+              <div className="settings-hint settings-mono">
+                Browser bootstrap: {serverDiagnostics.access.loopbackUrl}
+                {serverDiagnostics.access.bootstrapTokenParam}
+              </div>
+            )}
+            {serverDiagnostics.auth.enabled && (
+              <div className="settings-hint">
+                Cookie `{serverDiagnostics.auth.cookieName}` is set after first tokenized request.
+              </div>
+            )}
+          </>
+        )}
 
         <div className="settings-section-title">Troubleshooting</div>
         <p className="settings-hint">Clears cached assets and reloads fresh from the server.</p>

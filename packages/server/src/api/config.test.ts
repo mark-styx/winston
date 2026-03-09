@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import Fastify from 'fastify';
+import os from 'node:os';
 import { registerConfigApi } from './config.js';
 import type { WinstonConfig } from '../config.js';
 
@@ -269,6 +270,53 @@ describe('PUT /api/config/project', () => {
     if (res.json().success) {
       expect(config.project.directory).toBe(homeDir);
     }
+  });
+});
+
+describe('GET /api/config/server-diagnostics', () => {
+  let app: ReturnType<typeof Fastify>;
+  let config: WinstonConfig;
+  let networkInterfacesSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(async () => {
+    config = makeConfig({
+      server: { port: 3000, host: '0.0.0.0', authToken: 'token-123' },
+    } as Partial<WinstonConfig>);
+    app = Fastify({ logger: false });
+    networkInterfacesSpy = vi.spyOn(os, 'networkInterfaces').mockReturnValue({
+      lo0: [{ address: '127.0.0.1', netmask: '255.0.0.0', family: 'IPv4', mac: '00', internal: true, cidr: null }],
+      en0: [
+        { address: '192.168.1.50', netmask: '255.255.255.0', family: 'IPv4', mac: '00', internal: false, cidr: null },
+      ],
+    });
+    registerConfigApi(app, config);
+    await app.ready();
+  });
+
+  afterEach(() => {
+    networkInterfacesSpy.mockRestore();
+    app.close();
+  });
+
+  it('returns token auth mode and LAN URLs', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/config/server-diagnostics',
+      headers: { host: '192.168.1.50:3000' },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.auth.mode).toBe('token');
+    expect(body.access.loopbackUrl).toBe('http://127.0.0.1:3000');
+    expect(body.access.lanUrls).toContain('http://192.168.1.50:3000');
+    expect(body.access.bootstrapTokenParam).toBe('?token=<SERVER_AUTH_TOKEN>');
+  });
+
+  it('reports loopback-only mode when no token configured', async () => {
+    config.server.authToken = '';
+    const res = await app.inject({ method: 'GET', url: '/api/config/server-diagnostics' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().auth.mode).toBe('loopback-only');
   });
 });
 

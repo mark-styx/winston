@@ -7,6 +7,7 @@ export interface WinstonConfig {
   server: {
     port: number;
     host: string;
+    authToken?: string;
   };
   llm: {
     baseUrl: string;
@@ -62,6 +63,7 @@ const defaults: WinstonConfig = {
   server: {
     port: 3000,
     host: '0.0.0.0',
+    authToken: '',
   },
   llm: {
     baseUrl: 'http://localhost:11434/v1',
@@ -175,6 +177,15 @@ export function saveConfig(config: WinstonConfig): void {
 
   // Only persist user-settable fields (not defaults like terminal.shell)
   const toSave: Record<string, unknown> = {
+    ...(config.server.port !== 3000 || config.server.host !== '0.0.0.0' || config.server.authToken || ''
+      ? {
+          server: {
+            port: config.server.port,
+            host: config.server.host,
+            ...(config.server.authToken ? { authToken: config.server.authToken } : {}),
+          },
+        }
+      : {}),
     llm: {
       baseUrl: config.llm.baseUrl,
       model: config.llm.model,

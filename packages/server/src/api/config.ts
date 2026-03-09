@@ -10,6 +10,25 @@ import { exportToJSON, exportToMarkdown, validateImportJSON } from '../chat/expo
 import type { ChatMessage } from '../llm/provider.js';
 
 const execFileAsync = promisify(execFile);
+const AUTH_COOKIE_NAME = 'winston_auth';
+
+function listLanIpv4Urls(port: number): string[] {
+  const nets = os.networkInterfaces();
+  const urls = new Set<string>();
+  for (const entries of Object.values(nets)) {
+    if (!entries) continue;
+    for (const net of entries) {
+      if (!net || net.family !== 'IPv4' || net.internal) continue;
+      urls.add(`http://${net.address}:${port}`);
+    }
+  }
+  return Array.from(urls).sort();
+}
+
+function buildLoopbackUrl(host: string, port: number): string {
+  if (host === '0.0.0.0' || host === '::') return `http://127.0.0.1:${port}`;
+  return `http://${host}:${port}`;
+}
 
 export function registerConfigApi(app: FastifyInstance, config: WinstonConfig) {
   app.get('/api/config', async () => {
@@ -30,6 +49,33 @@ export function registerConfigApi(app: FastifyInstance, config: WinstonConfig) {
       project: config.project,
       editor: config.editor,
       quickCommands: config.quickCommands,
+    };
+  });
+
+  app.get('/api/config/server-diagnostics', async (req) => {
+    const token = config.server.authToken?.trim() || '';
+    const hostHeader = req.headers.host || `${config.server.host}:${config.server.port}`;
+    const protocolHeader = req.headers['x-forwarded-proto'];
+    const protocol = Array.isArray(protocolHeader) ? protocolHeader[0] : protocolHeader || 'http';
+    const origin = `${protocol}://${hostHeader}`;
+    const loopbackUrl = buildLoopbackUrl(config.server.host, config.server.port);
+    const lanUrls = listLanIpv4Urls(config.server.port);
+    return {
+      server: {
+        host: config.server.host,
+        port: config.server.port,
+        origin,
+      },
+      auth: {
+        enabled: token.length > 0,
+        mode: token.length > 0 ? 'token' : 'loopback-only',
+        cookieName: AUTH_COOKIE_NAME,
+      },
+      access: {
+        loopbackUrl,
+        lanUrls,
+        bootstrapTokenParam: '?token=<SERVER_AUTH_TOKEN>',
+      },
     };
   });
 
