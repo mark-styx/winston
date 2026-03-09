@@ -3,6 +3,7 @@ import type { WinstonConfig } from '../config.js';
 import { SentinelClient } from '../sentinel/client.js';
 import {
   SENTINEL_IMPACT_AREAS,
+  SENTINEL_LINK_TYPES,
   SENTINEL_REQUEST_PRIORITIES,
   SENTINEL_REQUEST_STATUSES,
   SENTINEL_REQUEST_TYPES,
@@ -203,6 +204,25 @@ export function registerSentinelApi(app: FastifyInstance, config: WinstonConfig)
     const body = req.body.body?.trim();
     if (!body) return reply.status(400).send({ error: 'body is required' });
     return requestStore.addComment(req.params.id, body, req.body.author);
+  });
+
+  app.get<{ Params: { id: string } }>('/api/sentinel/requests/:id/links', async (req, reply) => {
+    const request = requestStore.getRequest(req.params.id);
+    if (!request) return reply.status(404).send({ error: 'request not found' });
+    return requestStore.listLinks(req.params.id);
+  });
+
+  app.post<{
+    Params: { id: string };
+    Body: { linkType?: string; externalId?: string; url?: string };
+  }>('/api/sentinel/requests/:id/links', async (req, reply) => {
+    const request = requestStore.getRequest(req.params.id);
+    if (!request) return reply.status(404).send({ error: 'request not found' });
+    if (!isOneOf(SENTINEL_LINK_TYPES, req.body.linkType)) {
+      return reply.status(400).send({ error: `linkType must be one of: ${SENTINEL_LINK_TYPES.join(', ')}` });
+    }
+    if (!req.body.externalId?.trim()) return reply.status(400).send({ error: 'externalId is required' });
+    return requestStore.addLink(req.params.id, req.body.linkType, req.body.externalId, req.body.url);
   });
 
   // Cluster overview

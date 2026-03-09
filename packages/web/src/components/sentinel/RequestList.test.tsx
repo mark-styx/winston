@@ -61,6 +61,9 @@ beforeEach(() => {
       if (url.includes('/comments')) {
         return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
       }
+      if (url.includes('/links')) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
+      }
       return Promise.resolve({ ok: false, json: () => Promise.resolve({ error: 'not found' }) });
     }),
   );

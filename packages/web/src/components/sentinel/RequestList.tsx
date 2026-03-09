@@ -4,6 +4,8 @@ import type {
   RequestCommentInfo,
   RequestEventInfo,
   RequestInfo,
+  RequestLinkInfo,
+  RequestLinkType,
   RequestPriority,
   RequestStatus,
   RequestType,
@@ -59,7 +61,11 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [timeline, setTimeline] = useState<RequestEventInfo[]>([]);
   const [comments, setComments] = useState<RequestCommentInfo[]>([]);
+  const [links, setLinks] = useState<RequestLinkInfo[]>([]);
   const [commentBody, setCommentBody] = useState('');
+  const [linkType, setLinkType] = useState<RequestLinkType>('session');
+  const [linkExternalId, setLinkExternalId] = useState('');
+  const [linkUrl, setLinkUrl] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -96,17 +102,20 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
     if (!selectedId) return;
     setError(null);
     try {
-      const [eventsRes, commentsRes] = await Promise.all([
+      const [eventsRes, commentsRes, linksRes] = await Promise.all([
         fetch(`/api/sentinel/requests/${selectedId}/events`),
         fetch(`/api/sentinel/requests/${selectedId}/comments`),
+        fetch(`/api/sentinel/requests/${selectedId}/links`),
       ]);
-      if (!eventsRes.ok || !commentsRes.ok) throw new Error('Failed to load request detail');
+      if (!eventsRes.ok || !commentsRes.ok || !linksRes.ok) throw new Error('Failed to load request detail');
       setTimeline((await eventsRes.json()) as RequestEventInfo[]);
       setComments((await commentsRes.json()) as RequestCommentInfo[]);
+      setLinks((await linksRes.json()) as RequestLinkInfo[]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load request detail');
       setTimeline([]);
       setComments([]);
+      setLinks([]);
     }
   }, [selectedId]);
 
@@ -163,6 +172,31 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
       setBusy(false);
     }
   }, [commentBody, onRequestUpdated, refreshDetail, selected]);
+
+  const handleAddLink = useCallback(async () => {
+    if (!selected || !linkExternalId.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/sentinel/requests/${selected.id}/links`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ linkType, externalId: linkExternalId.trim(), url: linkUrl.trim() || undefined }),
+      });
+      if (!res.ok) {
+        const body = (await res.json()) as { error?: string };
+        throw new Error(body.error ?? `HTTP ${res.status}`);
+      }
+      setLinkExternalId('');
+      setLinkUrl('');
+      onRequestUpdated?.();
+      await refreshDetail();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to add link');
+    } finally {
+      setBusy(false);
+    }
+  }, [linkExternalId, linkType, linkUrl, onRequestUpdated, refreshDetail, selected]);
 
   const inputStyle: React.CSSProperties = {
     width: '100%',
@@ -380,6 +414,71 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                     </pre>
                   </div>
                 ))}
+              </div>
+            </div>
+
+            <div>
+              <h4 style={{ margin: '0 0 6px', fontSize: 12, color: '#9ca3af', textTransform: 'uppercase' }}>
+                Linked artifacts
+              </h4>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {links.length === 0 && <div style={{ color: '#777', fontSize: 12 }}>No links yet.</div>}
+                {links.map((link) => (
+                  <div key={link.id} style={{ border: '1px solid #333', borderRadius: 6, padding: '7px 9px' }}>
+                    <div style={{ fontSize: 11, color: '#a3a3a3' }}>
+                      {link.linkType} • {new Date(link.createdAt).toLocaleString()}
+                    </div>
+                    <div style={{ fontSize: 12, color: '#ddd', marginTop: 4 }}>{link.externalId}</div>
+                    {link.url && (
+                      <a href={link.url} style={{ color: '#60a5fa', fontSize: 11 }} target="_blank" rel="noreferrer">
+                        {link.url}
+                      </a>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <div style={{ marginTop: 8, display: 'grid', gridTemplateColumns: '0.8fr 1fr 1fr auto', gap: 6 }}>
+                <select
+                  style={inputStyle}
+                  value={linkType}
+                  onChange={(e) => setLinkType(e.target.value as RequestLinkType)}
+                >
+                  <option value="session">Session</option>
+                  <option value="proposal">Proposal</option>
+                  <option value="campaign">Campaign</option>
+                  <option value="pr">PR</option>
+                  <option value="commit">Commit</option>
+                  <option value="doc">Doc</option>
+                </select>
+                <input
+                  style={inputStyle}
+                  value={linkExternalId}
+                  onChange={(e) => setLinkExternalId(e.target.value)}
+                  placeholder="External ID"
+                />
+                <input
+                  style={inputStyle}
+                  value={linkUrl}
+                  onChange={(e) => setLinkUrl(e.target.value)}
+                  placeholder="URL (optional)"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleAddLink()}
+                  disabled={busy || !linkExternalId.trim()}
+                  style={{
+                    padding: '7px 10px',
+                    borderRadius: 4,
+                    border: '1px solid #444',
+                    background: '#0f766e',
+                    color: '#fff',
+                    fontSize: 12,
+                    cursor: busy || !linkExternalId.trim() ? 'not-allowed' : 'pointer',
+                    opacity: busy || !linkExternalId.trim() ? 0.5 : 1,
+                  }}
+                >
+                  Link
+                </button>
               </div>
             </div>
 

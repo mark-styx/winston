@@ -122,13 +122,30 @@ describe('Sentinel request tracking API', () => {
     expect(comments[0]).toBeDefined();
     expect(comments[0]!.author).toBe('pm-user');
 
+    const linkRes = await app.inject({
+      method: 'POST',
+      url: `/api/sentinel/requests/${request.id}/links`,
+      payload: { linkType: 'session', externalId: 'sess-123', url: '/session/sess-123' },
+    });
+    expect(linkRes.statusCode).toBe(200);
+
+    const linksRes = await app.inject({
+      method: 'GET',
+      url: `/api/sentinel/requests/${request.id}/links`,
+    });
+    expect(linksRes.statusCode).toBe(200);
+    const links = linksRes.json() as Array<{ linkType: string; externalId: string }>;
+    expect(links.length).toBe(1);
+    expect(links[0]).toBeDefined();
+    expect(links[0]!.linkType).toBe('session');
+
     const eventsRes = await app.inject({
       method: 'GET',
       url: `/api/sentinel/requests/${request.id}/events`,
     });
     expect(eventsRes.statusCode).toBe(200);
     const events = eventsRes.json() as Array<{ eventType: string }>;
-    expect(events.length).toBe(4);
+    expect(events.length).toBe(5);
     expect(events[0]).toBeDefined();
     expect(events[1]).toBeDefined();
     expect(events[0]!.eventType).toBe('created');

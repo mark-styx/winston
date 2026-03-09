@@ -46,6 +46,17 @@ export interface SentinelRequestComment {
   createdAt: string;
 }
 
+export type SentinelRequestLinkType = 'session' | 'proposal' | 'campaign' | 'pr' | 'commit' | 'doc';
+
+export interface SentinelRequestLink {
+  id: string;
+  requestId: string;
+  linkType: SentinelRequestLinkType;
+  externalId: string;
+  url?: string;
+  createdAt: string;
+}
+
 export interface CreateProjectInput {
   name: string;
   path: string;
@@ -96,6 +107,7 @@ export class SentinelRequestStore {
   private readonly requests = new Map<string, SentinelRequest>();
   private readonly events = new Map<string, SentinelRequestEvent[]>();
   private readonly comments = new Map<string, SentinelRequestComment[]>();
+  private readonly links = new Map<string, SentinelRequestLink[]>();
 
   constructor(defaultProjectPath: string) {
     const path = normalizePath(defaultProjectPath);
@@ -238,6 +250,29 @@ export class SentinelRequestStore {
     return created;
   }
 
+  listLinks(requestId: string): SentinelRequestLink[] {
+    return (this.links.get(requestId) ?? []).slice().sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+
+  addLink(requestId: string, linkType: SentinelRequestLinkType, externalId: string, url?: string): SentinelRequestLink {
+    const created: SentinelRequestLink = {
+      id: randomUUID(),
+      requestId,
+      linkType,
+      externalId: externalId.trim(),
+      url: url?.trim() || undefined,
+      createdAt: nowIso(),
+    };
+    const existing = this.links.get(requestId) ?? [];
+    this.links.set(requestId, [...existing, created]);
+    this.appendEvent(requestId, {
+      actor: 'system',
+      eventType: 'updated',
+      payload: { linked: { linkType: created.linkType, externalId: created.externalId, url: created.url } },
+    });
+    return created;
+  }
+
   private appendEvent(
     requestId: string,
     event: Omit<SentinelRequestEvent, 'id' | 'requestId' | 'createdAt'>,
@@ -268,3 +303,4 @@ export const SENTINEL_REQUEST_STATUSES = [
 ] as const;
 export const SENTINEL_REQUEST_PRIORITIES = ['low', 'medium', 'high', 'critical'] as const;
 export const SENTINEL_IMPACT_AREAS = ['ux', 'terminal', 'editor', 'agent', 'infra', 'other'] as const;
+export const SENTINEL_LINK_TYPES = ['session', 'proposal', 'campaign', 'pr', 'commit', 'doc'] as const;

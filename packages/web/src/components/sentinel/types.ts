@@ -268,6 +268,17 @@ export interface RequestCommentInfo {
   createdAt: string;
 }
 
+export type RequestLinkType = 'session' | 'proposal' | 'campaign' | 'pr' | 'commit' | 'doc';
+
+export interface RequestLinkInfo {
+  id: string;
+  requestId: string;
+  linkType: RequestLinkType;
+  externalId: string;
+  url?: string;
+  createdAt: string;
+}
+
 export interface SentinelEvent {
   eventId: string;
   timestamp: string;

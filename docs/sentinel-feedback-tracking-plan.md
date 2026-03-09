@@ -293,7 +293,7 @@ Soak:
 - [x] Build `New Request` modal with required project picker
 - [x] Add `Requests` tab with list view + core filters
 - [x] Implement state transition UI + timeline + comments
-- [ ] Integrate request links with sessions/proposals/campaigns
+- [x] Integrate request links with sessions/proposals/campaigns
 - [ ] Add notifications and reopen workflow
 - [ ] Implement role-based permissions and audit exports
 - [ ] Add full test matrix (unit/component/e2e/soak)
