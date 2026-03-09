@@ -617,6 +617,26 @@ describe('TerminalTabs', () => {
     expect(names).toEqual(['Terminal 2']);
   });
 
+  it('supports keyboard activation for session tabs', async () => {
+    vi.stubGlobal(
+      'fetch',
+      mockFetch([
+        { id: 'term-1', name: 'Terminal 1', alive: true },
+        { id: 'term-2', name: 'Terminal 2', alive: true },
+      ]),
+    );
+    render(<TerminalTabs />);
+    await waitFor(() => screen.getByText('Terminal 2'));
+
+    const tabTwo = screen.getByRole('button', { name: 'Terminal session Terminal 2' });
+    fireEvent.keyDown(tabTwo, { key: 'Enter' });
+
+    await waitFor(() => {
+      const active = document.querySelector('.terminal-tab.active .terminal-tab-name');
+      expect(active?.textContent).toBe('Terminal 2');
+    });
+  });
+
   it('shows status summary and no-match feedback while filtering', async () => {
     vi.stubGlobal(
       'fetch',

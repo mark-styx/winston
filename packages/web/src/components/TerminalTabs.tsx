@@ -1265,9 +1265,20 @@ export default function TerminalTabs({
           <div
             key={tab.id}
             className={`terminal-tab ${activeTab === tab.id ? 'active' : ''} ${tab.alive === false ? 'dead' : ''}`}
+            role="button"
+            tabIndex={0}
+            aria-pressed={activeTab === tab.id}
+            aria-label={`Terminal session ${tab.name}`}
             onClick={() => {
               setConfirmingClose(null);
               setActiveTabAndSync(tab.id);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setConfirmingClose(null);
+                setActiveTabAndSync(tab.id);
+              }
             }}
             onDoubleClick={() => startRename(tab.id)}
           >
@@ -1296,7 +1307,11 @@ export default function TerminalTabs({
                 >
                   ★
                 </button>
-                <span className="terminal-tab-name">{tab.name}</span>
+                <div className="terminal-tab-labels">
+                  <span className="terminal-tab-name">{tab.name}</span>
+                  <span className="terminal-tab-meta">{tab.id.slice(0, 8)}</span>
+                </div>
+                {activeTab === tab.id && <span className="terminal-tab-active-chip">active</span>}
               </>
             )}
             {tab.alive === false && <span className="terminal-tab-dead-dot" title="Terminal exited" />}
