@@ -174,6 +174,7 @@ Acceptance criteria:
 - [x] P6: Validated with full `@winston/web` suite (`304 passed, 2 skipped`)
 - [x] P6: Expanded Playwright quality matrix for terminal clipboard flow, keyboard shortcut flows, and tab lifecycle persistence
 - [x] P6: Added session-switcher Escape-close coverage (component + E2E) and fixed missing Escape handler regression
+- [x] P6: Added opt-in Playwright soak suite for websocket offline/online resilience and terminal tab churn (`npm run test:e2e:soak`)
 
 ## Validation Gate Per Phase
 
