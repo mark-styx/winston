@@ -553,6 +553,8 @@ describe('TerminalTabs', () => {
     expect(content).toHaveClass('split');
     expect(content).toHaveClass('split-vertical');
     expect(document.querySelectorAll('.terminal-tab-pane.active')).toHaveLength(2);
+    expect(screen.getByText('Primary')).toBeInTheDocument();
+    expect(screen.getByText('Secondary')).toBeInTheDocument();
   });
 
   it('opens session switcher and can set secondary pane', async () => {

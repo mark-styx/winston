@@ -1718,6 +1718,25 @@ export default function TerminalTabs({
               setFocusedPane(tab.id === secondaryTab ? 'secondary' : 'primary');
             }}
           >
+            {isSplit && (tab.id === activeTab || tab.id === secondaryTab) && (
+              <button
+                className={`terminal-pane-header ${tab.id === activeTab ? 'primary' : 'secondary'} ${
+                  (tab.id === activeTab && focusedPane === 'primary') ||
+                  (tab.id === secondaryTab && focusedPane === 'secondary')
+                    ? 'focused'
+                    : ''
+                }`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setFocusedPane(tab.id === secondaryTab ? 'secondary' : 'primary');
+                }}
+                title="Set active split pane"
+              >
+                <span className="terminal-pane-role">{tab.id === activeTab ? 'Primary' : 'Secondary'}</span>
+                <span className="terminal-pane-name">{tab.name}</span>
+                <span className="terminal-pane-id">{tab.id.slice(0, 8)}</span>
+              </button>
+            )}
             {tab.alive === false ? (
               <div className="terminal-dead-overlay">
                 <div className="terminal-dead-message">Terminal process has exited</div>
