@@ -2,6 +2,7 @@ import { Command } from 'commander';
 import { loadConfig } from './config.js';
 import { startServer } from './server.js';
 import { startDaemon, stopDaemon, statusDaemon } from './daemon.js';
+import { assignPortFromAuthority } from './port-authority.js';
 
 // --- Process-level crash protection ---
 // Log fatal errors and exit cleanly so launchd KeepAlive can restart us.
@@ -21,6 +22,10 @@ program.name('winston').description('Local AI-powered development environment').
 
 async function runServer() {
   const config = loadConfig();
+  const assignedPort = await assignPortFromAuthority(config);
+  if (assignedPort) {
+    console.log(`[winston] Port authority assigned port ${assignedPort}`);
+  }
   await startServer(config);
 }
 
