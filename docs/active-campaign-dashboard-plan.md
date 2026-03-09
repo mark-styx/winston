@@ -196,7 +196,8 @@ Deliver:
   - inspect session
   - resume paused work
   - create follow-up request
-- Add optimistic UI with rollback on failed actions.
+- [x] Add optimistic pause/resume UI with rollback on failed actions.
+- [ ] Extend the same guardrail pattern to stop and future bulk actions.
 
 Backend additions likely required:
 
@@ -246,10 +247,10 @@ Deliver:
   - campaign attention ordering
   - event-to-detail synchronization
 - Add Playwright coverage for:
-  - viewing active campaigns from dashboard
-  - filtering to needs-attention campaigns
-  - pausing and resuming a campaign
-  - drill-in from campaign to linked artifact
+  - [x] viewing active campaigns from dashboard
+  - [x] filtering to needs-attention campaigns
+  - [x] pausing and resuming a campaign
+  - [x] drill-in from campaign to linked artifact
 
 Acceptance criteria:
 

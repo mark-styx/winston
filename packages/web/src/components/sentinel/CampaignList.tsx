@@ -70,6 +70,8 @@ export default function CampaignList({
 }: CampaignListProps) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [optimisticCampaigns, setOptimisticCampaigns] = useState<Record<string, Partial<CampaignInfo>>>({});
   const [section, setSection] = useState<'active' | 'history'>(
     initialSavedView === 'completed_recently' ? 'history' : 'active',
   );
@@ -88,18 +90,73 @@ export default function CampaignList({
     setSort(initialSavedView === 'completed_recently' ? 'updated' : 'attention');
   }, [initialSavedView]);
 
-  const handleAction = useCallback(async (id: string, action: 'pause' | 'resume' | 'stop') => {
-    setActionLoading(`${id}-${action}`);
-    try {
-      await fetch(`/api/sentinel/campaigns/${id}/${action}`, { method: 'POST' });
-    } catch {
-      // Real-time update will reflect state
-    } finally {
-      setActionLoading(null);
-    }
-  }, []);
+  useEffect(() => {
+    setOptimisticCampaigns((prev) => {
+      let changed = false;
+      const next: Record<string, Partial<CampaignInfo>> = {};
 
-  const visibleCampaigns = buildCampaignView(campaigns, {
+      for (const [campaignId, override] of Object.entries(prev)) {
+        const serverCampaign = campaigns.find((campaign) => campaign.id === campaignId);
+        if (!serverCampaign) {
+          changed = true;
+          continue;
+        }
+        if (override.status && override.status === serverCampaign.status) {
+          changed = true;
+          continue;
+        }
+        next[campaignId] = override;
+      }
+
+      return changed ? next : prev;
+    });
+  }, [campaigns]);
+
+  const resolvedCampaigns = campaigns.map((campaign) => ({
+    ...campaign,
+    ...optimisticCampaigns[campaign.id],
+  }));
+
+  const handleAction = useCallback(
+    async (id: string, action: 'pause' | 'resume' | 'stop') => {
+      const previousOverride = optimisticCampaigns[id];
+      const optimisticStatus = action === 'pause' ? 'paused' : action === 'resume' ? 'running' : null;
+
+      setActionLoading(`${id}-${action}`);
+      setActionError(null);
+      if (optimisticStatus) {
+        setOptimisticCampaigns((prev) => ({
+          ...prev,
+          [id]: {
+            ...prev[id],
+            status: optimisticStatus,
+            updatedAt: new Date().toISOString(),
+          },
+        }));
+      }
+      try {
+        const response = await fetch(`/api/sentinel/campaigns/${id}/${action}`, { method: 'POST' });
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+      } catch {
+        if (optimisticStatus) {
+          setOptimisticCampaigns((prev) => {
+            const next = { ...prev };
+            if (previousOverride) next[id] = previousOverride;
+            else delete next[id];
+            return next;
+          });
+        }
+        setActionError(`Failed to ${action} campaign. UI state was restored.`);
+      } finally {
+        setActionLoading(null);
+      }
+    },
+    [optimisticCampaigns],
+  );
+
+  const visibleCampaigns = buildCampaignView(resolvedCampaigns, {
     query,
     status: statusFilter,
     mode: modeFilter,
@@ -108,18 +165,18 @@ export default function CampaignList({
     section,
   });
 
-  const activeCount = campaigns.filter(
+  const activeCount = resolvedCampaigns.filter(
     (c) => c.status === 'running' || c.status === 'planning' || c.status === 'pending' || c.status === 'paused',
   ).length;
-  const historyCount = campaigns.filter((c) => c.status === 'completed' || c.status === 'failed').length;
-  const activeNeedsAttention = campaigns.filter((c) => {
+  const historyCount = resolvedCampaigns.filter((c) => c.status === 'completed' || c.status === 'failed').length;
+  const activeNeedsAttention = resolvedCampaigns.filter((c) => {
     const health = getCampaignHealth(c);
     return section === 'active' && health.priority <= 4;
   }).length;
-  const modeOptions = Array.from(new Set(campaigns.map((c) => c.mode))).sort();
+  const modeOptions = Array.from(new Set(resolvedCampaigns.map((c) => c.mode))).sort();
   const statusOptions = Array.from(
     new Set(
-      campaigns
+      resolvedCampaigns
         .filter((c) => (section === 'active' ? c.status !== 'completed' && c.status !== 'failed' : true))
         .map((c) => c.status),
     ),
@@ -268,6 +325,22 @@ export default function CampaignList({
         </select>
       </div>
 
+      {actionError && (
+        <div
+          role="alert"
+          style={{
+            borderRadius: 8,
+            border: '1px solid rgba(248, 113, 113, 0.4)',
+            background: 'rgba(127, 29, 29, 0.18)',
+            color: '#fca5a5',
+            padding: '10px 12px',
+            fontSize: 12,
+          }}
+        >
+          {actionError}
+        </div>
+      )}
+
       {visibleCampaigns.length > 0 ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {visibleCampaigns.map((campaign) => (
@@ -294,14 +367,14 @@ export default function CampaignList({
           }}
         >
           <div style={{ marginBottom: 8 }}>
-            {campaigns.length === 0 ? 'No campaigns yet' : 'No campaigns match the current filters'}
+            {resolvedCampaigns.length === 0 ? 'No campaigns yet' : 'No campaigns match the current filters'}
           </div>
-          <div style={{ color: '#555', marginBottom: campaigns.length === 0 ? 12 : 0 }}>
-            {campaigns.length === 0
+          <div style={{ color: '#555', marginBottom: resolvedCampaigns.length === 0 ? 12 : 0 }}>
+            {resolvedCampaigns.length === 0
               ? 'Create a campaign to start tracking active work here.'
               : 'Try clearing a filter or switching the saved view.'}
           </div>
-          {campaigns.length === 0 && (
+          {resolvedCampaigns.length === 0 && (
             <button
               onClick={onNewCampaign}
               style={{
@@ -394,6 +467,7 @@ function CampaignCard({ campaign: c, expanded, onToggle, onAction, actionLoading
 
   return (
     <div
+      data-testid={`campaign-card-${c.id}`}
       style={{
         background: '#1e1e1e',
         border: `1px solid ${healthStyle.border}`,

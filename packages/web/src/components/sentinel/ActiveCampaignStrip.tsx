@@ -18,7 +18,7 @@ export default function ActiveCampaignStrip({ campaigns, onOpenCampaigns }: Acti
   const criticalCount = activeCampaigns.filter((campaign) => getCampaignHealth(campaign).priority <= 4).length;
 
   return (
-    <section>
+    <section data-testid="sentinel-active-campaign-strip">
       <div
         style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 10 }}
       >
@@ -46,6 +46,7 @@ export default function ActiveCampaignStrip({ campaigns, onOpenCampaigns }: Acti
             return (
               <button
                 key={campaign.id}
+                data-testid={`campaign-strip-card-${campaign.id}`}
                 onClick={() => onOpenCampaigns(health.priority <= 4 ? 'needs_attention' : 'all')}
                 style={{
                   textAlign: 'left',

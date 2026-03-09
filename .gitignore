@@ -5,3 +5,8 @@ dist/
 
 # Chester session summaries
 .chester/
+
+# Playwright artifacts
+playwright-report/
+test-results/
+e2e/.auth/

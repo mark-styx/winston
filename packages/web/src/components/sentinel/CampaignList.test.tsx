@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import CampaignList from './CampaignList';
 import type { CampaignInfo } from './types';
 
@@ -72,5 +72,27 @@ describe('CampaignList', () => {
 
     expect(screen.getByText('Recently done')).toBeInTheDocument();
     expect(screen.queryByText('Active campaign')).toBeNull();
+  });
+
+  it('optimistically updates pause and resume actions', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+      }),
+    );
+
+    const campaigns = [makeCampaign({ id: 'active', name: 'Healthy campaign', status: 'running', failedCount: 0 })];
+
+    render(<CampaignList campaigns={campaigns} onNewCampaign={() => {}} />);
+    const card = screen.getByTestId('campaign-card-active');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+    await waitFor(() => expect(card).toHaveTextContent('paused'));
+    expect(screen.getByRole('button', { name: 'Resume' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+    await waitFor(() => expect(card).toHaveTextContent('running'));
+    expect(screen.getByRole('button', { name: 'Pause' })).toBeInTheDocument();
   });
 });
