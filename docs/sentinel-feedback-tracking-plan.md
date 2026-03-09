@@ -296,7 +296,7 @@ Soak:
 - [x] Integrate request links with sessions/proposals/campaigns
 - [x] Add notifications and reopen workflow
 - [x] Implement role-based permissions and audit exports
-- [ ] Add full test matrix (unit/component/e2e/soak)
+- [x] Add full test matrix (unit/component/e2e/soak)
 
 ## Non-Goals (v1)
 

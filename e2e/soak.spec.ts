@@ -13,6 +13,14 @@ async function resetTerminals(request: APIRequestContext) {
   }
 }
 
+async function defaultProjectId(request: APIRequestContext): Promise<string> {
+  const res = await request.get('/api/sentinel/projects');
+  expect(res.ok()).toBe(true);
+  const projects = (await res.json()) as Array<{ id: string }>;
+  expect(projects.length).toBeGreaterThan(0);
+  return projects[0]!.id;
+}
+
 test.describe('Terminal soak', () => {
   test.skip(!SOAK_ENABLED, 'Set WINSTON_SOAK=1 to run long-run terminal soak coverage');
 
@@ -49,6 +57,42 @@ test.describe('Terminal soak', () => {
       await page.locator('.terminal-tab-close.confirming').click();
       await expect(page.locator('.terminal-tab')).toHaveCount(1, { timeout: 5000 });
       await expect(page.locator('.xterm canvas').first()).toBeVisible({ timeout: 8000 });
+    }
+  });
+
+  test('sentinel request lifecycle churn remains stable', async ({ request }) => {
+    const projectId = await defaultProjectId(request);
+
+    for (let i = 0; i < SOAK_CYCLES; i++) {
+      const title = `soak-${Date.now()}-${i}`;
+      const create = await request.post('/api/sentinel/requests', {
+        headers: { 'x-sentinel-role': 'contributor', 'x-sentinel-actor': 'soak-user' },
+        data: { projectId, type: 'feature', title, description: 'soak lifecycle' },
+      });
+      expect(create.ok()).toBe(true);
+      const created = (await create.json()) as { id: string };
+
+      for (const toStatus of ['triaged', 'in_progress', 'done']) {
+        const transitioned = await request.post(`/api/sentinel/requests/${created.id}/transition`, {
+          headers: { 'x-sentinel-role': 'admin', 'x-sentinel-actor': 'soak-admin' },
+          data: { toStatus },
+        });
+        expect(transitioned.ok()).toBe(true);
+      }
+
+      const reopened = await request.post(`/api/sentinel/requests/${created.id}/transition`, {
+        headers: { 'x-sentinel-role': 'admin', 'x-sentinel-actor': 'soak-admin' },
+        data: { toStatus: 'triaged', reopenReason: 'soak reopen check' },
+      });
+      expect(reopened.ok()).toBe(true);
+
+      const audit = await request.get(`/api/sentinel/audit?requestId=${created.id}`, {
+        headers: { 'x-sentinel-role': 'triager' },
+      });
+      expect(audit.ok()).toBe(true);
+      const entries = (await audit.json()) as Array<{ action: string }>;
+      expect(entries.some((entry) => entry.action === 'request.created')).toBe(true);
+      expect(entries.some((entry) => entry.action === 'request.transitioned')).toBe(true);
     }
   });
 });
