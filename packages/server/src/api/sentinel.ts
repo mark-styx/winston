@@ -10,6 +10,13 @@ import {
   SentinelRequestStore,
 } from '../sentinel/requests-store.js';
 
+type SentinelRole = 'viewer' | 'contributor' | 'triager' | 'admin';
+
+interface SentinelActorContext {
+  role: SentinelRole;
+  actor: string;
+}
+
 function errorMessage(err: unknown, fallback: string): string {
   if (err instanceof Error) return err.message;
   return fallback;
@@ -17,6 +24,28 @@ function errorMessage(err: unknown, fallback: string): string {
 
 function isOneOf<T extends readonly string[]>(values: T, value: unknown): value is T[number] {
   return typeof value === 'string' && values.includes(value);
+}
+
+function parseRole(rawRole: string | undefined): SentinelRole {
+  if (rawRole === 'viewer' || rawRole === 'contributor' || rawRole === 'triager' || rawRole === 'admin') {
+    return rawRole;
+  }
+  return 'admin';
+}
+
+function getActorContext(headers: Record<string, string | string[] | undefined>): SentinelActorContext {
+  const roleHeader = headers['x-sentinel-role'];
+  const actorHeader = headers['x-sentinel-actor'];
+  const role = parseRole(Array.isArray(roleHeader) ? roleHeader[0] : roleHeader);
+  const actorRaw = Array.isArray(actorHeader) ? actorHeader[0] : actorHeader;
+  return {
+    role,
+    actor: actorRaw?.trim() || 'local-user',
+  };
+}
+
+function hasRole(ctx: SentinelActorContext, ...allowed: SentinelRole[]): boolean {
+  return allowed.includes(ctx.role);
 }
 
 const VALID_TRANSITIONS: Record<string, string[]> = {
@@ -46,6 +75,8 @@ export function registerSentinelApi(
   app.post<{ Body: { name?: string; path?: string; repoUrl?: string } }>(
     '/api/sentinel/projects',
     async (req, reply) => {
+      const ctx = getActorContext(req.headers);
+      if (!hasRole(ctx, 'admin')) return reply.status(403).send({ error: 'insufficient role for project creation' });
       const { name, path, repoUrl } = req.body;
       if (!name?.trim()) return reply.status(400).send({ error: 'name is required' });
       if (!path?.trim()) return reply.status(400).send({ error: 'path is required' });
@@ -99,6 +130,10 @@ export function registerSentinelApi(
       assignee?: string;
     };
   }>('/api/sentinel/requests', async (req, reply) => {
+    const ctx = getActorContext(req.headers);
+    if (!hasRole(ctx, 'contributor', 'triager', 'admin')) {
+      return reply.status(403).send({ error: 'insufficient role for request creation' });
+    }
     const { projectId, type, title, description, priority, impactArea, reproducibility, reporter, assignee } = req.body;
     if (!projectId) return reply.status(400).send({ error: 'projectId is required' });
     if (!requestStore.getProject(projectId)) return reply.status(404).send({ error: 'project not found' });
@@ -124,7 +159,7 @@ export function registerSentinelApi(
       priority: normalizedPriority,
       impactArea: normalizedImpactArea,
       reproducibility,
-      reporter,
+      reporter: reporter || ctx.actor,
       assignee,
     });
   });
@@ -145,10 +180,19 @@ export function registerSentinelApi(
       impactArea?: string;
       assignee?: string;
       reproducibility?: string;
-      actor?: string;
     };
   }>('/api/sentinel/requests/:id', async (req, reply) => {
-    const { status, priority, impactArea, actor, ...rest } = req.body;
+    const ctx = getActorContext(req.headers);
+    if (!hasRole(ctx, 'contributor', 'triager', 'admin')) {
+      return reply.status(403).send({ error: 'insufficient role for request updates' });
+    }
+    const { status, priority, impactArea, ...rest } = req.body;
+    if (
+      !hasRole(ctx, 'triager', 'admin') &&
+      (status !== undefined || priority !== undefined || rest.assignee !== undefined)
+    ) {
+      return reply.status(403).send({ error: 'insufficient role for triage fields' });
+    }
     if (status && !isOneOf(SENTINEL_REQUEST_STATUSES, status)) {
       return reply.status(400).send({ error: `status must be one of: ${SENTINEL_REQUEST_STATUSES.join(', ')}` });
     }
@@ -164,7 +208,7 @@ export function registerSentinelApi(
     const updated = requestStore.updateRequest(
       req.params.id,
       { ...rest, status: normalizedStatus, priority: normalizedPriority, impactArea: normalizedImpactArea },
-      actor,
+      ctx.actor,
     );
     if (!updated) return reply.status(404).send({ error: 'request not found' });
     return updated;
@@ -180,6 +224,10 @@ export function registerSentinelApi(
     Params: { id: string };
     Body: { toStatus?: string; actor?: string; reopenReason?: string };
   }>('/api/sentinel/requests/:id/transition', async (req, reply) => {
+    const ctx = getActorContext(req.headers);
+    if (!hasRole(ctx, 'triager', 'admin')) {
+      return reply.status(403).send({ error: 'insufficient role for status transitions' });
+    }
     const request = requestStore.getRequest(req.params.id);
     if (!request) return reply.status(404).send({ error: 'request not found' });
     const toStatus = req.body.toStatus;
@@ -193,6 +241,9 @@ export function registerSentinelApi(
     const isReopen =
       (request.status === 'done' || request.status === 'rejected' || request.status === 'blocked') &&
       toStatus === 'triaged';
+    if ((toStatus === 'done' || toStatus === 'rejected') && !hasRole(ctx, 'admin')) {
+      return reply.status(403).send({ error: 'only admin can close or reject requests' });
+    }
     const reopenReason = req.body.reopenReason?.trim();
     if (isReopen && !reopenReason) {
       return reply.status(400).send({ error: 'reopenReason is required when reopening an item' });
@@ -200,7 +251,7 @@ export function registerSentinelApi(
     return requestStore.updateRequest(
       req.params.id,
       { status: toStatus, reopenReason: isReopen ? reopenReason : undefined },
-      req.body.actor,
+      ctx.actor,
     );
   });
 
@@ -214,11 +265,15 @@ export function registerSentinelApi(
     Params: { id: string };
     Body: { body?: string; author?: string };
   }>('/api/sentinel/requests/:id/comments', async (req, reply) => {
+    const ctx = getActorContext(req.headers);
+    if (!hasRole(ctx, 'contributor', 'triager', 'admin')) {
+      return reply.status(403).send({ error: 'insufficient role for comments' });
+    }
     const request = requestStore.getRequest(req.params.id);
     if (!request) return reply.status(404).send({ error: 'request not found' });
     const body = req.body.body?.trim();
     if (!body) return reply.status(400).send({ error: 'body is required' });
-    return requestStore.addComment(req.params.id, body, req.body.author);
+    return requestStore.addComment(req.params.id, body, req.body.author || ctx.actor);
   });
 
   app.get<{ Params: { id: string } }>('/api/sentinel/requests/:id/links', async (req, reply) => {
@@ -231,6 +286,10 @@ export function registerSentinelApi(
     Params: { id: string };
     Body: { linkType?: string; externalId?: string; url?: string };
   }>('/api/sentinel/requests/:id/links', async (req, reply) => {
+    const ctx = getActorContext(req.headers);
+    if (!hasRole(ctx, 'contributor', 'triager', 'admin')) {
+      return reply.status(403).send({ error: 'insufficient role for linking artifacts' });
+    }
     const request = requestStore.getRequest(req.params.id);
     if (!request) return reply.status(404).send({ error: 'request not found' });
     if (!isOneOf(SENTINEL_LINK_TYPES, req.body.linkType)) {
@@ -238,6 +297,20 @@ export function registerSentinelApi(
     }
     if (!req.body.externalId?.trim()) return reply.status(400).send({ error: 'externalId is required' });
     return requestStore.addLink(req.params.id, req.body.linkType, req.body.externalId, req.body.url);
+  });
+
+  app.get<{
+    Querystring: { requestId?: string; format?: string };
+  }>('/api/sentinel/audit', async (req, reply) => {
+    const ctx = getActorContext(req.headers);
+    if (!hasRole(ctx, 'triager', 'admin'))
+      return reply.status(403).send({ error: 'insufficient role for audit access' });
+    if (req.query.format === 'csv') {
+      const csv = requestStore.exportAuditCsv(req.query.requestId);
+      reply.header('Content-Type', 'text/csv; charset=utf-8');
+      return csv;
+    }
+    return requestStore.listAuditEntries(req.query.requestId);
   });
 
   // Cluster overview

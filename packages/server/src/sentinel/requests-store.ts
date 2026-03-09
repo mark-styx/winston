@@ -57,6 +57,16 @@ export interface SentinelRequestLink {
   createdAt: string;
 }
 
+export interface SentinelRequestAuditEntry {
+  id: string;
+  requestId: string;
+  projectId: string;
+  actor: string;
+  action: string;
+  details: Record<string, unknown>;
+  createdAt: string;
+}
+
 export type SentinelRequestRealtimeEventType =
   | 'request.created'
   | 'request.updated'
@@ -127,6 +137,7 @@ export class SentinelRequestStore {
   private readonly events = new Map<string, SentinelRequestEvent[]>();
   private readonly comments = new Map<string, SentinelRequestComment[]>();
   private readonly links = new Map<string, SentinelRequestLink[]>();
+  private readonly auditEntries: SentinelRequestAuditEntry[] = [];
   private readonly listeners = new Set<SentinelRequestRealtimeListener>();
 
   constructor(defaultProjectPath: string) {
@@ -199,6 +210,13 @@ export class SentinelRequestStore {
         priority: request.priority,
       },
     });
+    this.appendAudit({
+      requestId: request.id,
+      projectId: request.projectId,
+      actor: request.reporter,
+      action: 'request.created',
+      details: { type: request.type, title: request.title, priority: request.priority },
+    });
     this.emit({
       type: 'request.created',
       requestId: request.id,
@@ -268,6 +286,13 @@ export class SentinelRequestStore {
         payload.reopenReason = input.reopenReason.trim();
       }
     }
+    this.appendAudit({
+      requestId: id,
+      projectId: updated.projectId,
+      actor,
+      action: eventType,
+      details: payload,
+    });
     this.emit({
       type: eventType,
       requestId: id,
@@ -307,6 +332,13 @@ export class SentinelRequestStore {
     if (request) {
       const updated = { ...request, updatedAt: nowIso() };
       this.requests.set(requestId, updated);
+      this.appendAudit({
+        requestId,
+        projectId: updated.projectId,
+        actor: created.author,
+        action: 'request.comment_added',
+        details: { commentId: created.id, body: created.body },
+      });
       this.emit({
         type: 'request.comment_added',
         requestId,
@@ -343,6 +375,13 @@ export class SentinelRequestStore {
     if (request) {
       const updated = { ...request, updatedAt: nowIso() };
       this.requests.set(requestId, updated);
+      this.appendAudit({
+        requestId,
+        projectId: updated.projectId,
+        actor: 'system',
+        action: 'request.linked',
+        details: { linkType: created.linkType, externalId: created.externalId, url: created.url },
+      });
       this.emit({
         type: 'request.linked',
         requestId,
@@ -369,6 +408,40 @@ export class SentinelRequestStore {
     };
     const existing = this.events.get(requestId) ?? [];
     this.events.set(requestId, [...existing, created]);
+    return created;
+  }
+
+  listAuditEntries(requestId?: string): SentinelRequestAuditEntry[] {
+    const filtered = requestId
+      ? this.auditEntries.filter((entry) => entry.requestId === requestId)
+      : this.auditEntries.slice();
+    return filtered.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+
+  exportAuditCsv(requestId?: string): string {
+    const entries = this.listAuditEntries(requestId);
+    const header = ['id', 'requestId', 'projectId', 'actor', 'action', 'createdAt', 'details'];
+    const rows = entries.map((entry) => [
+      entry.id,
+      entry.requestId,
+      entry.projectId,
+      entry.actor,
+      entry.action,
+      entry.createdAt,
+      JSON.stringify(entry.details),
+    ]);
+    return [header, ...rows]
+      .map((row) => row.map((value) => `"${String(value).replaceAll('"', '""')}"`).join(','))
+      .join('\n');
+  }
+
+  private appendAudit(entry: Omit<SentinelRequestAuditEntry, 'id' | 'createdAt'>): SentinelRequestAuditEntry {
+    const created: SentinelRequestAuditEntry = {
+      id: randomUUID(),
+      createdAt: nowIso(),
+      ...entry,
+    };
+    this.auditEntries.push(created);
     return created;
   }
 

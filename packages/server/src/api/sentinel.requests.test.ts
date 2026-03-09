@@ -254,4 +254,85 @@ describe('Sentinel request tracking API', () => {
     const reopenedEvent = events.find((event) => event.payload?.reopenReason);
     expect(reopenedEvent?.payload?.reopenReason).toBe('Reporter says issue still reproduces');
   });
+
+  it('enforces role permissions for mutating endpoints', async () => {
+    const projectsRes = await app.inject({ method: 'GET', url: '/api/sentinel/projects' });
+    const projects = projectsRes.json() as Array<{ id: string }>;
+    const projectId = projects[0]!.id;
+
+    const viewerCreate = await app.inject({
+      method: 'POST',
+      url: '/api/sentinel/requests',
+      headers: { 'x-sentinel-role': 'viewer', 'x-sentinel-actor': 'viewer-1' },
+      payload: { projectId, type: 'feature', title: 'Viewer should fail' },
+    });
+    expect(viewerCreate.statusCode).toBe(403);
+
+    const contributorCreate = await app.inject({
+      method: 'POST',
+      url: '/api/sentinel/requests',
+      headers: { 'x-sentinel-role': 'contributor', 'x-sentinel-actor': 'contrib-1' },
+      payload: { projectId, type: 'feature', title: 'Contributor should succeed' },
+    });
+    expect(contributorCreate.statusCode).toBe(200);
+    const created = contributorCreate.json() as { id: string };
+
+    const contributorClose = await app.inject({
+      method: 'POST',
+      url: `/api/sentinel/requests/${created.id}/transition`,
+      headers: { 'x-sentinel-role': 'contributor', 'x-sentinel-actor': 'contrib-1' },
+      payload: { toStatus: 'done' },
+    });
+    expect(contributorClose.statusCode).toBe(403);
+  });
+
+  it('exports audit log as json and csv for triager/admin roles', async () => {
+    const projectsRes = await app.inject({ method: 'GET', url: '/api/sentinel/projects' });
+    const projects = projectsRes.json() as Array<{ id: string }>;
+    const projectId = projects[0]!.id;
+
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/sentinel/requests',
+      headers: { 'x-sentinel-role': 'contributor', 'x-sentinel-actor': 'reporter-1' },
+      payload: { projectId, type: 'feedback', title: 'Audit export request' },
+    });
+    expect(createRes.statusCode).toBe(200);
+    const created = createRes.json() as { id: string };
+
+    const commentRes = await app.inject({
+      method: 'POST',
+      url: `/api/sentinel/requests/${created.id}/comments`,
+      headers: { 'x-sentinel-role': 'contributor', 'x-sentinel-actor': 'reporter-1' },
+      payload: { body: 'Need this fixed soon' },
+    });
+    expect(commentRes.statusCode).toBe(200);
+
+    const viewerAudit = await app.inject({
+      method: 'GET',
+      url: `/api/sentinel/audit?requestId=${created.id}`,
+      headers: { 'x-sentinel-role': 'viewer' },
+    });
+    expect(viewerAudit.statusCode).toBe(403);
+
+    const triagerAudit = await app.inject({
+      method: 'GET',
+      url: `/api/sentinel/audit?requestId=${created.id}`,
+      headers: { 'x-sentinel-role': 'triager' },
+    });
+    expect(triagerAudit.statusCode).toBe(200);
+    const entries = triagerAudit.json() as Array<{ action: string }>;
+    expect(entries.some((entry) => entry.action === 'request.created')).toBe(true);
+    expect(entries.some((entry) => entry.action === 'request.comment_added')).toBe(true);
+
+    const csvRes = await app.inject({
+      method: 'GET',
+      url: `/api/sentinel/audit?requestId=${created.id}&format=csv`,
+      headers: { 'x-sentinel-role': 'admin' },
+    });
+    expect(csvRes.statusCode).toBe(200);
+    expect(csvRes.headers['content-type']).toContain('text/csv');
+    expect(csvRes.body).toContain('request.created');
+    expect(csvRes.body).toContain('request.comment_added');
+  });
 });

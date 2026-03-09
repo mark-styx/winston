@@ -295,7 +295,7 @@ Soak:
 - [x] Implement state transition UI + timeline + comments
 - [x] Integrate request links with sessions/proposals/campaigns
 - [x] Add notifications and reopen workflow
-- [ ] Implement role-based permissions and audit exports
+- [x] Implement role-based permissions and audit exports
 - [ ] Add full test matrix (unit/component/e2e/soak)
 
 ## Non-Goals (v1)

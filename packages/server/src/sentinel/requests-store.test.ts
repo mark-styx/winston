@@ -33,4 +33,25 @@ describe('SentinelRequestStore realtime events', () => {
       'request.linked',
     ]);
   });
+
+  it('records audit entries and exports csv', () => {
+    const store = new SentinelRequestStore('/tmp/winston');
+    const projectId = store.listProjects()[0]!.id;
+    const request = store.createRequest({
+      projectId,
+      type: 'feedback',
+      title: 'Audit this',
+      reporter: 'auditor-1',
+    });
+    store.addComment(request.id, 'Follow-up', 'auditor-2');
+
+    const auditEntries = store.listAuditEntries(request.id);
+    expect(auditEntries.length).toBeGreaterThanOrEqual(2);
+    expect(auditEntries.some((entry) => entry.action === 'request.created')).toBe(true);
+    expect(auditEntries.some((entry) => entry.action === 'request.comment_added')).toBe(true);
+
+    const csv = store.exportAuditCsv(request.id);
+    expect(csv).toContain('request.created');
+    expect(csv).toContain('request.comment_added');
+  });
 });
