@@ -36,6 +36,23 @@ function getQueryToken(req: { headers: Record<string, string | string[] | undefi
   }
 }
 
+function getRefererToken(req: { headers: Record<string, string | string[] | undefined> }): string {
+  const refererHeader = req.headers.referer;
+  const hostHeader = req.headers.host;
+  const referer = Array.isArray(refererHeader) ? refererHeader[0] : refererHeader;
+  const host = (Array.isArray(hostHeader) ? hostHeader[0] : hostHeader) || '';
+  if (!referer || !host) return '';
+
+  try {
+    const refererUrl = new URL(referer);
+    // Only trust same-origin referers to avoid token leakage from arbitrary origins.
+    if (refererUrl.host !== host) return '';
+    return (refererUrl.searchParams.get('token') || '').trim();
+  } catch {
+    return '';
+  }
+}
+
 function getCookieToken(req: { headers: Record<string, string | string[] | undefined> }): string {
   const cookieHeader = req.headers.cookie;
   const raw = Array.isArray(cookieHeader) ? cookieHeader[0] : cookieHeader;
@@ -83,7 +100,8 @@ export async function createServer(config: WinstonConfig) {
     }
 
     const queryToken = getQueryToken(req);
-    if (queryToken === token) {
+    const refererToken = getRefererToken(req);
+    if (queryToken === token || refererToken === token) {
       // Bootstrap browser auth for static assets and subsequent API calls.
       reply.header('Set-Cookie', `${AUTH_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax`);
       return;

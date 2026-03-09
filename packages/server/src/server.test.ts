@@ -74,3 +74,36 @@ describe('Fastify global error handler', () => {
     expect(response.json()).toEqual({ status: 'ok' });
   });
 });
+
+describe('Auth bootstrap fallback', () => {
+  it('authorizes same-origin asset requests when referer carries token', async () => {
+    const configWithToken = {
+      ...testConfig,
+      server: {
+        ...testConfig.server,
+        authToken: 'test-token',
+      },
+    } as WinstonConfig & { server: WinstonConfig['server'] & { authToken: string } };
+
+    const server = await createServer(configWithToken as unknown as WinstonConfig);
+    const app = server.app;
+    await app.ready();
+
+    const res = await app.inject({
+      method: 'GET',
+      url: '/assets/index.js',
+      headers: {
+        host: '192.168.1.147:3000',
+        referer: 'http://192.168.1.147:3000/?token=test-token',
+      },
+    });
+
+    expect(res.statusCode).not.toBe(401);
+    const setCookie = res.headers['set-cookie'];
+    expect(setCookie).toBeDefined();
+    const values = Array.isArray(setCookie) ? setCookie.join(';') : String(setCookie);
+    expect(values).toContain('winston_auth=');
+
+    await app.close();
+  });
+});
