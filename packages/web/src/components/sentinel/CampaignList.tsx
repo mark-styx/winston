@@ -1,10 +1,20 @@
-import { useState, useCallback } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import type { CampaignInfo } from './types';
 import CampaignDetail from './CampaignDetail';
+import {
+  buildCampaignView,
+  formatRelativeTime,
+  getCampaignBudgetBurn,
+  getCampaignHealth,
+  getCampaignTotal,
+  type CampaignSavedView,
+  type CampaignSort,
+} from './campaigns';
 
 interface CampaignListProps {
   campaigns: CampaignInfo[];
   onNewCampaign: () => void;
+  initialSavedView?: CampaignSavedView;
 }
 
 const statusColors: Record<string, string> = {
@@ -15,6 +25,473 @@ const statusColors: Record<string, string> = {
   completed: '#22c55e',
   failed: '#ef4444',
 };
+
+const healthColors: Record<
+  'critical' | 'warning' | 'info' | 'success' | 'muted',
+  { background: string; border: string; color: string }
+> = {
+  critical: {
+    background: 'rgba(127, 29, 29, 0.28)',
+    border: 'rgba(248, 113, 113, 0.4)',
+    color: '#fca5a5',
+  },
+  warning: {
+    background: 'rgba(120, 53, 15, 0.26)',
+    border: 'rgba(245, 158, 11, 0.42)',
+    color: '#fbbf24',
+  },
+  info: {
+    background: 'rgba(30, 64, 175, 0.22)',
+    border: 'rgba(96, 165, 250, 0.36)',
+    color: '#93c5fd',
+  },
+  success: {
+    background: 'rgba(20, 83, 45, 0.25)',
+    border: 'rgba(74, 222, 128, 0.36)',
+    color: '#86efac',
+  },
+  muted: {
+    background: 'rgba(64, 64, 64, 0.3)',
+    border: 'rgba(140, 140, 140, 0.28)',
+    color: '#a3a3a3',
+  },
+};
+
+function getHealthPalette(tone: 'critical' | 'warning' | 'info' | 'success' | 'muted') {
+  return healthColors[tone];
+}
+
+export default function CampaignList({ campaigns, onNewCampaign, initialSavedView = 'all' }: CampaignListProps) {
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [section, setSection] = useState<'active' | 'history'>(
+    initialSavedView === 'completed_recently' ? 'history' : 'active',
+  );
+  const [savedView, setSavedView] = useState<CampaignSavedView>(initialSavedView);
+  const [query, setQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [modeFilter, setModeFilter] = useState('all');
+  const [sort, setSort] = useState<CampaignSort>('attention');
+
+  useEffect(() => {
+    setSavedView(initialSavedView);
+    setSection(initialSavedView === 'completed_recently' ? 'history' : 'active');
+    setStatusFilter('all');
+    setModeFilter('all');
+    setQuery('');
+    setSort(initialSavedView === 'completed_recently' ? 'updated' : 'attention');
+  }, [initialSavedView]);
+
+  const handleAction = useCallback(async (id: string, action: 'pause' | 'resume' | 'stop') => {
+    setActionLoading(`${id}-${action}`);
+    try {
+      await fetch(`/api/sentinel/campaigns/${id}/${action}`, { method: 'POST' });
+    } catch {
+      // Real-time update will reflect state
+    } finally {
+      setActionLoading(null);
+    }
+  }, []);
+
+  const visibleCampaigns = buildCampaignView(campaigns, {
+    query,
+    status: statusFilter,
+    mode: modeFilter,
+    sort,
+    savedView,
+    section,
+  });
+
+  const activeCount = campaigns.filter(
+    (c) => c.status === 'running' || c.status === 'planning' || c.status === 'pending' || c.status === 'paused',
+  ).length;
+  const historyCount = campaigns.filter((c) => c.status === 'completed' || c.status === 'failed').length;
+  const activeNeedsAttention = campaigns.filter((c) => {
+    const health = getCampaignHealth(c);
+    return section === 'active' && health.priority <= 4;
+  }).length;
+  const modeOptions = Array.from(new Set(campaigns.map((c) => c.mode))).sort();
+  const statusOptions = Array.from(
+    new Set(
+      campaigns
+        .filter((c) => (section === 'active' ? c.status !== 'completed' && c.status !== 'failed' : true))
+        .map((c) => c.status),
+    ),
+  ).sort();
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div
+        style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}
+      >
+        <div>
+          <h3 style={{ margin: 0, fontSize: 14, color: '#ccc' }}>Campaigns</h3>
+          <div style={{ marginTop: 4, fontSize: 11, color: '#777' }}>
+            {section === 'active'
+              ? `${activeCount} active, ${activeNeedsAttention} needing attention`
+              : `${historyCount} completed or failed campaigns`}
+          </div>
+        </div>
+        <button
+          onClick={onNewCampaign}
+          style={{
+            padding: '6px 14px',
+            background: '#8b5cf6',
+            border: 'none',
+            color: '#fff',
+            borderRadius: 4,
+            cursor: 'pointer',
+            fontSize: 12,
+          }}
+        >
+          New Campaign
+        </button>
+      </div>
+
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <SectionButton active={section === 'active'} onClick={() => setSection('active')}>
+          Active ({activeCount})
+        </SectionButton>
+        <SectionButton active={section === 'history'} onClick={() => setSection('history')}>
+          History ({historyCount})
+        </SectionButton>
+      </div>
+
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <SavedViewButton
+          active={savedView === 'needs_attention'}
+          onClick={() => {
+            setSection('active');
+            setSavedView('needs_attention');
+            setSort('attention');
+          }}
+        >
+          Needs attention
+        </SavedViewButton>
+        <SavedViewButton
+          active={savedView === 'running_healthy'}
+          onClick={() => {
+            setSection('active');
+            setSavedView('running_healthy');
+            setSort('updated');
+          }}
+        >
+          Running healthy
+        </SavedViewButton>
+        <SavedViewButton
+          active={savedView === 'paused'}
+          onClick={() => {
+            setSection('active');
+            setSavedView('paused');
+            setSort('updated');
+          }}
+        >
+          Paused
+        </SavedViewButton>
+        <SavedViewButton
+          active={savedView === 'completed_recently'}
+          onClick={() => {
+            setSection('history');
+            setSavedView('completed_recently');
+            setSort('updated');
+          }}
+        >
+          Completed recently
+        </SavedViewButton>
+        <SavedViewButton
+          active={savedView === 'all'}
+          onClick={() => {
+            setSavedView('all');
+            setSort(section === 'active' ? 'attention' : 'updated');
+          }}
+        >
+          All
+        </SavedViewButton>
+      </div>
+
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'minmax(220px, 1.6fr) repeat(3, minmax(150px, 1fr))',
+          gap: 10,
+        }}
+      >
+        <input
+          aria-label="Search campaigns"
+          placeholder="Search campaigns"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          style={inputStyle}
+        />
+        <select
+          aria-label="Filter campaigns by status"
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          style={inputStyle}
+        >
+          <option value="all">All statuses</option>
+          {statusOptions.map((status) => (
+            <option key={status} value={status}>
+              {status}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="Filter campaigns by mode"
+          value={modeFilter}
+          onChange={(e) => setModeFilter(e.target.value)}
+          style={inputStyle}
+        >
+          <option value="all">All modes</option>
+          {modeOptions.map((mode) => (
+            <option key={mode} value={mode}>
+              {mode}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="Sort campaigns"
+          value={sort}
+          onChange={(e) => setSort(e.target.value as CampaignSort)}
+          style={inputStyle}
+        >
+          <option value="attention">Attention first</option>
+          <option value="updated">Recently updated</option>
+          <option value="cost">Highest cost</option>
+          <option value="budget_burn">Budget burn</option>
+        </select>
+      </div>
+
+      {visibleCampaigns.length > 0 ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {visibleCampaigns.map((campaign) => (
+            <CampaignCard
+              key={campaign.id}
+              campaign={campaign}
+              expanded={expandedId === campaign.id}
+              onToggle={() => setExpandedId(expandedId === campaign.id ? null : campaign.id)}
+              onAction={handleAction}
+              actionLoading={actionLoading}
+            />
+          ))}
+        </div>
+      ) : (
+        <div
+          style={{
+            color: '#666',
+            fontSize: 13,
+            textAlign: 'center',
+            padding: 40,
+            border: '1px dashed #333',
+            borderRadius: 8,
+          }}
+        >
+          <div style={{ marginBottom: 8 }}>
+            {campaigns.length === 0 ? 'No campaigns yet' : 'No campaigns match the current filters'}
+          </div>
+          <div style={{ color: '#555', marginBottom: campaigns.length === 0 ? 12 : 0 }}>
+            {campaigns.length === 0
+              ? 'Create a campaign to start tracking active work here.'
+              : 'Try clearing a filter or switching the saved view.'}
+          </div>
+          {campaigns.length === 0 && (
+            <button
+              onClick={onNewCampaign}
+              style={{
+                padding: '8px 20px',
+                background: '#8b5cf6',
+                border: 'none',
+                color: '#fff',
+                borderRadius: 4,
+                cursor: 'pointer',
+                fontSize: 13,
+              }}
+            >
+              Create Your First Campaign
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SectionButton({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      style={{
+        padding: '7px 12px',
+        borderRadius: 999,
+        border: `1px solid ${active ? '#555' : '#333'}`,
+        background: active ? '#2b2b2b' : 'transparent',
+        color: active ? '#f5f5f5' : '#9a9a9a',
+        cursor: 'pointer',
+        fontSize: 12,
+      }}
+    >
+      {children}
+    </button>
+  );
+}
+
+function SavedViewButton({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      style={{
+        padding: '5px 10px',
+        borderRadius: 999,
+        border: `1px solid ${active ? '#4c1d95' : '#333'}`,
+        background: active ? 'rgba(139, 92, 246, 0.2)' : 'transparent',
+        color: active ? '#ddd6fe' : '#888',
+        cursor: 'pointer',
+        fontSize: 11,
+      }}
+    >
+      {children}
+    </button>
+  );
+}
+
+interface CampaignCardProps {
+  campaign: CampaignInfo;
+  expanded: boolean;
+  onToggle: () => void;
+  onAction: (id: string, action: 'pause' | 'resume' | 'stop') => void;
+  actionLoading: string | null;
+}
+
+function CampaignCard({ campaign: c, expanded, onToggle, onAction, actionLoading }: CampaignCardProps) {
+  const total = getCampaignTotal(c);
+  const health = getCampaignHealth(c);
+  const burn = getCampaignBudgetBurn(c);
+  const healthStyle = getHealthPalette(health.tone);
+
+  return (
+    <div
+      style={{
+        background: '#1e1e1e',
+        border: `1px solid ${healthStyle.border}`,
+        borderRadius: 8,
+        overflow: 'hidden',
+        boxShadow: health.tone === 'critical' ? '0 0 0 1px rgba(248, 113, 113, 0.08)' : 'none',
+      }}
+    >
+      <div
+        onClick={onToggle}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') onToggle();
+        }}
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 12,
+          padding: '12px 14px',
+          cursor: 'pointer',
+        }}
+      >
+        <span
+          aria-hidden="true"
+          style={{
+            fontSize: 10,
+            color: '#666',
+            transition: 'transform 0.2s',
+            transform: expanded ? 'rotate(90deg)' : 'none',
+          }}
+        >
+          &#9654;
+        </span>
+
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span style={{ fontWeight: 600, fontSize: 13 }}>{c.name}</span>
+            <ModeBadge mode={c.mode} />
+            <HealthBadge label={health.label} tone={health.tone} />
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 6, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 11, color: '#888' }}>
+              {c.completedCount}/{total || '?'} done
+            </span>
+            <span style={{ fontSize: 11, color: c.failedCount > 0 ? '#fca5a5' : '#6b7280' }}>
+              {c.failedCount} failed
+            </span>
+            <span style={{ fontSize: 11, color: '#666' }}>Updated {formatRelativeTime(c.updatedAt)}</span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 8 }}>
+            <ProgressBar completed={c.completedCount} failed={c.failedCount} total={total || 1} />
+            {burn !== null && (
+              <span style={{ fontSize: 11, color: burn >= 0.85 ? '#fbbf24' : '#888', whiteSpace: 'nowrap' }}>
+                {(burn * 100).toFixed(0)}% budget
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+          <StatusBadge status={c.status} />
+          <span style={{ fontFamily: 'monospace', fontSize: 12, color: '#aaa', minWidth: 72, textAlign: 'right' }}>
+            ${c.totalCost.toFixed(2)}
+            {c.budget > 0 && <span style={{ color: '#666' }}>/${c.budget.toFixed(0)}</span>}
+          </span>
+          <div style={{ display: 'flex', gap: 4 }} onClick={(e) => e.stopPropagation()}>
+            {c.status === 'running' && (
+              <button
+                onClick={() => onAction(c.id, 'pause')}
+                disabled={actionLoading === `${c.id}-pause`}
+                style={actionBtnStyle('#f59e0b')}
+              >
+                {actionLoading === `${c.id}-pause` ? '...' : 'Pause'}
+              </button>
+            )}
+            {c.status === 'paused' && (
+              <button
+                onClick={() => onAction(c.id, 'resume')}
+                disabled={actionLoading === `${c.id}-resume`}
+                style={actionBtnStyle('#3b82f6')}
+              >
+                {actionLoading === `${c.id}-resume` ? '...' : 'Resume'}
+              </button>
+            )}
+            {(c.status === 'running' || c.status === 'paused') && (
+              <button
+                onClick={() => onAction(c.id, 'stop')}
+                disabled={actionLoading === `${c.id}-stop`}
+                style={actionBtnStyle('#ef4444')}
+              >
+                {actionLoading === `${c.id}-stop` ? '...' : 'Stop'}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {expanded && (
+        <div style={{ borderTop: '1px solid #2a2a2a' }}>
+          <CampaignDetail campaignId={c.id} campaign={c} />
+        </div>
+      )}
+    </div>
+  );
+}
 
 function StatusBadge({ status }: { status: string }) {
   return (
@@ -34,6 +511,27 @@ function StatusBadge({ status }: { status: string }) {
   );
 }
 
+function HealthBadge({ label, tone }: { label: string; tone: 'critical' | 'warning' | 'info' | 'success' | 'muted' }) {
+  const palette = getHealthPalette(tone);
+  return (
+    <span
+      style={{
+        padding: '2px 8px',
+        borderRadius: 999,
+        fontSize: 10,
+        fontWeight: 700,
+        letterSpacing: 0.2,
+        textTransform: 'uppercase',
+        background: palette.background,
+        color: palette.color,
+        border: `1px solid ${palette.border}`,
+      }}
+    >
+      {label}
+    </span>
+  );
+}
+
 function ModeBadge({ mode }: { mode: string }) {
   const colors: Record<string, string> = {
     legacy: '#888',
@@ -49,222 +547,11 @@ function ProgressBar({ completed, failed, total }: { completed: number; failed: 
   const failedPct = (failed / total) * 100;
 
   return (
-    <div style={{ height: 4, background: '#2a2a2a', borderRadius: 2, overflow: 'hidden', flex: 1, minWidth: 60 }}>
+    <div style={{ height: 5, background: '#2a2a2a', borderRadius: 999, overflow: 'hidden', flex: 1, minWidth: 100 }}>
       <div style={{ display: 'flex', height: '100%' }}>
         <div style={{ width: `${completedPct}%`, background: '#22c55e', transition: 'width 0.3s ease' }} />
         <div style={{ width: `${failedPct}%`, background: '#ef4444', transition: 'width 0.3s ease' }} />
       </div>
-    </div>
-  );
-}
-
-export default function CampaignList({ campaigns, onNewCampaign }: CampaignListProps) {
-  const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [actionLoading, setActionLoading] = useState<string | null>(null);
-
-  const handleAction = useCallback(async (id: string, action: 'pause' | 'resume' | 'stop') => {
-    setActionLoading(`${id}-${action}`);
-    try {
-      await fetch(`/api/sentinel/campaigns/${id}/${action}`, { method: 'POST' });
-    } catch {
-      // Real-time update will reflect state
-    } finally {
-      setActionLoading(null);
-    }
-  }, []);
-
-  const activeCampaigns = campaigns.filter(
-    (c) => c.status === 'running' || c.status === 'planning' || c.status === 'pending' || c.status === 'paused',
-  );
-  const historyCampaigns = campaigns.filter((c) => c.status === 'completed' || c.status === 'failed');
-
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <h3 style={{ margin: 0, fontSize: 14, color: '#ccc' }}>Campaigns</h3>
-        <button
-          onClick={onNewCampaign}
-          style={{
-            padding: '6px 14px',
-            background: '#8b5cf6',
-            border: 'none',
-            color: '#fff',
-            borderRadius: 4,
-            cursor: 'pointer',
-            fontSize: 12,
-          }}
-        >
-          New Campaign
-        </button>
-      </div>
-
-      {/* Active campaigns */}
-      {activeCampaigns.length > 0 && (
-        <section>
-          <div style={{ fontSize: 11, color: '#888', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 1 }}>
-            Active
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {activeCampaigns.map((c) => (
-              <CampaignCard
-                key={c.id}
-                campaign={c}
-                expanded={expandedId === c.id}
-                onToggle={() => setExpandedId(expandedId === c.id ? null : c.id)}
-                onAction={handleAction}
-                actionLoading={actionLoading}
-              />
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* History */}
-      {historyCampaigns.length > 0 && (
-        <section>
-          <div style={{ fontSize: 11, color: '#888', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 1 }}>
-            History
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {historyCampaigns.map((c) => (
-              <CampaignCard
-                key={c.id}
-                campaign={c}
-                expanded={expandedId === c.id}
-                onToggle={() => setExpandedId(expandedId === c.id ? null : c.id)}
-                onAction={handleAction}
-                actionLoading={actionLoading}
-              />
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Empty state */}
-      {campaigns.length === 0 && (
-        <div style={{ color: '#666', fontSize: 13, textAlign: 'center', padding: 40 }}>
-          <div style={{ marginBottom: 12 }}>No campaigns yet</div>
-          <button
-            onClick={onNewCampaign}
-            style={{
-              padding: '8px 20px',
-              background: '#8b5cf6',
-              border: 'none',
-              color: '#fff',
-              borderRadius: 4,
-              cursor: 'pointer',
-              fontSize: 13,
-            }}
-          >
-            Create Your First Campaign
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-interface CampaignCardProps {
-  campaign: CampaignInfo;
-  expanded: boolean;
-  onToggle: () => void;
-  onAction: (id: string, action: 'pause' | 'resume' | 'stop') => void;
-  actionLoading: string | null;
-}
-
-function CampaignCard({ campaign: c, expanded, onToggle, onAction, actionLoading }: CampaignCardProps) {
-  const total = c.mode === 'iterative' ? c.completedCount + c.failedCount : c.totalFeatures;
-
-  return (
-    <div style={{ background: '#1e1e1e', border: '1px solid #333', borderRadius: 6, overflow: 'hidden' }}>
-      {/* Clickable header */}
-      <div
-        onClick={onToggle}
-        role="button"
-        tabIndex={0}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') onToggle();
-        }}
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 10,
-          padding: '10px 12px',
-          cursor: 'pointer',
-        }}
-      >
-        {/* Expand arrow */}
-        <span
-          style={{
-            fontSize: 10,
-            color: '#666',
-            transition: 'transform 0.2s',
-            transform: expanded ? 'rotate(90deg)' : 'none',
-          }}
-        >
-          &#9654;
-        </span>
-
-        {/* Info */}
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span style={{ fontWeight: 600, fontSize: 13 }}>{c.name}</span>
-            <ModeBadge mode={c.mode} />
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
-            <span style={{ fontSize: 11, color: '#888' }}>
-              {c.completedCount}/{total || '?'} done
-            </span>
-            <ProgressBar completed={c.completedCount} failed={c.failedCount} total={total || 1} />
-          </div>
-        </div>
-
-        {/* Status + cost */}
-        <StatusBadge status={c.status} />
-        <span style={{ fontFamily: 'monospace', fontSize: 12, color: '#aaa' }}>
-          ${c.totalCost.toFixed(2)}
-          {c.budget > 0 && <span style={{ color: '#666' }}>/${c.budget.toFixed(0)}</span>}
-        </span>
-
-        {/* Actions (stop propagation so clicking doesn't toggle expand) */}
-        <div style={{ display: 'flex', gap: 4 }} onClick={(e) => e.stopPropagation()}>
-          {c.status === 'running' && (
-            <button
-              onClick={() => onAction(c.id, 'pause')}
-              disabled={actionLoading === `${c.id}-pause`}
-              style={actionBtnStyle('#f59e0b')}
-            >
-              {actionLoading === `${c.id}-pause` ? '...' : 'Pause'}
-            </button>
-          )}
-          {c.status === 'paused' && (
-            <button
-              onClick={() => onAction(c.id, 'resume')}
-              disabled={actionLoading === `${c.id}-resume`}
-              style={actionBtnStyle('#3b82f6')}
-            >
-              {actionLoading === `${c.id}-resume` ? '...' : 'Resume'}
-            </button>
-          )}
-          {(c.status === 'running' || c.status === 'paused') && (
-            <button
-              onClick={() => onAction(c.id, 'stop')}
-              disabled={actionLoading === `${c.id}-stop`}
-              style={actionBtnStyle('#ef4444')}
-            >
-              {actionLoading === `${c.id}-stop` ? '...' : 'Stop'}
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Expanded detail */}
-      {expanded && (
-        <div style={{ borderTop: '1px solid #2a2a2a' }}>
-          <CampaignDetail campaignId={c.id} campaign={c} />
-        </div>
-      )}
     </div>
   );
 }
@@ -280,3 +567,13 @@ function actionBtnStyle(color: string): React.CSSProperties {
     fontSize: 11,
   };
 }
+
+const inputStyle: React.CSSProperties = {
+  width: '100%',
+  padding: '8px 10px',
+  background: '#111',
+  color: '#ddd',
+  border: '1px solid #333',
+  borderRadius: 6,
+  fontSize: 12,
+};

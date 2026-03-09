@@ -11,6 +11,8 @@ import CampaignList from './CampaignList';
 import CampaignWizard from './CampaignWizard';
 import ElectionStatus from './ElectionStatus';
 import RequestList from './RequestList';
+import ActiveCampaignStrip from './ActiveCampaignStrip';
+import type { CampaignSavedView } from './campaigns';
 
 function formatBytes(bytes: number): string {
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
@@ -39,6 +41,7 @@ export default function Dashboard() {
   } = useSentinel();
   const [showFeatureForm, setShowFeatureForm] = useState(false);
   const [showCampaignWizard, setShowCampaignWizard] = useState(false);
+  const [campaignSavedView, setCampaignSavedView] = useState<CampaignSavedView>('all');
   const [activeTab, setActiveTab] = useState<
     'overview' | 'jobs' | 'sessions' | 'proposals' | 'campaigns' | 'requests' | 'metrics'
   >('overview');
@@ -81,6 +84,11 @@ export default function Dashboard() {
     } catch {
       // Silently fail
     }
+  }, []);
+
+  const openCampaignsView = useCallback((view: CampaignSavedView) => {
+    setCampaignSavedView(view);
+    setActiveTab('campaigns');
   }, []);
 
   if (loading && !cluster) {
@@ -349,6 +357,8 @@ export default function Dashboard() {
               </section>
             )}
 
+            <ActiveCampaignStrip campaigns={campaigns} onOpenCampaigns={openCampaignsView} />
+
             {/* Bottom row: jobs + cost + election */}
             <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: 12 }}>
               <JobQueue jobs={jobs.slice(0, 10)} onCancel={(id) => void handleCancelJob(id)} />
@@ -372,7 +382,11 @@ export default function Dashboard() {
         )}
 
         {activeTab === 'campaigns' && (
-          <CampaignList campaigns={campaigns} onNewCampaign={() => setShowCampaignWizard(true)} />
+          <CampaignList
+            campaigns={campaigns}
+            onNewCampaign={() => setShowCampaignWizard(true)}
+            initialSavedView={campaignSavedView}
+          />
         )}
 
         {activeTab === 'requests' && <RequestList projects={projects} requests={requests} onRequestUpdated={refresh} />}
