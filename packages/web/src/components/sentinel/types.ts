@@ -260,6 +260,14 @@ export interface RequestEventInfo {
   createdAt: string;
 }
 
+export interface RequestCommentInfo {
+  id: string;
+  requestId: string;
+  author: string;
+  body: string;
+  createdAt: string;
+}
+
 export interface SentinelEvent {
   eventId: string;
   timestamp: string;

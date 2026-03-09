@@ -236,21 +236,25 @@ Realtime:
 ## Delivery Phases
 
 1. Phase A (Foundation)
+
 - schema + API for projects/requests/events
 - project picker + new request modal
 - list view with core filters
 
 2. Phase B (Lifecycle)
+
 - transition engine + audit timeline
 - comments + ownership + assignee filters
 - websocket live updates
 
 3. Phase C (Sentinel deep integration)
+
 - links to sessions/proposals/campaigns/PRs
 - auto timeline updates from Sentinel events
 - closure/reopen feedback loop
 
 4. Phase D (Hardening)
+
 - permissions model
 - performance pass for large request sets
 - export/reporting and reliability tests
@@ -288,7 +292,7 @@ Soak:
 - [ ] Extend sentinel websocket payloads for request events
 - [x] Build `New Request` modal with required project picker
 - [x] Add `Requests` tab with list view + core filters
-- [ ] Implement state transition UI + timeline + comments
+- [x] Implement state transition UI + timeline + comments
 - [ ] Integrate request links with sessions/proposals/campaigns
 - [ ] Add notifications and reopen workflow
 - [ ] Implement role-based permissions and audit exports

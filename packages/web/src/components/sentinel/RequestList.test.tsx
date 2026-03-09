@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { describe, it, expect } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import RequestList from './RequestList';
 import type { ProjectInfo, RequestInfo } from './types';
 
@@ -38,27 +38,60 @@ const requests: RequestInfo[] = [
   },
 ];
 
+beforeEach(() => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockImplementation((url: string) => {
+      if (url.includes('/events')) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve([
+              {
+                id: 'e1',
+                requestId: 'r1',
+                actor: 'user',
+                eventType: 'created',
+                payload: {},
+                createdAt: new Date().toISOString(),
+              },
+            ]),
+        });
+      }
+      if (url.includes('/comments')) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
+      }
+      return Promise.resolve({ ok: false, json: () => Promise.resolve({ error: 'not found' }) });
+    }),
+  );
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 describe('RequestList', () => {
-  it('renders request rows and filters by project', () => {
+  it('renders request rows and filters by project', async () => {
     const { container } = render(<RequestList projects={projects} requests={requests} />);
 
-    expect(screen.getByText('Improve terminal split UX')).toBeInTheDocument();
-    expect(screen.getByText('Clipboard paste fails')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByText('Improve terminal split UX').length).toBeGreaterThan(0));
+    expect(screen.getAllByText('Clipboard paste fails').length).toBeGreaterThan(0);
 
     const selects = container.querySelectorAll('select');
     fireEvent.change(selects[0]!, { target: { value: 'p1' } });
 
-    expect(screen.getByText('Improve terminal split UX')).toBeInTheDocument();
-    expect(screen.queryByText('Clipboard paste fails')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByText('Improve terminal split UX').length).toBeGreaterThan(0));
+    expect(screen.queryAllByText('Clipboard paste fails')).toHaveLength(0);
   });
 
-  it('filters by text query', () => {
+  it('filters by text query', async () => {
     const { container } = render(<RequestList projects={projects} requests={requests} />);
-    const input = container.querySelector('input[placeholder="Search title or description"]') as HTMLInputElement;
+    await waitFor(() => expect(screen.getAllByText('Clipboard paste fails').length).toBeGreaterThan(0));
 
+    const input = container.querySelector('input[placeholder="Search title or description"]') as HTMLInputElement;
     fireEvent.change(input, { target: { value: 'clipboard' } });
 
-    expect(screen.queryByText('Improve terminal split UX')).not.toBeInTheDocument();
-    expect(screen.getByText('Clipboard paste fails')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryAllByText('Improve terminal split UX')).toHaveLength(0));
+    expect(screen.getAllByText('Clipboard paste fails').length).toBeGreaterThan(0);
   });
 });

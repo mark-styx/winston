@@ -1,9 +1,18 @@
-import { useMemo, useState } from 'react';
-import type { ProjectInfo, RequestInfo, RequestPriority, RequestStatus, RequestType } from './types.js';
+import { useMemo, useState, useEffect, useCallback } from 'react';
+import type {
+  ProjectInfo,
+  RequestCommentInfo,
+  RequestEventInfo,
+  RequestInfo,
+  RequestPriority,
+  RequestStatus,
+  RequestType,
+} from './types.js';
 
 interface RequestListProps {
   projects: ProjectInfo[];
   requests: RequestInfo[];
+  onRequestUpdated?: () => void;
 }
 
 function badgeColor(status: RequestStatus): string {
@@ -38,12 +47,21 @@ function priorityColor(priority: RequestPriority): string {
   }
 }
 
-export default function RequestList({ projects, requests }: RequestListProps) {
+const STATUS_FLOW: RequestStatus[] = ['new', 'triaged', 'planned', 'in_progress', 'blocked', 'done', 'rejected'];
+
+export default function RequestList({ projects, requests, onRequestUpdated }: RequestListProps) {
   const [projectId, setProjectId] = useState('all');
   const [type, setType] = useState<'all' | RequestType>('all');
   const [status, setStatus] = useState<'all' | RequestStatus>('all');
   const [priority, setPriority] = useState<'all' | RequestPriority>('all');
   const [q, setQ] = useState('');
+
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [timeline, setTimeline] = useState<RequestEventInfo[]>([]);
+  const [comments, setComments] = useState<RequestCommentInfo[]>([]);
+  const [commentBody, setCommentBody] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const projectMap = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects]);
 
@@ -62,6 +80,90 @@ export default function RequestList({ projects, requests }: RequestListProps) {
     });
   }, [projectId, type, status, priority, q, requests]);
 
+  useEffect(() => {
+    if (!selectedId && filtered.length > 0) {
+      setSelectedId(filtered[0]?.id ?? null);
+      return;
+    }
+    if (selectedId && !filtered.some((request) => request.id === selectedId)) {
+      setSelectedId(filtered[0]?.id ?? null);
+    }
+  }, [filtered, selectedId]);
+
+  const selected = filtered.find((request) => request.id === selectedId) ?? null;
+
+  const refreshDetail = useCallback(async () => {
+    if (!selectedId) return;
+    setError(null);
+    try {
+      const [eventsRes, commentsRes] = await Promise.all([
+        fetch(`/api/sentinel/requests/${selectedId}/events`),
+        fetch(`/api/sentinel/requests/${selectedId}/comments`),
+      ]);
+      if (!eventsRes.ok || !commentsRes.ok) throw new Error('Failed to load request detail');
+      setTimeline((await eventsRes.json()) as RequestEventInfo[]);
+      setComments((await commentsRes.json()) as RequestCommentInfo[]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load request detail');
+      setTimeline([]);
+      setComments([]);
+    }
+  }, [selectedId]);
+
+  useEffect(() => {
+    void refreshDetail();
+  }, [refreshDetail]);
+
+  const handleTransition = useCallback(
+    async (toStatus: RequestStatus) => {
+      if (!selected) return;
+      setBusy(true);
+      setError(null);
+      try {
+        const res = await fetch(`/api/sentinel/requests/${selected.id}/transition`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ toStatus }),
+        });
+        if (!res.ok) {
+          const body = (await res.json()) as { error?: string };
+          throw new Error(body.error ?? `HTTP ${res.status}`);
+        }
+        onRequestUpdated?.();
+        await refreshDetail();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Transition failed');
+      } finally {
+        setBusy(false);
+      }
+    },
+    [onRequestUpdated, refreshDetail, selected],
+  );
+
+  const handleAddComment = useCallback(async () => {
+    if (!selected || !commentBody.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/sentinel/requests/${selected.id}/comments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ body: commentBody.trim() }),
+      });
+      if (!res.ok) {
+        const body = (await res.json()) as { error?: string };
+        throw new Error(body.error ?? `HTTP ${res.status}`);
+      }
+      setCommentBody('');
+      onRequestUpdated?.();
+      await refreshDetail();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to add comment');
+    } finally {
+      setBusy(false);
+    }
+  }, [commentBody, onRequestUpdated, refreshDetail, selected]);
+
   const inputStyle: React.CSSProperties = {
     width: '100%',
     padding: '7px 9px',
@@ -74,138 +176,257 @@ export default function RequestList({ projects, requests }: RequestListProps) {
   };
 
   return (
-    <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr 1fr 1fr 2fr', gap: 8 }}>
-        <select style={inputStyle} value={projectId} onChange={(e) => setProjectId(e.target.value)}>
-          <option value="all">All projects</option>
-          {projects.map((project) => (
-            <option key={project.id} value={project.id}>
-              {project.name}
-            </option>
-          ))}
-        </select>
-        <select style={inputStyle} value={type} onChange={(e) => setType(e.target.value as 'all' | RequestType)}>
-          <option value="all">All types</option>
-          <option value="feature">Feature</option>
-          <option value="feedback">Feedback</option>
-          <option value="bug">Bug</option>
-        </select>
-        <select style={inputStyle} value={status} onChange={(e) => setStatus(e.target.value as 'all' | RequestStatus)}>
-          <option value="all">All status</option>
-          <option value="new">New</option>
-          <option value="triaged">Triaged</option>
-          <option value="planned">Planned</option>
-          <option value="in_progress">In Progress</option>
-          <option value="blocked">Blocked</option>
-          <option value="done">Done</option>
-          <option value="rejected">Rejected</option>
-        </select>
-        <select
-          style={inputStyle}
-          value={priority}
-          onChange={(e) => setPriority(e.target.value as 'all' | RequestPriority)}
-        >
-          <option value="all">All priority</option>
-          <option value="critical">Critical</option>
-          <option value="high">High</option>
-          <option value="medium">Medium</option>
-          <option value="low">Low</option>
-        </select>
-        <input
-          style={inputStyle}
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          placeholder="Search title or description"
-        />
-      </div>
-
-      <div style={{ border: '1px solid #333', borderRadius: 8, overflow: 'hidden' }}>
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: '1.6fr 1fr 0.7fr 0.7fr 0.9fr 1fr',
-            gap: 8,
-            padding: '10px 12px',
-            background: '#1b1b1b',
-            borderBottom: '1px solid #333',
-            fontSize: 11,
-            color: '#999',
-            textTransform: 'uppercase',
-            letterSpacing: 0.4,
-          }}
-        >
-          <div>Title</div>
-          <div>Project</div>
-          <div>Type</div>
-          <div>Status</div>
-          <div>Priority</div>
-          <div>Updated</div>
+    <section style={{ display: 'grid', gridTemplateColumns: '1.6fr 1fr', gap: 14, height: '100%' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr 1fr 1fr 2fr', gap: 8 }}>
+          <select style={inputStyle} value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+            <option value="all">All projects</option>
+            {projects.map((project) => (
+              <option key={project.id} value={project.id}>
+                {project.name}
+              </option>
+            ))}
+          </select>
+          <select style={inputStyle} value={type} onChange={(e) => setType(e.target.value as 'all' | RequestType)}>
+            <option value="all">All types</option>
+            <option value="feature">Feature</option>
+            <option value="feedback">Feedback</option>
+            <option value="bug">Bug</option>
+          </select>
+          <select
+            style={inputStyle}
+            value={status}
+            onChange={(e) => setStatus(e.target.value as 'all' | RequestStatus)}
+          >
+            <option value="all">All status</option>
+            <option value="new">New</option>
+            <option value="triaged">Triaged</option>
+            <option value="planned">Planned</option>
+            <option value="in_progress">In Progress</option>
+            <option value="blocked">Blocked</option>
+            <option value="done">Done</option>
+            <option value="rejected">Rejected</option>
+          </select>
+          <select
+            style={inputStyle}
+            value={priority}
+            onChange={(e) => setPriority(e.target.value as 'all' | RequestPriority)}
+          >
+            <option value="all">All priority</option>
+            <option value="critical">Critical</option>
+            <option value="high">High</option>
+            <option value="medium">Medium</option>
+            <option value="low">Low</option>
+          </select>
+          <input
+            style={inputStyle}
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Search title or description"
+          />
         </div>
 
-        {filtered.length === 0 && (
-          <div style={{ padding: 16, color: '#888', fontSize: 13 }}>No requests match current filters.</div>
-        )}
-
-        {filtered.map((request) => (
+        <div style={{ border: '1px solid #333', borderRadius: 8, overflow: 'hidden' }}>
           <div
-            key={request.id}
             style={{
               display: 'grid',
               gridTemplateColumns: '1.6fr 1fr 0.7fr 0.7fr 0.9fr 1fr',
               gap: 8,
               padding: '10px 12px',
-              borderBottom: '1px solid #2a2a2a',
-              fontSize: 12,
-              alignItems: 'center',
+              background: '#1b1b1b',
+              borderBottom: '1px solid #333',
+              fontSize: 11,
+              color: '#999',
+              textTransform: 'uppercase',
+              letterSpacing: 0.4,
             }}
           >
-            <div style={{ minWidth: 0 }}>
-              <div
-                style={{
-                  color: '#f5f5f5',
-                  fontWeight: 600,
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                }}
-              >
-                {request.title}
-              </div>
-              <div
-                style={{
-                  color: '#888',
-                  fontSize: 11,
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                }}
-              >
-                {request.description || 'No description'}
-              </div>
-            </div>
-            <div style={{ color: '#c5c5c5' }}>{projectMap.get(request.projectId)?.name ?? 'Unknown project'}</div>
-            <div style={{ color: '#ddd', textTransform: 'capitalize' }}>{request.type}</div>
-            <div>
-              <span
-                style={{
-                  fontSize: 11,
-                  color: '#fff',
-                  background: badgeColor(request.status),
-                  padding: '2px 7px',
-                  borderRadius: 999,
-                  textTransform: 'capitalize',
-                }}
-              >
-                {request.status.replace('_', ' ')}
-              </span>
-            </div>
-            <div style={{ color: priorityColor(request.priority), fontWeight: 600, textTransform: 'capitalize' }}>
-              {request.priority}
-            </div>
-            <div style={{ color: '#999' }}>{new Date(request.updatedAt).toLocaleString()}</div>
+            <div>Title</div>
+            <div>Project</div>
+            <div>Type</div>
+            <div>Status</div>
+            <div>Priority</div>
+            <div>Updated</div>
           </div>
-        ))}
+
+          {filtered.length === 0 && (
+            <div style={{ padding: 16, color: '#888', fontSize: 13 }}>No requests match current filters.</div>
+          )}
+
+          {filtered.map((request) => (
+            <button
+              key={request.id}
+              type="button"
+              onClick={() => setSelectedId(request.id)}
+              style={{
+                width: '100%',
+                border: 'none',
+                borderBottom: '1px solid #2a2a2a',
+                background: selectedId === request.id ? '#232323' : 'transparent',
+                textAlign: 'left',
+                display: 'grid',
+                gridTemplateColumns: '1.6fr 1fr 0.7fr 0.7fr 0.9fr 1fr',
+                gap: 8,
+                padding: '10px 12px',
+                fontSize: 12,
+                alignItems: 'center',
+                color: '#e5e5e5',
+                cursor: 'pointer',
+              }}
+            >
+              <div style={{ minWidth: 0 }}>
+                <div
+                  style={{
+                    color: '#f5f5f5',
+                    fontWeight: 600,
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                  }}
+                >
+                  {request.title}
+                </div>
+                <div
+                  style={{
+                    color: '#888',
+                    fontSize: 11,
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                  }}
+                >
+                  {request.description || 'No description'}
+                </div>
+              </div>
+              <div style={{ color: '#c5c5c5' }}>{projectMap.get(request.projectId)?.name ?? 'Unknown project'}</div>
+              <div style={{ color: '#ddd', textTransform: 'capitalize' }}>{request.type}</div>
+              <div>
+                <span
+                  style={{
+                    fontSize: 11,
+                    color: '#fff',
+                    background: badgeColor(request.status),
+                    padding: '2px 7px',
+                    borderRadius: 999,
+                    textTransform: 'capitalize',
+                  }}
+                >
+                  {request.status.replace('_', ' ')}
+                </span>
+              </div>
+              <div style={{ color: priorityColor(request.priority), fontWeight: 600, textTransform: 'capitalize' }}>
+                {request.priority}
+              </div>
+              <div style={{ color: '#999' }}>{new Date(request.updatedAt).toLocaleString()}</div>
+            </button>
+          ))}
+        </div>
       </div>
+
+      <aside
+        style={{ border: '1px solid #333', borderRadius: 8, background: '#1a1a1a', padding: 12, overflow: 'auto' }}
+      >
+        {!selected && <div style={{ color: '#888', fontSize: 13 }}>Select a request to view details.</div>}
+
+        {selected && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div>
+              <h3 style={{ margin: 0, fontSize: 15 }}>{selected.title}</h3>
+              <div style={{ fontSize: 12, color: '#999', marginTop: 4 }}>
+                {projectMap.get(selected.projectId)?.name ?? 'Unknown project'} • {selected.type}
+              </div>
+            </div>
+
+            <p style={{ margin: 0, color: '#d4d4d4', fontSize: 13 }}>{selected.description || 'No description.'}</p>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              {STATUS_FLOW.map((nextStatus) => (
+                <button
+                  key={nextStatus}
+                  type="button"
+                  disabled={busy || selected.status === nextStatus}
+                  onClick={() => void handleTransition(nextStatus)}
+                  style={{
+                    padding: '6px 8px',
+                    borderRadius: 4,
+                    border: '1px solid #444',
+                    background: selected.status === nextStatus ? '#2d2d2d' : '#202020',
+                    color: selected.status === nextStatus ? '#fff' : '#bbb',
+                    cursor: busy || selected.status === nextStatus ? 'not-allowed' : 'pointer',
+                    fontSize: 11,
+                    textTransform: 'capitalize',
+                  }}
+                >
+                  {nextStatus.replace('_', ' ')}
+                </button>
+              ))}
+            </div>
+
+            {error && <div style={{ color: '#f87171', fontSize: 12 }}>{error}</div>}
+
+            <div>
+              <h4 style={{ margin: '0 0 6px', fontSize: 12, color: '#9ca3af', textTransform: 'uppercase' }}>
+                Timeline
+              </h4>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {timeline.length === 0 && <div style={{ color: '#777', fontSize: 12 }}>No timeline events yet.</div>}
+                {timeline.map((event) => (
+                  <div key={event.id} style={{ border: '1px solid #333', borderRadius: 6, padding: '7px 9px' }}>
+                    <div style={{ fontSize: 11, color: '#a3a3a3' }}>
+                      {event.eventType} • {event.actor} • {new Date(event.createdAt).toLocaleString()}
+                    </div>
+                    <pre style={{ margin: '4px 0 0', color: '#d1d5db', whiteSpace: 'pre-wrap', fontSize: 11 }}>
+                      {JSON.stringify(event.payload, null, 2)}
+                    </pre>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <h4 style={{ margin: '0 0 6px', fontSize: 12, color: '#9ca3af', textTransform: 'uppercase' }}>
+                Comments
+              </h4>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {comments.length === 0 && <div style={{ color: '#777', fontSize: 12 }}>No comments yet.</div>}
+                {comments.map((comment) => (
+                  <div key={comment.id} style={{ border: '1px solid #333', borderRadius: 6, padding: '7px 9px' }}>
+                    <div style={{ fontSize: 11, color: '#a3a3a3' }}>
+                      {comment.author} • {new Date(comment.createdAt).toLocaleString()}
+                    </div>
+                    <div style={{ fontSize: 12, color: '#ddd', marginTop: 4 }}>{comment.body}</div>
+                  </div>
+                ))}
+              </div>
+              <div style={{ marginTop: 8, display: 'flex', gap: 6 }}>
+                <input
+                  style={inputStyle}
+                  value={commentBody}
+                  onChange={(e) => setCommentBody(e.target.value)}
+                  placeholder="Add a comment"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleAddComment()}
+                  disabled={busy || !commentBody.trim()}
+                  style={{
+                    padding: '7px 10px',
+                    borderRadius: 4,
+                    border: '1px solid #444',
+                    background: '#2563eb',
+                    color: '#fff',
+                    fontSize: 12,
+                    cursor: busy || !commentBody.trim() ? 'not-allowed' : 'pointer',
+                    opacity: busy || !commentBody.trim() ? 0.5 : 1,
+                  }}
+                >
+                  Comment
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </aside>
     </section>
   );
 }

@@ -18,6 +18,16 @@ function isOneOf<T extends readonly string[]>(values: T, value: unknown): value 
   return typeof value === 'string' && values.includes(value);
 }
 
+const VALID_TRANSITIONS: Record<string, string[]> = {
+  new: ['triaged', 'planned', 'rejected'],
+  triaged: ['planned', 'in_progress', 'blocked', 'rejected'],
+  planned: ['in_progress', 'blocked', 'rejected'],
+  in_progress: ['blocked', 'done', 'rejected'],
+  blocked: ['in_progress', 'rejected'],
+  done: ['triaged'],
+  rejected: ['triaged'],
+};
+
 export function registerSentinelApi(app: FastifyInstance, config: WinstonConfig) {
   if (!config.sentinel.enabled) return;
 
@@ -159,6 +169,40 @@ export function registerSentinelApi(app: FastifyInstance, config: WinstonConfig)
     const request = requestStore.getRequest(req.params.id);
     if (!request) return reply.status(404).send({ error: 'request not found' });
     return requestStore.listEvents(req.params.id);
+  });
+
+  app.post<{
+    Params: { id: string };
+    Body: { toStatus?: string; actor?: string };
+  }>('/api/sentinel/requests/:id/transition', async (req, reply) => {
+    const request = requestStore.getRequest(req.params.id);
+    if (!request) return reply.status(404).send({ error: 'request not found' });
+    const toStatus = req.body.toStatus;
+    if (!isOneOf(SENTINEL_REQUEST_STATUSES, toStatus)) {
+      return reply.status(400).send({ error: `toStatus must be one of: ${SENTINEL_REQUEST_STATUSES.join(', ')}` });
+    }
+    const allowed = VALID_TRANSITIONS[request.status] ?? [];
+    if (!allowed.includes(toStatus)) {
+      return reply.status(400).send({ error: `invalid transition from ${request.status} to ${toStatus}` });
+    }
+    return requestStore.updateRequest(req.params.id, { status: toStatus }, req.body.actor);
+  });
+
+  app.get<{ Params: { id: string } }>('/api/sentinel/requests/:id/comments', async (req, reply) => {
+    const request = requestStore.getRequest(req.params.id);
+    if (!request) return reply.status(404).send({ error: 'request not found' });
+    return requestStore.listComments(req.params.id);
+  });
+
+  app.post<{
+    Params: { id: string };
+    Body: { body?: string; author?: string };
+  }>('/api/sentinel/requests/:id/comments', async (req, reply) => {
+    const request = requestStore.getRequest(req.params.id);
+    if (!request) return reply.status(404).send({ error: 'request not found' });
+    const body = req.body.body?.trim();
+    if (!body) return reply.status(400).send({ error: 'body is required' });
+    return requestStore.addComment(req.params.id, body, req.body.author);
   });
 
   // Cluster overview

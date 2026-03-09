@@ -38,6 +38,14 @@ export interface SentinelRequestEvent {
   createdAt: string;
 }
 
+export interface SentinelRequestComment {
+  id: string;
+  requestId: string;
+  author: string;
+  body: string;
+  createdAt: string;
+}
+
 export interface CreateProjectInput {
   name: string;
   path: string;
@@ -87,6 +95,7 @@ export class SentinelRequestStore {
   private readonly projects = new Map<string, SentinelProject>();
   private readonly requests = new Map<string, SentinelRequest>();
   private readonly events = new Map<string, SentinelRequestEvent[]>();
+  private readonly comments = new Map<string, SentinelRequestComment[]>();
 
   constructor(defaultProjectPath: string) {
     const path = normalizePath(defaultProjectPath);
@@ -205,6 +214,28 @@ export class SentinelRequestStore {
 
   listEvents(requestId: string): SentinelRequestEvent[] {
     return (this.events.get(requestId) ?? []).slice().sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+
+  listComments(requestId: string): SentinelRequestComment[] {
+    return (this.comments.get(requestId) ?? []).slice().sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+
+  addComment(requestId: string, body: string, author = 'local-user'): SentinelRequestComment {
+    const created: SentinelRequestComment = {
+      id: randomUUID(),
+      requestId,
+      author: author.trim() || 'local-user',
+      body: body.trim(),
+      createdAt: nowIso(),
+    };
+    const existing = this.comments.get(requestId) ?? [];
+    this.comments.set(requestId, [...existing, created]);
+    this.appendEvent(requestId, {
+      actor: created.author,
+      eventType: 'updated',
+      payload: { commentId: created.id, comment: created.body },
+    });
+    return created;
   }
 
   private appendEvent(

@@ -375,7 +375,7 @@ export default function Dashboard() {
           <CampaignList campaigns={campaigns} onNewCampaign={() => setShowCampaignWizard(true)} />
         )}
 
-        {activeTab === 'requests' && <RequestList projects={projects} requests={requests} />}
+        {activeTab === 'requests' && <RequestList projects={projects} requests={requests} onRequestUpdated={refresh} />}
 
         {activeTab === 'metrics' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>

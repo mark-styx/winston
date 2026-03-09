@@ -44,7 +44,7 @@ describe('Sentinel request tracking API', () => {
     expect(projects[0]!.path).toBe('/tmp/winston-project');
   });
 
-  it('creates a project and request, then updates and lists events', async () => {
+  it('creates a project and request, then updates and lists events/comments', async () => {
     const createProjectRes = await app.inject({
       method: 'POST',
       url: '/api/sentinel/projects',
@@ -96,13 +96,39 @@ describe('Sentinel request tracking API', () => {
     expect(updated.status).toBe('triaged');
     expect(updated.assignee).toBe('owner-1');
 
+    const transitionRes = await app.inject({
+      method: 'POST',
+      url: `/api/sentinel/requests/${request.id}/transition`,
+      payload: { toStatus: 'planned', actor: 'pm-user' },
+    });
+    expect(transitionRes.statusCode).toBe(200);
+    const transitioned = transitionRes.json() as { status: string };
+    expect(transitioned.status).toBe('planned');
+
+    const commentRes = await app.inject({
+      method: 'POST',
+      url: `/api/sentinel/requests/${request.id}/comments`,
+      payload: { body: 'Looks good. Scheduling this for next sprint.', author: 'pm-user' },
+    });
+    expect(commentRes.statusCode).toBe(200);
+
+    const commentsRes = await app.inject({
+      method: 'GET',
+      url: `/api/sentinel/requests/${request.id}/comments`,
+    });
+    expect(commentsRes.statusCode).toBe(200);
+    const comments = commentsRes.json() as Array<{ body: string; author: string }>;
+    expect(comments.length).toBe(1);
+    expect(comments[0]).toBeDefined();
+    expect(comments[0]!.author).toBe('pm-user');
+
     const eventsRes = await app.inject({
       method: 'GET',
       url: `/api/sentinel/requests/${request.id}/events`,
     });
     expect(eventsRes.statusCode).toBe(200);
     const events = eventsRes.json() as Array<{ eventType: string }>;
-    expect(events.length).toBe(2);
+    expect(events.length).toBe(4);
     expect(events[0]).toBeDefined();
     expect(events[1]).toBeDefined();
     expect(events[0]!.eventType).toBe('created');
@@ -119,5 +145,31 @@ describe('Sentinel request tracking API', () => {
       },
     });
     expect(res.statusCode).toBe(400);
+  });
+
+  it('rejects invalid status transition', async () => {
+    const projectsRes = await app.inject({ method: 'GET', url: '/api/sentinel/projects' });
+    const projects = projectsRes.json() as Array<{ id: string }>;
+    expect(projects[0]).toBeDefined();
+    const projectId = projects[0]!.id;
+
+    const createRequestRes = await app.inject({
+      method: 'POST',
+      url: '/api/sentinel/requests',
+      payload: {
+        projectId,
+        type: 'bug',
+        title: 'Regression sample',
+      },
+    });
+    expect(createRequestRes.statusCode).toBe(200);
+    const created = createRequestRes.json() as { id: string };
+
+    const transitionRes = await app.inject({
+      method: 'POST',
+      url: `/api/sentinel/requests/${created.id}/transition`,
+      payload: { toStatus: 'done' },
+    });
+    expect(transitionRes.statusCode).toBe(400);
   });
 });
