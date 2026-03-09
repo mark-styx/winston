@@ -154,4 +154,46 @@ test.describe('Quality critical flows', () => {
     await expect(page.locator('.terminal-tab')).toHaveCount(2, { timeout: 5000 });
     await expect(page.locator('.terminal-tab-name', { hasText: 'persist-check' })).toBeVisible();
   });
+
+  test('broadcast mode guardrails enable and disable safely', async ({ page }) => {
+    await page.goto('/');
+    await page.waitForSelector('.terminal-tab', { timeout: 8000 });
+
+    await page.click('.terminal-tab-add');
+    await expect(page.locator('.terminal-tab')).toHaveCount(2, { timeout: 5000 });
+
+    await page.locator('.terminal-layout-btn', { hasText: 'Broadcast' }).click();
+    await expect(page.locator('.terminal-broadcast-title')).toBeVisible();
+
+    await page
+      .locator('.terminal-broadcast-confirm input[type="checkbox"]')
+      .check({ force: true });
+    await page.locator('button', { hasText: 'Enable Broadcast' }).click();
+    await expect(page.locator('.terminal-broadcast-banner')).toBeVisible();
+    await expect(page.locator('.terminal-layout-btn', { hasText: 'Broadcast 2' })).toBeVisible();
+
+    await page.locator('.terminal-broadcast-stop').click();
+    await expect(page.locator('.terminal-broadcast-banner')).not.toBeVisible();
+    await expect(page.locator('.terminal-layout-btn', { hasText: 'Broadcast' })).toBeVisible();
+  });
+
+  test('command history modal opens from persisted history and filters results', async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem(
+        'winston-terminal-command-history',
+        JSON.stringify([
+          { command: 'echo history-rerun-check', count: 2, lastUsed: Date.now() },
+          { command: 'npm run test', count: 1, lastUsed: Date.now() - 1_000 },
+        ]),
+      );
+    });
+    await page.goto('/');
+    await page.waitForSelector('.terminal-toolbar-btn', { timeout: 8000 });
+
+    await page.locator('.terminal-toolbar-btn', { hasText: 'History' }).click();
+    await expect(page.locator('.cmd-history-modal')).toBeVisible();
+    await page.locator('.cmd-history-search').fill('npm');
+    await expect(page.locator('.cmd-history-item', { hasText: 'npm run test' })).toBeVisible();
+    await expect(page.locator('.cmd-history-item', { hasText: 'echo history-rerun-check' })).toHaveCount(0);
+  });
 });

@@ -142,12 +142,12 @@ Acceptance criteria:
 
 ## Workstream Tracking
 
-- [ ] P1 Host + Session UX Model
-- [ ] P2 Terminal Interaction Power
-- [ ] P3 Navigation + Keyboard-First Speed
-- [ ] P4 Editor ↔ Terminal Workflow
-- [ ] P5 Visual/UI Polish
-- [ ] P6 Reliability + UX-Critical Tests
+- [x] P1 Host + Session UX Model
+- [x] P2 Terminal Interaction Power
+- [x] P3 Navigation + Keyboard-First Speed
+- [x] P4 Editor ↔ Terminal Workflow
+- [x] P5 Visual/UI Polish
+- [x] P6 Reliability + UX-Critical Tests
 - [ ] P7 Security/Ops Hardening
 
 ## Iteration Progress (Checked Off As Implemented)
@@ -175,6 +175,7 @@ Acceptance criteria:
 - [x] P6: Expanded Playwright quality matrix for terminal clipboard flow, keyboard shortcut flows, and tab lifecycle persistence
 - [x] P6: Added session-switcher Escape-close coverage (component + E2E) and fixed missing Escape handler regression
 - [x] P6: Added opt-in Playwright soak suite for websocket offline/online resilience and terminal tab churn (`npm run test:e2e:soak`)
+- [x] P6: Added deterministic command-history quality E2E coverage (persisted history modal/filter path)
 
 ## Validation Gate Per Phase
 
