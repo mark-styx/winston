@@ -16,9 +16,11 @@ vi.mock('./Terminal', () => ({
       {
         sessionId,
         onCommandSubmitted,
+        onActivity,
       }: {
         sessionId: string;
         onCommandSubmitted?: (command: string) => void;
+        onActivity?: () => void;
       },
       ref,
     ) => {
@@ -37,6 +39,9 @@ vi.mock('./Terminal', () => ({
         <div data-testid={`terminal-${sessionId}`} className="terminal-container">
           <button data-testid={`emit-history-${sessionId}`} onClick={() => onCommandSubmitted?.('npm test')}>
             emit-history
+          </button>
+          <button data-testid={`emit-activity-${sessionId}`} onClick={() => onActivity?.()}>
+            emit-activity
           </button>
         </div>
       );
@@ -654,6 +659,28 @@ describe('TerminalTabs', () => {
     expect(screen.getByText('2/2 alive')).toBeInTheDocument();
     await user.type(screen.getByLabelText('Find session'), 'zzz');
     expect(screen.getByText('No sessions match filter')).toBeInTheDocument();
+  });
+
+  it('shows and clears unread activity cue for inactive tabs', async () => {
+    vi.stubGlobal(
+      'fetch',
+      mockFetch([
+        { id: 'term-1', name: 'dev@alpha.local', alive: true },
+        { id: 'term-2', name: 'ops@beta.local', alive: true },
+      ]),
+    );
+    const user = userEvent.setup();
+    render(<TerminalTabs />);
+    await waitFor(() => screen.getByText('ops@beta.local'));
+
+    expect(screen.getByText('alpha.local')).toBeInTheDocument();
+    expect(screen.queryByTitle('Unread activity')).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId('emit-activity-term-2'));
+    expect(screen.getByTitle('Unread activity')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Terminal session ops@beta.local' }));
+    expect(screen.queryByTitle('Unread activity')).not.toBeInTheDocument();
   });
 
   it('requires explicit confirmation before enabling broadcast mode', async () => {

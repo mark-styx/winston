@@ -29,6 +29,21 @@ interface TabInfo {
   alive?: boolean;
 }
 
+function getTabHostLabel(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return 'local';
+
+  const atIdx = trimmed.lastIndexOf('@');
+  if (atIdx >= 0 && atIdx < trimmed.length - 1) {
+    const hostCandidate = trimmed.slice(atIdx + 1).split(/[/:\\\s]/)[0];
+    if (hostCandidate) return hostCandidate.toLowerCase();
+  }
+
+  const hostTokenMatch = trimmed.match(/\b(localhost|(?:\d{1,3}\.){3}\d{1,3}|[a-z0-9-]+(?:\.[a-z0-9-]+)+)\b/i);
+  if (hostTokenMatch?.[1]) return hostTokenMatch[1].toLowerCase();
+  return 'local';
+}
+
 type ModifierMode = 'off' | 'once' | 'locked';
 
 const FONT_SIZE_KEY = 'winston-terminal-font-size';
@@ -125,6 +140,7 @@ export default function TerminalTabs({
   const [broadcastEnabled, setBroadcastEnabled] = useState(false);
   const [broadcastTargets, setBroadcastTargets] = useState<string[]>([]);
   const [broadcastConfirm, setBroadcastConfirm] = useState(false);
+  const [activityTabIds, setActivityTabIds] = useState<string[]>([]);
   const termRefs = useRef<Record<string, TerminalHandle | null>>({});
   const loadedRef = useRef(false);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout>>();
@@ -475,6 +491,7 @@ export default function TerminalTabs({
   const setActiveTabAndSync = useCallback(
     (id: string) => {
       setActiveTab(id);
+      setActivityTabIds((prev) => prev.filter((x) => x !== id));
       onActiveTabChange?.(id);
     },
     [onActiveTabChange],
@@ -719,6 +736,15 @@ export default function TerminalTabs({
   const handleTerminalDied = useCallback((sessionId: string) => {
     setTabs((prev) => prev.map((t) => (t.id === sessionId ? { ...t, alive: false } : t)));
   }, []);
+
+  const handleTabActivity = useCallback(
+    (sessionId: string) => {
+      const isVisible = sessionId === activeTab || (isSplit && sessionId === secondaryTab);
+      if (isVisible) return;
+      setActivityTabIds((prev) => (prev.includes(sessionId) ? prev : [...prev, sessionId]));
+    },
+    [activeTab, isSplit, secondaryTab],
+  );
 
   const toggleFavoriteTab = useCallback((id: string) => {
     setFavoriteTabIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -1229,6 +1255,12 @@ export default function TerminalTabs({
   }, [activeTab, ensureSecondaryTab, secondaryTab, splitMode, tabs]);
 
   useEffect(() => {
+    setActivityTabIds((prev) =>
+      prev.filter((id) => tabs.some((tab) => tab.id === id) && id !== activeTab && (!isSplit || id !== secondaryTab)),
+    );
+  }, [activeTab, isSplit, secondaryTab, tabs]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const meta = e.metaKey || e.ctrlKey;
       if (!meta || !e.shiftKey || isMobile) return;
@@ -1264,7 +1296,9 @@ export default function TerminalTabs({
         {tabList.map((tab) => (
           <div
             key={tab.id}
-            className={`terminal-tab ${activeTab === tab.id ? 'active' : ''} ${tab.alive === false ? 'dead' : ''}`}
+            className={`terminal-tab ${activeTab === tab.id ? 'active' : ''} ${tab.alive === false ? 'dead' : ''} ${
+              activityTabIds.includes(tab.id) ? 'has-activity' : ''
+            }`}
             role="button"
             tabIndex={0}
             aria-pressed={activeTab === tab.id}
@@ -1307,14 +1341,23 @@ export default function TerminalTabs({
                 >
                   ★
                 </button>
+                <span
+                  className={`terminal-tab-status-dot ${tab.alive === false ? 'dead' : 'live'}`}
+                  title={tab.alive === false ? 'Disconnected' : 'Connected'}
+                />
                 <div className="terminal-tab-labels">
                   <span className="terminal-tab-name">{tab.name}</span>
-                  <span className="terminal-tab-meta">{tab.id.slice(0, 8)}</span>
+                  <div className="terminal-tab-meta-row">
+                    <span className="terminal-tab-host-badge">{getTabHostLabel(tab.name)}</span>
+                    <span className="terminal-tab-meta">{tab.id.slice(0, 8)}</span>
+                  </div>
                 </div>
                 {activeTab === tab.id && <span className="terminal-tab-active-chip">active</span>}
+                {activityTabIds.includes(tab.id) && (
+                  <span className="terminal-tab-activity-cue" title="Unread activity" />
+                )}
               </>
             )}
-            {tab.alive === false && <span className="terminal-tab-dead-dot" title="Terminal exited" />}
             {tabs.length > 1 && (
               <button
                 className={`terminal-tab-close ${confirmingClose === tab.id ? 'confirming' : ''}`}
@@ -1766,6 +1809,7 @@ export default function TerminalTabs({
                     : undefined
                 }
                 onCommandSubmitted={(command) => handleCommandSubmitted(tab.id, command)}
+                onActivity={() => handleTabActivity(tab.id)}
               />
             )}
           </div>

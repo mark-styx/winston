@@ -23,6 +23,7 @@ interface TerminalProps {
   onSendToChat?: (text: string) => void;
   onActiveTask?: (task: string | null) => void;
   onCommandSubmitted?: (command: string) => void;
+  onActivity?: () => void;
 }
 
 export interface TerminalHandle {
@@ -45,6 +46,7 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
     onSendToChat,
     onActiveTask,
     onCommandSubmitted,
+    onActivity,
   },
   ref,
 ) {
@@ -82,6 +84,8 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
   const recordingRef = useRef(false);
   const onCommandSubmittedRef = useRef(onCommandSubmitted);
   onCommandSubmittedRef.current = onCommandSubmitted;
+  const onActivityRef = useRef(onActivity);
+  onActivityRef.current = onActivity;
 
   const bookmarksStorageKey = `winston-terminal-bookmarks:${sessionId}`;
 
@@ -634,6 +638,7 @@ const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
         // Heartbeat pong — exact string match avoids JSON.parse overhead
         // on high-volume terminal output
         if (data === '{"type":"pong"}') return;
+        onActivityRef.current?.();
 
         // Phase 3.1: Task detection
         // Check for command start (user input sent via onData)

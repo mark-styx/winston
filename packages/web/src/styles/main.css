@@ -2456,6 +2456,11 @@ button, a, [role="button"], select,
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
+.terminal-tab.has-activity:not(.active) {
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
 .terminal-favorite-btn {
   border: none;
   background: transparent;
@@ -2530,6 +2535,13 @@ button, a, [role="button"], select,
   line-height: 1.15;
 }
 
+.terminal-tab-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
 .terminal-tab-name {
   max-width: 140px;
   overflow: hidden;
@@ -2544,6 +2556,41 @@ button, a, [role="button"], select,
   letter-spacing: 0.03em;
 }
 
+.terminal-tab-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--bg-deeper) 70%, transparent);
+}
+
+.terminal-tab-status-dot.live {
+  background: var(--green);
+}
+
+.terminal-tab-status-dot.dead {
+  background: var(--red);
+  animation: pulse-disconnect 1.8s infinite;
+}
+
+.terminal-tab-host-badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 1px 5px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--bg-surface) 70%, transparent);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: lowercase;
+  max-width: 88px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .terminal-tab-active-chip {
   font-size: 9px;
   font-weight: 700;
@@ -2553,6 +2600,15 @@ button, a, [role="button"], select,
   border-radius: 999px;
   padding: 1px 5px;
   background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.terminal-tab-activity-cue {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);
+  flex-shrink: 0;
 }
 
 .terminal-tab-close {
@@ -2806,17 +2862,9 @@ button, a, [role="button"], select,
 }
 
 /* Terminal tab dead state */
-.terminal-tab.dead .terminal-tab-name {
+.terminal-tab.dead .terminal-tab-name,
+.terminal-tab.dead .terminal-tab-host-badge {
   opacity: 0.5;
-}
-
-.terminal-tab-dead-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--red);
-  flex-shrink: 0;
-  animation: pulse-disconnect 2s infinite;
 }
 
 .terminal-error-bar {
