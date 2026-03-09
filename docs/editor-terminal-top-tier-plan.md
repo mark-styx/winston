@@ -163,6 +163,7 @@ Acceptance criteria:
 - [x] P2: Added advanced terminal scrollback search (case-sensitive + regex + keyboard next/prev flow)
 - [x] P4: Added editor floating-toolbar `Run` action to send selected text directly to terminal
 - [x] P4: Added command palette + keyboard shortcuts for `Run Current Line` and `Run Selection`
+- [x] P4: Added per-project terminal task recipes (build/test/lint/deploy/custom) with command preview + replay of approved commands
 - [x] P6: Added/updated component tests for split + session switcher UX
 - [x] P6: Added/updated component tests for session favorites + filtering UX
 - [x] P6: Validated with full `@winston/web` suite (`304 passed, 2 skipped`)

@@ -506,6 +506,35 @@ describe('TerminalTabs', () => {
     expect(screen.getByText('No matching commands')).toBeInTheDocument();
   });
 
+  it('runs task recipes through preview and can replay last approved command', async () => {
+    vi.stubGlobal('fetch', mockFetch([{ id: 'term-1', name: 'Terminal 1', alive: true }]));
+    const user = userEvent.setup();
+    render(<TerminalTabs projectDir="/repo/test" />);
+    await waitFor(() => screen.getByText('Terminal 1'));
+
+    await user.click(screen.getByRole('button', { name: 'Tasks' }));
+    expect(screen.getByText('Task Recipes')).toBeInTheDocument();
+    expect(screen.getByText('Build')).toBeInTheDocument();
+
+    const buildRow = screen.getByText('Build').closest('.task-recipe-item') as HTMLElement;
+    await user.click(buildRow.querySelector('button') as HTMLButtonElement);
+
+    expect(screen.getByText('Command Preview')).toBeInTheDocument();
+    expect(screen.getByText('Source: Recipe: Build')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Run Command' }));
+
+    await waitFor(() => {
+      expect(terminalWrites.get('term-1')).toContain('npm run build\r');
+    });
+
+    const replayButton = await screen.findByRole('button', { name: 'Replay' });
+    await user.click(replayButton);
+
+    await waitFor(() => {
+      expect(terminalWrites.get('term-1')?.filter((x) => x === 'npm run build\r')).toHaveLength(2);
+    });
+  });
+
   it('enables vertical split mode when Split V is clicked', async () => {
     vi.stubGlobal(
       'fetch',

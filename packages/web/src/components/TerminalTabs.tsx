@@ -3,6 +3,13 @@ import Terminal, { type TerminalHandle } from './Terminal';
 import TaskStatusBar from './TaskStatusBar';
 import SnippetLibrary from './SnippetLibrary';
 import CommandHistoryModal, { type CommandHistoryEntry } from './CommandHistoryModal';
+import {
+  createTaskRecipe,
+  loadTaskRecipes,
+  saveTaskRecipes,
+  type TaskRecipe,
+  type TaskRecipeCategory,
+} from '../utils/taskRecipes';
 
 interface TerminalTabsProps {
   projectDir?: string;
@@ -32,6 +39,7 @@ const FAVORITE_TABS_KEY = 'winston-terminal-favorite-tabs';
 const COMMAND_HISTORY_KEY = 'winston-terminal-command-history';
 const COMMAND_HISTORY_MAX = 200;
 const LONG_PRESS_DELAY = 500; // ms before showing shortcut panel
+const RECIPE_CATEGORY_ORDER: TaskRecipeCategory[] = ['build', 'test', 'lint', 'deploy', 'custom'];
 
 // Ctrl shortcut definitions (Phase 2.1)
 const CTRL_SHORTCUTS = [
@@ -149,6 +157,22 @@ export default function TerminalTabs({
   // Phase 3.5: Snippet library
   const [snippetLibraryOpen, setSnippetLibraryOpen] = useState(false);
   const [commandHistoryOpen, setCommandHistoryOpen] = useState(false);
+  const [taskRecipesOpen, setTaskRecipesOpen] = useState(false);
+  const [recipeDraftName, setRecipeDraftName] = useState('');
+  const [recipeDraftCommand, setRecipeDraftCommand] = useState('');
+  const [recipeDraftCategory, setRecipeDraftCategory] = useState<TaskRecipeCategory>('build');
+  const [editingRecipeId, setEditingRecipeId] = useState<string | null>(null);
+  const [taskRecipes, setTaskRecipes] = useState<TaskRecipe[]>([]);
+  const [previewCommand, setPreviewCommand] = useState<{
+    command: string;
+    source: string;
+    targetTabId: string;
+  } | null>(null);
+  const [lastApprovedCommand, setLastApprovedCommand] = useState<{
+    command: string;
+    source: string;
+    targetTabId: string;
+  } | null>(null);
   const [commandHistory, setCommandHistory] = useState<CommandHistoryEntry[]>(() => {
     try {
       const raw = localStorage.getItem(COMMAND_HISTORY_KEY);
@@ -203,7 +227,22 @@ export default function TerminalTabs({
     }
   }, [commandHistory]);
 
+  useEffect(() => {
+    setTaskRecipes(loadTaskRecipes(projectDir));
+  }, [projectDir]);
+
+  useEffect(() => {
+    saveTaskRecipes(projectDir, taskRecipes);
+  }, [projectDir, taskRecipes]);
+
   const hasHistory = useMemo(() => commandHistory.length > 0, [commandHistory.length]);
+  const sortedRecipes = useMemo(() => {
+    return [...taskRecipes].sort((a, b) => {
+      const catDelta = RECIPE_CATEGORY_ORDER.indexOf(a.category) - RECIPE_CATEGORY_ORDER.indexOf(b.category);
+      if (catDelta !== 0) return catDelta;
+      return a.name.localeCompare(b.name);
+    });
+  }, [taskRecipes]);
   const isSplit = !isMobile && splitMode !== 'single';
   const filteredSessions = useMemo(() => {
     const q = sessionSwitcherQuery.trim().toLowerCase();
@@ -396,21 +435,31 @@ export default function TerminalTabs({
     [broadcastEnabled, broadcastTargets, tabs],
   );
 
+  const executeTerminalCommand = useCallback(
+    (command: string, sourceTabId: string) => {
+      const normalized = command.trim();
+      if (!normalized) return false;
+      const targetTerminal = termRefs.current[sourceTabId];
+      if (!targetTerminal) return false;
+      targetTerminal.writeInput(normalized + '\r');
+      recordCommand(normalized);
+      fanOutBroadcastCommand(normalized, sourceTabId);
+      return true;
+    },
+    [fanOutBroadcastCommand, recordCommand],
+  );
+
   // Expose runCommand to parent
   useEffect(() => {
     if (runCommandRef) {
       runCommandRef.current = (cmd: string) => {
-        const normalized = cmd.trim();
-        if (!normalized) return;
-        termRefs.current[activeTab]?.writeInput(normalized + '\r');
-        recordCommand(normalized);
-        fanOutBroadcastCommand(normalized, activeTab);
+        executeTerminalCommand(cmd, activeTab);
       };
     }
     return () => {
       if (runCommandRef) runCommandRef.current = null;
     };
-  }, [runCommandRef, activeTab, fanOutBroadcastCommand, recordCommand]);
+  }, [runCommandRef, activeTab, executeTerminalCommand]);
 
   // Swipe zone ref
   const swipeZoneRef = useRef<HTMLDivElement>(null);
@@ -906,29 +955,20 @@ export default function TerminalTabs({
   // Phase 3.5: Insert snippet into terminal
   const handleInsertSnippet = useCallback(
     (command: string) => {
-      const activeTerminal = termRefs.current[activeTab];
-      if (activeTerminal) {
-        activeTerminal.writeInput(command + '\r');
-        recordCommand(command);
-        fanOutBroadcastCommand(command, activeTab);
-      }
+      executeTerminalCommand(command, activeTab);
     },
-    [activeTab, fanOutBroadcastCommand, recordCommand],
+    [activeTab, executeTerminalCommand],
   );
 
   const runHistoryCommand = useCallback(
     (command: string) => {
-      const activeTerminal = termRefs.current[activeTab];
-      if (!activeTerminal) {
+      if (!executeTerminalCommand(command, activeTab)) {
         onToast?.('No active terminal', 'error');
         return;
       }
-      activeTerminal.writeInput(command + '\r');
       setCommandHistoryOpen(false);
-      recordCommand(command);
-      fanOutBroadcastCommand(command, activeTab);
     },
-    [activeTab, fanOutBroadcastCommand, onToast, recordCommand],
+    [activeTab, executeTerminalCommand, onToast],
   );
 
   const handleCommandSubmitted = useCallback(
@@ -938,6 +978,108 @@ export default function TerminalTabs({
     },
     [fanOutBroadcastCommand, recordCommand],
   );
+
+  const openTaskRecipes = useCallback(() => {
+    setEditingRecipeId(null);
+    setRecipeDraftName('');
+    setRecipeDraftCommand('');
+    setRecipeDraftCategory('build');
+    setTaskRecipesOpen(true);
+  }, []);
+
+  const startEditRecipe = useCallback((recipe: TaskRecipe) => {
+    setEditingRecipeId(recipe.id);
+    setRecipeDraftName(recipe.name);
+    setRecipeDraftCommand(recipe.command);
+    setRecipeDraftCategory(recipe.category);
+  }, []);
+
+  const resetRecipeDraft = useCallback(() => {
+    setEditingRecipeId(null);
+    setRecipeDraftName('');
+    setRecipeDraftCommand('');
+    setRecipeDraftCategory('build');
+  }, []);
+
+  const saveRecipeDraft = useCallback(() => {
+    const name = recipeDraftName.trim();
+    const command = recipeDraftCommand.trim();
+    if (!name || !command) {
+      onToast?.('Recipe name and command are required', 'error');
+      return;
+    }
+    if (editingRecipeId) {
+      setTaskRecipes((prev) =>
+        prev.map((recipe) =>
+          recipe.id === editingRecipeId ? { ...recipe, name, command, category: recipeDraftCategory } : recipe,
+        ),
+      );
+      onToast?.(`Updated recipe "${name}"`, 'success');
+    } else {
+      const nextRecipe = createTaskRecipe(name, command, recipeDraftCategory);
+      setTaskRecipes((prev) => {
+        const deduped = prev.filter((recipe) => recipe.id !== nextRecipe.id);
+        return [...deduped, nextRecipe];
+      });
+      onToast?.(`Added recipe "${name}"`, 'success');
+    }
+    resetRecipeDraft();
+  }, [editingRecipeId, onToast, recipeDraftCategory, recipeDraftCommand, recipeDraftName, resetRecipeDraft]);
+
+  const deleteRecipe = useCallback(
+    (recipeId: string) => {
+      setTaskRecipes((prev) => prev.filter((recipe) => recipe.id !== recipeId));
+      if (editingRecipeId === recipeId) {
+        resetRecipeDraft();
+      }
+      onToast?.('Recipe removed', 'success');
+    },
+    [editingRecipeId, onToast, resetRecipeDraft],
+  );
+
+  const openRecipePreview = useCallback(
+    (recipe: TaskRecipe) => {
+      setPreviewCommand({
+        command: recipe.command,
+        source: `Recipe: ${recipe.name}`,
+        targetTabId: activeTab,
+      });
+    },
+    [activeTab],
+  );
+
+  const approvePreviewCommand = useCallback(() => {
+    if (!previewCommand) return;
+    const { command, source, targetTabId } = previewCommand;
+    const targetTabName = tabs.find((tab) => tab.id === targetTabId)?.name || 'Active terminal';
+    if (!executeTerminalCommand(command, targetTabId)) {
+      onToast?.('No active terminal', 'error');
+      return;
+    }
+    setTaskRecipes((prev) =>
+      prev.map((recipe) =>
+        command === recipe.command && source === `Recipe: ${recipe.name}`
+          ? { ...recipe, lastUsed: Date.now() }
+          : recipe,
+      ),
+    );
+    setLastApprovedCommand({ command, source, targetTabId });
+    onToast?.(`Executed from ${source} in ${targetTabName}`, 'success');
+    setPreviewCommand(null);
+    setTaskRecipesOpen(false);
+  }, [executeTerminalCommand, onToast, previewCommand, tabs]);
+
+  const replayLastApprovedCommand = useCallback(() => {
+    if (!lastApprovedCommand) return;
+    const { command, source, targetTabId } = lastApprovedCommand;
+    const liveTarget = tabs.some((tab) => tab.id === targetTabId) ? targetTabId : activeTab;
+    if (!executeTerminalCommand(command, liveTarget)) {
+      onToast?.('No active terminal', 'error');
+      return;
+    }
+    setLastApprovedCommand({ command, source, targetTabId: liveTarget });
+    onToast?.(`Replayed ${source}`, 'success');
+  }, [activeTab, executeTerminalCommand, lastApprovedCommand, onToast, tabs]);
 
   const handleToggleBroadcastTarget = useCallback((tabId: string) => {
     setBroadcastTargets((prev) => (prev.includes(tabId) ? prev.filter((id) => id !== tabId) : [...prev, tabId]));
@@ -1239,8 +1381,20 @@ export default function TerminalTabs({
             &rarr; Chat
           </button>
         )}
+        <button className="terminal-toolbar-btn" onClick={openTaskRecipes} title="Task recipes">
+          Tasks
+        </button>
+        {lastApprovedCommand && (
+          <button
+            className="terminal-toolbar-btn"
+            onClick={replayLastApprovedCommand}
+            title={`Replay ${lastApprovedCommand.source}`}
+          >
+            Replay
+          </button>
+        )}
         <button
-          className="terminal-send-to-chat"
+          className="terminal-toolbar-btn"
           onClick={() => {
             if (!hasHistory) {
               onToast?.('No command history yet', 'error');
@@ -1391,6 +1545,14 @@ export default function TerminalTabs({
               }}
             >
               Snippets
+            </button>
+            <button
+              onClick={() => {
+                haptic();
+                openTaskRecipes();
+              }}
+            >
+              Tasks
             </button>
 
             {/* Phase 2.4: tmux button (only visible when in tmux session) */}
@@ -1694,6 +1856,99 @@ export default function TerminalTabs({
                   Enable Broadcast
                 </button>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+      {taskRecipesOpen && (
+        <div className="quickopen-overlay" onClick={() => setTaskRecipesOpen(false)}>
+          <div className="quickopen-modal task-recipe-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="task-recipe-title">Task Recipes</div>
+            <div className="task-recipe-subtitle">Saved per project. Run with preview and explicit confirmation.</div>
+            <div className="task-recipe-list">
+              {sortedRecipes.map((recipe) => (
+                <div key={recipe.id} className="task-recipe-item">
+                  <div className="task-recipe-main">
+                    <div className="task-recipe-name">{recipe.name}</div>
+                    <div className="task-recipe-command">{recipe.command}</div>
+                  </div>
+                  <div className="task-recipe-meta">
+                    <span className={`task-recipe-category cat-${recipe.category}`}>{recipe.category}</span>
+                    <button className="terminal-layout-btn" onClick={() => openRecipePreview(recipe)}>
+                      Run
+                    </button>
+                    <button className="terminal-layout-btn" onClick={() => startEditRecipe(recipe)}>
+                      Edit
+                    </button>
+                    <button
+                      className="terminal-layout-btn terminal-broadcast-danger"
+                      onClick={() => deleteRecipe(recipe.id)}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="task-recipe-form">
+              <input
+                className="quickopen-input"
+                value={recipeDraftName}
+                onChange={(e) => setRecipeDraftName(e.target.value)}
+                placeholder="Recipe name"
+              />
+              <input
+                className="quickopen-input"
+                value={recipeDraftCommand}
+                onChange={(e) => setRecipeDraftCommand(e.target.value)}
+                placeholder="Command"
+              />
+              <select
+                className="quickopen-input task-recipe-select"
+                value={recipeDraftCategory}
+                onChange={(e) => setRecipeDraftCategory(e.target.value as TaskRecipeCategory)}
+              >
+                <option value="build">build</option>
+                <option value="test">test</option>
+                <option value="lint">lint</option>
+                <option value="deploy">deploy</option>
+                <option value="custom">custom</option>
+              </select>
+            </div>
+            <div className="task-recipe-actions">
+              {editingRecipeId && (
+                <button className="terminal-layout-btn" onClick={resetRecipeDraft}>
+                  Cancel Edit
+                </button>
+              )}
+              <button className="terminal-layout-btn" onClick={saveRecipeDraft}>
+                {editingRecipeId ? 'Update Recipe' : 'Add Recipe'}
+              </button>
+              <button className="terminal-layout-btn" onClick={() => setTaskRecipesOpen(false)}>
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {previewCommand && (
+        <div className="quickopen-overlay" onClick={() => setPreviewCommand(null)}>
+          <div className="quickopen-modal task-preview-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="task-recipe-title">Command Preview</div>
+            <div className="task-preview-meta">
+              <span>Source: {previewCommand.source}</span>
+              <span>
+                Target: {tabs.find((tab) => tab.id === previewCommand.targetTabId)?.name || 'Active terminal'}
+              </span>
+            </div>
+            <pre className="task-preview-command">{previewCommand.command}</pre>
+            <div className="task-recipe-actions">
+              <button className="terminal-layout-btn" onClick={() => setPreviewCommand(null)}>
+                Cancel
+              </button>
+              <button className="terminal-layout-btn terminal-broadcast-danger" onClick={approvePreviewCommand}>
+                Run Command
+              </button>
             </div>
           </div>
         </div>
