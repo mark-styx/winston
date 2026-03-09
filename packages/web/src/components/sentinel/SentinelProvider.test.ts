@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { buildRequestTransitionAlert } from './SentinelProvider';
-import type { RequestRealtimeEvent } from './types';
+import { buildRequestTransitionAlert, extractCampaignRealtimeEvent } from './SentinelProvider';
+import type { RequestRealtimeEvent, SentinelEvent } from './types';
 
 function makeEvent(toStatus: string): RequestRealtimeEvent {
   return {
@@ -40,5 +40,47 @@ describe('buildRequestTransitionAlert', () => {
       type: 'request.updated',
     });
     expect(updated).toBeNull();
+  });
+});
+
+describe('extractCampaignRealtimeEvent', () => {
+  it('extracts campaign and feature signals from raw SSE payloads', () => {
+    const payload: SentinelEvent & Record<string, unknown> = {
+      eventId: 'ev-1',
+      timestamp: '2026-03-09T12:00:00.000Z',
+      type: 'EventFeatureComplete',
+      campaign: {
+        campaignId: 'camp-1',
+        featureName: 'Clipboard flow',
+        message: 'Merged after review',
+      },
+      feature: {
+        name: 'Clipboard flow',
+        sessionId: 'sess-1',
+      },
+    };
+
+    const extracted = extractCampaignRealtimeEvent('EventFeatureComplete', payload);
+    expect(extracted?.campaignId).toBe('camp-1');
+    expect(extracted?.sessionId).toBe('sess-1');
+    expect(extracted?.title).toBe('Feature completed');
+    expect(extracted?.detail).toContain('Clipboard flow');
+  });
+
+  it('ignores unrelated non-campaign events', () => {
+    const extracted = extractCampaignRealtimeEvent('session_phase', {
+      eventId: 'ev-2',
+      timestamp: '2026-03-09T12:00:00.000Z',
+      type: 'session_phase',
+      session: {
+        sessionId: 'sess-1',
+        phase: 'executor',
+        agentRole: 'executor',
+        message: 'Working',
+        progress: 50,
+      },
+    });
+
+    expect(extracted).toBeNull();
   });
 });

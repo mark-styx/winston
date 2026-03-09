@@ -213,6 +213,20 @@ export interface SessionEventData {
   eventType: string;
 }
 
+export interface CampaignRealtimeEvent {
+  id: string;
+  campaignId?: string;
+  sessionId?: string;
+  featureName?: string;
+  nodeId?: string;
+  batchId?: string;
+  title: string;
+  detail?: string;
+  timestamp: string;
+  eventType: string;
+  raw: Record<string, unknown>;
+}
+
 export interface FeatureRefineResult {
   task: string;
   priority: number;

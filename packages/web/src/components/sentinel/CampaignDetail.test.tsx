@@ -7,9 +7,23 @@ import type { CampaignDetail as CampaignDetailType, CampaignInfo, SessionEventDa
 const sentinelState: {
   sessions: SessionInfo[];
   sessionEvents: Record<string, SessionEventData[]>;
+  campaignEvents: Array<{
+    id: string;
+    campaignId?: string;
+    sessionId?: string;
+    featureName?: string;
+    nodeId?: string;
+    batchId?: string;
+    title: string;
+    detail?: string;
+    timestamp: string;
+    eventType: string;
+    raw: Record<string, unknown>;
+  }>;
 } = {
   sessions: [],
   sessionEvents: {},
+  campaignEvents: [],
 };
 
 vi.mock('./useSentinel', () => ({
@@ -70,6 +84,19 @@ beforeEach(() => {
       },
     ],
   };
+  sentinelState.campaignEvents = [
+    {
+      id: 'camp-live-1',
+      campaignId: 'campaign-1',
+      sessionId: 'sess-1',
+      featureName: 'Terminal shell UX',
+      title: 'Node assigned',
+      detail: 'Terminal shell UX · node node-a',
+      timestamp: '2026-03-09T10:31:00.000Z',
+      eventType: 'EventNodeAssigned',
+      raw: {},
+    },
+  ];
 });
 
 afterEach(() => {
@@ -132,6 +159,7 @@ describe('CampaignDetail', () => {
     expect(screen.getByText('Linked assets')).toBeInTheDocument();
     expect(screen.getByText('Implement shell UX polish')).toBeInTheDocument();
     expect(screen.getByText('Feature started')).toBeInTheDocument();
+    expect(screen.getByText('Node assigned')).toBeInTheDocument();
     expect(screen.getByText('Clipboard flow · PR #17')).toBeInTheDocument();
 
     fireEvent.click(screen.getAllByRole('button', { name: /open session/i })[0]!);

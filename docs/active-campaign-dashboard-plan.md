@@ -158,7 +158,8 @@ Deliver:
   - started
   - feature started/completed/failed
   - live session phase activity when available
-- [ ] Add full batch/node/pause-resume timeline once gateway event payloads expose them
+  - live SSE campaign events when the gateway emits campaign-linked payloads
+- [ ] Add complete batch/node/pause-resume coverage once gateway payloads are consistently structured
 - [x] Add linked artifacts:
   - sessions
   - PRs

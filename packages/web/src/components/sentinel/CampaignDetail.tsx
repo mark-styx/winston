@@ -4,6 +4,7 @@ import type {
   CampaignInfo,
   CampaignDetail as CampaignDetailType,
   CampaignFeature,
+  CampaignRealtimeEvent,
   SessionEventData,
   SessionInfo,
   WorkSummary,
@@ -56,7 +57,7 @@ function FeatureStatusIcon({ status }: { status: string }) {
 }
 
 export default function CampaignDetail({ campaignId, campaign, onOpenSession }: CampaignDetailProps) {
-  const { sessions, sessionEvents } = useSentinel();
+  const { sessions, sessionEvents, campaignEvents } = useSentinel();
   const [detail, setDetail] = useState<CampaignDetailType | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -127,7 +128,7 @@ export default function CampaignDetail({ campaignId, campaign, onOpenSession }: 
   const linkedSessions = buildLinkedSessions(detail.features, sessions);
   const linkedPrs = detail.features.filter((feature) => Boolean(feature.prUrl));
   const latestActivity = getLatestActivity(campaign, detail.features, sessionEvents);
-  const timeline = buildTimeline(campaign, detail.features, sessionEvents);
+  const timeline = buildTimeline(campaign, detail.features, sessionEvents, campaignEvents);
 
   return (
     <div style={{ padding: 14, display: 'grid', gridTemplateColumns: 'minmax(0, 2fr) minmax(280px, 1fr)', gap: 14 }}>
@@ -653,6 +654,7 @@ function buildTimeline(
   campaign: CampaignInfo,
   features: CampaignFeature[],
   sessionEvents: Record<string, SessionEventData[]>,
+  campaignEvents: CampaignRealtimeEvent[],
 ): TimelineItem[] {
   const items: TimelineItem[] = [
     {
@@ -702,7 +704,34 @@ function buildTimeline(
     }
   }
 
+  const featureNames = new Set(features.map((feature) => feature.name));
+  const sessionIds = new Set(features.map((feature) => feature.sessionId).filter(Boolean));
+  for (const event of campaignEvents) {
+    if (
+      event.campaignId === campaign.id ||
+      (event.sessionId && sessionIds.has(event.sessionId)) ||
+      (event.featureName && featureNames.has(event.featureName))
+    ) {
+      items.push({
+        id: `live-${event.id}`,
+        timestamp: event.timestamp,
+        title: event.title,
+        detail: event.detail,
+        tone: toTimelineTone(event.eventType),
+        action: event.sessionId ? { label: 'Open session', sessionId: event.sessionId } : undefined,
+      });
+    }
+  }
+
   return items.sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
+}
+
+function toTimelineTone(eventType: string): TimelineItem['tone'] {
+  const normalized = eventType.toLowerCase();
+  if (normalized.includes('fail') || normalized.includes('error') || normalized.includes('stop')) return 'critical';
+  if (normalized.includes('pause') || normalized.includes('warning')) return 'warning';
+  if (normalized.includes('complete') || normalized.includes('resume')) return 'success';
+  return 'info';
 }
 
 function getLatestActivity(

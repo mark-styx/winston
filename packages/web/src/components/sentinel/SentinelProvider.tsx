@@ -7,6 +7,7 @@ import type {
   ProposalInfo,
   MetricsSummary,
   CampaignInfo,
+  CampaignRealtimeEvent,
   AlertNotification,
   SentinelEvent,
   SessionEventData,
@@ -30,6 +31,7 @@ export interface SentinelData {
   election: ElectionInfo | null;
   alerts: AlertNotification[];
   sessionEvents: Record<string, SessionEventData[]>;
+  campaignEvents: CampaignRealtimeEvent[];
   requestEvents: RequestRealtimeEvent[];
   loading: boolean;
   error: string | null;
@@ -52,6 +54,7 @@ const SentinelContext = createContext<SentinelData>({
   election: null,
   alerts: [],
   sessionEvents: {},
+  campaignEvents: [],
   requestEvents: [],
   loading: true,
   error: null,
@@ -86,6 +89,103 @@ export function buildRequestTransitionAlert(event: RequestRealtimeEvent): AlertN
   };
 }
 
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : null;
+}
+
+function asString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
+
+function prettifyEventType(eventType: string): string {
+  return eventType
+    .replace(/^Event/, '')
+    .replace(/[._-]+/g, ' ')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .trim()
+    .replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+export function extractCampaignRealtimeEvent(
+  eventType: string,
+  payload: SentinelEvent | Record<string, unknown>,
+): CampaignRealtimeEvent | null {
+  const root = asRecord(payload) ?? {};
+  const campaign = asRecord(root['campaign']);
+  const feature = asRecord(root['feature']);
+  const normalized = eventType.toLowerCase();
+  const typeValue = asString(root['type'])?.toLowerCase() ?? '';
+  const campaignId =
+    asString(campaign?.['campaignId']) ??
+    asString(campaign?.['id']) ??
+    asString(root['campaignId']) ??
+    asString(feature?.['campaignId']);
+  const sessionId =
+    asString(feature?.['sessionId']) ??
+    asString(campaign?.['sessionId']) ??
+    asString(root['sessionId']) ??
+    asString(root['job'] && asRecord(root['job'])?.['sessionId']);
+  const featureName =
+    asString(feature?.['name']) ?? asString(root['featureName']) ?? asString(campaign?.['featureName']);
+  const nodeId =
+    asString(campaign?.['nodeId']) ??
+    asString(feature?.['nodeId']) ??
+    asString(root['nodeId']) ??
+    asString(root['node'] && asRecord(root['node'])?.['nodeId']);
+  const batchId = asString(campaign?.['batchId']) ?? asString(root['batchId']);
+
+  const hasCampaignSignal =
+    normalized.includes('campaign') ||
+    normalized.includes('feature') ||
+    normalized.includes('batch') ||
+    normalized.includes('nodeassigned') ||
+    normalized.includes('node_assigned') ||
+    normalized.includes('node.assigned') ||
+    typeValue.includes('campaign') ||
+    Boolean(campaignId) ||
+    Boolean(featureName && sessionId);
+
+  if (!hasCampaignSignal) return null;
+
+  let title = prettifyEventType(eventType);
+  if (normalized.includes('campaign') && normalized.includes('start')) title = 'Campaign started';
+  else if (normalized.includes('campaign') && normalized.includes('pause')) title = 'Campaign paused';
+  else if (normalized.includes('campaign') && normalized.includes('resume')) title = 'Campaign resumed';
+  else if (normalized.includes('campaign') && normalized.includes('stop')) title = 'Campaign stopped';
+  else if (normalized.includes('feature') && normalized.includes('start')) title = 'Feature started';
+  else if (normalized.includes('feature') && (normalized.includes('complete') || normalized.includes('completed')))
+    title = 'Feature completed';
+  else if (normalized.includes('feature') && normalized.includes('fail')) title = 'Feature failed';
+  else if (normalized.includes('batch') && normalized.includes('start')) title = 'Batch started';
+  else if (normalized.includes('node') && normalized.includes('assign')) title = 'Node assigned';
+
+  const detailParts = [
+    featureName,
+    asString(campaign?.['message']) ?? asString(root['message']),
+    nodeId ? `node ${nodeId}` : undefined,
+    batchId ? `batch ${batchId}` : undefined,
+  ].filter(Boolean);
+
+  const timestamp = asString(root['timestamp']) ?? asString(root['at']) ?? new Date().toISOString();
+  const raw = root;
+  const id =
+    asString(root['eventId']) ?? `${eventType}-${timestamp}-${campaignId ?? featureName ?? sessionId ?? 'unknown'}`;
+
+  return {
+    id,
+    campaignId,
+    sessionId,
+    featureName,
+    nodeId,
+    batchId,
+    title,
+    detail: detailParts.join(' · ') || undefined,
+    timestamp,
+    eventType,
+    raw,
+  };
+}
+
 export function SentinelProvider({ children, onAlert }: SentinelProviderProps) {
   const [cluster, setCluster] = useState<ClusterState | null>(null);
   const [jobs, setJobs] = useState<JobInfo[]>([]);
@@ -98,6 +198,7 @@ export function SentinelProvider({ children, onAlert }: SentinelProviderProps) {
   const [election, setElection] = useState<ElectionInfo | null>(null);
   const [alerts, setAlerts] = useState<AlertNotification[]>([]);
   const [sessionEvents, setSessionEvents] = useState<Record<string, SessionEventData[]>>({});
+  const [campaignEvents, setCampaignEvents] = useState<CampaignRealtimeEvent[]>([]);
   const [requestEvents, setRequestEvents] = useState<RequestRealtimeEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -235,6 +336,10 @@ export function SentinelProvider({ children, onAlert }: SentinelProviderProps) {
                 return { ...prev, [sid]: [...existing, sessionEvt].slice(-100) };
               });
             }
+            const campaignEvent = extractCampaignRealtimeEvent(msg.eventType ?? ev.type, ev);
+            if (campaignEvent) {
+              setCampaignEvents((prev) => [campaignEvent, ...prev].slice(0, 250));
+            }
             break;
           }
           case 'gateway_status':
@@ -295,6 +400,7 @@ export function SentinelProvider({ children, onAlert }: SentinelProviderProps) {
     election,
     alerts,
     sessionEvents,
+    campaignEvents,
     requestEvents,
     loading,
     error,
