@@ -1822,6 +1822,12 @@ export default function TerminalTabs({
               className="quickopen-input"
               value={sessionSwitcherQuery}
               onChange={(e) => setSessionSwitcherQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setSessionSwitcherOpen(false);
+                }
+              }}
               placeholder="Jump to terminal session..."
               autoFocus
             />

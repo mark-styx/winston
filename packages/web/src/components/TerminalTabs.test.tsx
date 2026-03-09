@@ -586,6 +586,26 @@ describe('TerminalTabs', () => {
     expect(document.querySelectorAll('.terminal-tab-pane.active')).toHaveLength(2);
   });
 
+  it('closes session switcher with Escape', async () => {
+    vi.stubGlobal(
+      'fetch',
+      mockFetch([
+        { id: 'term-1', name: 'Terminal 1', alive: true },
+        { id: 'term-2', name: 'Terminal 2', alive: true },
+      ]),
+    );
+    render(<TerminalTabs />);
+    await waitFor(() => screen.getByText('Terminal 2'));
+
+    fireEvent.keyDown(window, { key: 'O', ctrlKey: true, shiftKey: true });
+    const input = await screen.findByPlaceholderText('Jump to terminal session...');
+    fireEvent.keyDown(input, { key: 'Escape' });
+
+    await waitFor(() => {
+      expect(screen.queryByPlaceholderText('Jump to terminal session...')).not.toBeInTheDocument();
+    });
+  });
+
   it('favorites a session and moves it to the front of the tab list', async () => {
     vi.stubGlobal(
       'fetch',

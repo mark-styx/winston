@@ -172,6 +172,8 @@ Acceptance criteria:
 - [x] P6: Added/updated component tests for split + session switcher UX
 - [x] P6: Added/updated component tests for session favorites + filtering UX
 - [x] P6: Validated with full `@winston/web` suite (`304 passed, 2 skipped`)
+- [x] P6: Expanded Playwright quality matrix for terminal clipboard flow, keyboard shortcut flows, and tab lifecycle persistence
+- [x] P6: Added session-switcher Escape-close coverage (component + E2E) and fixed missing Escape handler regression
 
 ## Validation Gate Per Phase
 
