@@ -1,16 +1,165 @@
 import type { FastifyInstance } from 'fastify';
 import type { WinstonConfig } from '../config.js';
 import { SentinelClient } from '../sentinel/client.js';
+import {
+  SENTINEL_IMPACT_AREAS,
+  SENTINEL_REQUEST_PRIORITIES,
+  SENTINEL_REQUEST_STATUSES,
+  SENTINEL_REQUEST_TYPES,
+  SentinelRequestStore,
+} from '../sentinel/requests-store.js';
 
 function errorMessage(err: unknown, fallback: string): string {
   if (err instanceof Error) return err.message;
   return fallback;
 }
 
+function isOneOf<T extends readonly string[]>(values: T, value: unknown): value is T[number] {
+  return typeof value === 'string' && values.includes(value);
+}
+
 export function registerSentinelApi(app: FastifyInstance, config: WinstonConfig) {
   if (!config.sentinel.enabled) return;
 
   const client = new SentinelClient(config.sentinel.chesterGatewayUrl);
+  const requestStore = new SentinelRequestStore(config.project.directory);
+
+  app.get('/api/sentinel/projects', async () => {
+    return requestStore.listProjects();
+  });
+
+  app.post<{ Body: { name?: string; path?: string; repoUrl?: string } }>(
+    '/api/sentinel/projects',
+    async (req, reply) => {
+      const { name, path, repoUrl } = req.body;
+      if (!name?.trim()) return reply.status(400).send({ error: 'name is required' });
+      if (!path?.trim()) return reply.status(400).send({ error: 'path is required' });
+      return requestStore.createProject({ name, path, repoUrl });
+    },
+  );
+
+  app.get<{
+    Querystring: {
+      projectId?: string;
+      type?: string;
+      status?: string;
+      priority?: string;
+      assignee?: string;
+      q?: string;
+    };
+  }>('/api/sentinel/requests', async (req, reply) => {
+    const { projectId, type, status, priority, assignee, q } = req.query;
+    if (type && !isOneOf(SENTINEL_REQUEST_TYPES, type)) {
+      return reply.status(400).send({ error: `type must be one of: ${SENTINEL_REQUEST_TYPES.join(', ')}` });
+    }
+    if (status && !isOneOf(SENTINEL_REQUEST_STATUSES, status)) {
+      return reply.status(400).send({ error: `status must be one of: ${SENTINEL_REQUEST_STATUSES.join(', ')}` });
+    }
+    if (priority && !isOneOf(SENTINEL_REQUEST_PRIORITIES, priority)) {
+      return reply.status(400).send({ error: `priority must be one of: ${SENTINEL_REQUEST_PRIORITIES.join(', ')}` });
+    }
+    const typeFilter = isOneOf(SENTINEL_REQUEST_TYPES, type) ? type : undefined;
+    const statusFilter = isOneOf(SENTINEL_REQUEST_STATUSES, status) ? status : undefined;
+    const priorityFilter = isOneOf(SENTINEL_REQUEST_PRIORITIES, priority) ? priority : undefined;
+    return requestStore.listRequests({
+      projectId,
+      type: typeFilter,
+      status: statusFilter,
+      priority: priorityFilter,
+      assignee,
+      q,
+    });
+  });
+
+  app.post<{
+    Body: {
+      projectId?: string;
+      type?: string;
+      title?: string;
+      description?: string;
+      priority?: string;
+      impactArea?: string;
+      reproducibility?: string;
+      reporter?: string;
+      assignee?: string;
+    };
+  }>('/api/sentinel/requests', async (req, reply) => {
+    const { projectId, type, title, description, priority, impactArea, reproducibility, reporter, assignee } = req.body;
+    if (!projectId) return reply.status(400).send({ error: 'projectId is required' });
+    if (!requestStore.getProject(projectId)) return reply.status(404).send({ error: 'project not found' });
+    if (!title?.trim()) return reply.status(400).send({ error: 'title is required' });
+    if (!isOneOf(SENTINEL_REQUEST_TYPES, type)) {
+      return reply.status(400).send({ error: `type must be one of: ${SENTINEL_REQUEST_TYPES.join(', ')}` });
+    }
+    if (priority && !isOneOf(SENTINEL_REQUEST_PRIORITIES, priority)) {
+      return reply.status(400).send({ error: `priority must be one of: ${SENTINEL_REQUEST_PRIORITIES.join(', ')}` });
+    }
+    if (impactArea && !isOneOf(SENTINEL_IMPACT_AREAS, impactArea)) {
+      return reply.status(400).send({ error: `impactArea must be one of: ${SENTINEL_IMPACT_AREAS.join(', ')}` });
+    }
+
+    const normalizedPriority = isOneOf(SENTINEL_REQUEST_PRIORITIES, priority) ? priority : undefined;
+    const normalizedImpactArea = isOneOf(SENTINEL_IMPACT_AREAS, impactArea) ? impactArea : undefined;
+
+    return requestStore.createRequest({
+      projectId,
+      type,
+      title,
+      description,
+      priority: normalizedPriority,
+      impactArea: normalizedImpactArea,
+      reproducibility,
+      reporter,
+      assignee,
+    });
+  });
+
+  app.get<{ Params: { id: string } }>('/api/sentinel/requests/:id', async (req, reply) => {
+    const request = requestStore.getRequest(req.params.id);
+    if (!request) return reply.status(404).send({ error: 'request not found' });
+    return request;
+  });
+
+  app.patch<{
+    Params: { id: string };
+    Body: {
+      title?: string;
+      description?: string;
+      status?: string;
+      priority?: string;
+      impactArea?: string;
+      assignee?: string;
+      reproducibility?: string;
+      actor?: string;
+    };
+  }>('/api/sentinel/requests/:id', async (req, reply) => {
+    const { status, priority, impactArea, actor, ...rest } = req.body;
+    if (status && !isOneOf(SENTINEL_REQUEST_STATUSES, status)) {
+      return reply.status(400).send({ error: `status must be one of: ${SENTINEL_REQUEST_STATUSES.join(', ')}` });
+    }
+    if (priority && !isOneOf(SENTINEL_REQUEST_PRIORITIES, priority)) {
+      return reply.status(400).send({ error: `priority must be one of: ${SENTINEL_REQUEST_PRIORITIES.join(', ')}` });
+    }
+    if (impactArea && !isOneOf(SENTINEL_IMPACT_AREAS, impactArea)) {
+      return reply.status(400).send({ error: `impactArea must be one of: ${SENTINEL_IMPACT_AREAS.join(', ')}` });
+    }
+    const normalizedStatus = isOneOf(SENTINEL_REQUEST_STATUSES, status) ? status : undefined;
+    const normalizedPriority = isOneOf(SENTINEL_REQUEST_PRIORITIES, priority) ? priority : undefined;
+    const normalizedImpactArea = isOneOf(SENTINEL_IMPACT_AREAS, impactArea) ? impactArea : undefined;
+    const updated = requestStore.updateRequest(
+      req.params.id,
+      { ...rest, status: normalizedStatus, priority: normalizedPriority, impactArea: normalizedImpactArea },
+      actor,
+    );
+    if (!updated) return reply.status(404).send({ error: 'request not found' });
+    return updated;
+  });
+
+  app.get<{ Params: { id: string } }>('/api/sentinel/requests/:id/events', async (req, reply) => {
+    const request = requestStore.getRequest(req.params.id);
+    if (!request) return reply.status(404).send({ error: 'request not found' });
+    return requestStore.listEvents(req.params.id);
+  });
 
   // Cluster overview
   app.get('/api/sentinel/cluster', async (_req, reply) => {

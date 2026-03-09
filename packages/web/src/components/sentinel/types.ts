@@ -222,6 +222,44 @@ export interface FeatureRefineResult {
   openQuestions: string[];
 }
 
+export type RequestType = 'feature' | 'feedback' | 'bug';
+export type RequestStatus = 'new' | 'triaged' | 'planned' | 'in_progress' | 'blocked' | 'done' | 'rejected';
+export type RequestPriority = 'low' | 'medium' | 'high' | 'critical';
+export type RequestImpactArea = 'ux' | 'terminal' | 'editor' | 'agent' | 'infra' | 'other';
+
+export interface ProjectInfo {
+  id: string;
+  name: string;
+  path: string;
+  repoUrl?: string;
+  createdAt: string;
+}
+
+export interface RequestInfo {
+  id: string;
+  projectId: string;
+  type: RequestType;
+  title: string;
+  description: string;
+  status: RequestStatus;
+  priority: RequestPriority;
+  impactArea: RequestImpactArea;
+  reproducibility?: string;
+  reporter: string;
+  assignee?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RequestEventInfo {
+  id: string;
+  requestId: string;
+  actor: string;
+  eventType: 'created' | 'updated';
+  payload: Record<string, unknown>;
+  createdAt: string;
+}
+
 export interface SentinelEvent {
   eventId: string;
   timestamp: string;

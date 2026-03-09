@@ -10,6 +10,7 @@ import MetricsCharts from './MetricsCharts';
 import CampaignList from './CampaignList';
 import CampaignWizard from './CampaignWizard';
 import ElectionStatus from './ElectionStatus';
+import RequestList from './RequestList';
 
 function formatBytes(bytes: number): string {
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
@@ -25,6 +26,8 @@ export default function Dashboard() {
     sessions,
     proposals,
     campaigns,
+    projects,
+    requests,
     metrics,
     election,
     alerts,
@@ -36,9 +39,9 @@ export default function Dashboard() {
   } = useSentinel();
   const [showFeatureForm, setShowFeatureForm] = useState(false);
   const [showCampaignWizard, setShowCampaignWizard] = useState(false);
-  const [activeTab, setActiveTab] = useState<'overview' | 'jobs' | 'sessions' | 'proposals' | 'campaigns' | 'metrics'>(
-    'overview',
-  );
+  const [activeTab, setActiveTab] = useState<
+    'overview' | 'jobs' | 'sessions' | 'proposals' | 'campaigns' | 'requests' | 'metrics'
+  >('overview');
 
   const handleCancelJob = useCallback(async (jobId: string) => {
     try {
@@ -191,7 +194,7 @@ export default function Dashboard() {
               fontSize: 12,
             }}
           >
-            New Feature
+            New Request
           </button>
           <button
             onClick={refresh}
@@ -226,6 +229,9 @@ export default function Dashboard() {
         </button>
         <button style={tabStyle('campaigns')} onClick={() => setActiveTab('campaigns')}>
           Campaigns{campaigns.length > 0 ? ` (${campaigns.length})` : ''}
+        </button>
+        <button style={tabStyle('requests')} onClick={() => setActiveTab('requests')}>
+          Requests{requests.length > 0 ? ` (${requests.length})` : ''}
         </button>
         <button style={tabStyle('metrics')} onClick={() => setActiveTab('metrics')}>
           Metrics
@@ -369,6 +375,8 @@ export default function Dashboard() {
           <CampaignList campaigns={campaigns} onNewCampaign={() => setShowCampaignWizard(true)} />
         )}
 
+        {activeTab === 'requests' && <RequestList projects={projects} requests={requests} />}
+
         {activeTab === 'metrics' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             {metrics ? (
@@ -383,7 +391,9 @@ export default function Dashboard() {
       </div>
 
       {/* Feature form modal */}
-      {showFeatureForm && <FeatureForm onClose={() => setShowFeatureForm(false)} onSubmitted={refresh} />}
+      {showFeatureForm && (
+        <FeatureForm projects={projects} onClose={() => setShowFeatureForm(false)} onSubmitted={refresh} />
+      )}
 
       {/* Campaign wizard modal */}
       {showCampaignWizard && (

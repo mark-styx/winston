@@ -11,7 +11,10 @@ import type {
   SentinelEvent,
   SessionEventData,
   ElectionInfo,
+  ProjectInfo,
+  RequestInfo,
 } from './types';
+import { buildWsUrl } from '../../utils/auth';
 
 export interface SentinelData {
   cluster: ClusterState | null;
@@ -20,6 +23,8 @@ export interface SentinelData {
   sessions: SessionInfo[];
   proposals: ProposalInfo[];
   campaigns: CampaignInfo[];
+  projects: ProjectInfo[];
+  requests: RequestInfo[];
   metrics: MetricsSummary | null;
   election: ElectionInfo | null;
   alerts: AlertNotification[];
@@ -39,6 +44,8 @@ const SentinelContext = createContext<SentinelData>({
   sessions: [],
   proposals: [],
   campaigns: [],
+  projects: [],
+  requests: [],
   metrics: null,
   election: null,
   alerts: [],
@@ -66,6 +73,8 @@ export function SentinelProvider({ children, onAlert }: SentinelProviderProps) {
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [proposals, setProposals] = useState<ProposalInfo[]>([]);
   const [campaigns, setCampaigns] = useState<CampaignInfo[]>([]);
+  const [projects, setProjects] = useState<ProjectInfo[]>([]);
+  const [requests, setRequests] = useState<RequestInfo[]>([]);
   const [metrics, setMetrics] = useState<MetricsSummary | null>(null);
   const [election, setElection] = useState<ElectionInfo | null>(null);
   const [alerts, setAlerts] = useState<AlertNotification[]>([]);
@@ -90,14 +99,17 @@ export function SentinelProvider({ children, onAlert }: SentinelProviderProps) {
       setLoading(true);
       setError(null);
 
-      const [clusterRes, jobsRes, sessionsRes, proposalsRes, metricsRes, campaignsRes] = await Promise.all([
-        fetch('/api/sentinel/cluster'),
-        fetch('/api/sentinel/jobs'),
-        fetch('/api/sentinel/sessions'),
-        fetch('/api/sentinel/proposals'),
-        fetch('/api/sentinel/metrics'),
-        fetch('/api/sentinel/campaigns'),
-      ]);
+      const [clusterRes, jobsRes, sessionsRes, proposalsRes, metricsRes, campaignsRes, projectsRes, requestsRes] =
+        await Promise.all([
+          fetch('/api/sentinel/cluster'),
+          fetch('/api/sentinel/jobs'),
+          fetch('/api/sentinel/sessions'),
+          fetch('/api/sentinel/proposals'),
+          fetch('/api/sentinel/metrics'),
+          fetch('/api/sentinel/campaigns'),
+          fetch('/api/sentinel/projects'),
+          fetch('/api/sentinel/requests'),
+        ]);
 
       const clusterData = clusterRes.ok ? ((await clusterRes.json()) as ClusterState) : null;
       const jobsData = jobsRes.ok ? ((await jobsRes.json()) as JobInfo[]) : null;
@@ -105,6 +117,8 @@ export function SentinelProvider({ children, onAlert }: SentinelProviderProps) {
       const proposalsData = proposalsRes.ok ? ((await proposalsRes.json()) as ProposalInfo[]) : null;
       const metricsData = metricsRes.ok ? ((await metricsRes.json()) as MetricsSummary) : null;
       const campaignsData = campaignsRes.ok ? ((await campaignsRes.json()) as CampaignInfo[]) : null;
+      const projectsData = projectsRes.ok ? ((await projectsRes.json()) as ProjectInfo[]) : null;
+      const requestsData = requestsRes.ok ? ((await requestsRes.json()) as RequestInfo[]) : null;
 
       if (clusterData) setCluster(clusterData);
       if (jobsData) setJobs(jobsData);
@@ -112,6 +126,8 @@ export function SentinelProvider({ children, onAlert }: SentinelProviderProps) {
       if (proposalsData) setProposals(proposalsData);
       if (metricsData) setMetrics(metricsData);
       if (campaignsData) setCampaigns(campaignsData);
+      if (projectsData) setProjects(projectsData);
+      if (requestsData) setRequests(requestsData);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to fetch cluster state');
     } finally {
@@ -122,9 +138,7 @@ export function SentinelProvider({ children, onAlert }: SentinelProviderProps) {
 
   // WebSocket for real-time updates
   useEffect(() => {
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${protocol}//${window.location.host}/ws/sentinel`;
-    const ws = new WebSocket(wsUrl);
+    const ws = new WebSocket(buildWsUrl('/ws/sentinel', {}));
     wsRef.current = ws;
 
     ws.onmessage = (event) => {
@@ -151,6 +165,9 @@ export function SentinelProvider({ children, onAlert }: SentinelProviderProps) {
             break;
           case 'campaigns':
             setCampaigns(msg.data as CampaignInfo[]);
+            break;
+          case 'requests':
+            setRequests(msg.data as RequestInfo[]);
             break;
           case 'election':
             setElection(msg.data as ElectionInfo);
@@ -241,6 +258,8 @@ export function SentinelProvider({ children, onAlert }: SentinelProviderProps) {
     sessions,
     proposals,
     campaigns,
+    projects,
+    requests,
     metrics,
     election,
     alerts,
