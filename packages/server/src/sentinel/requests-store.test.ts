@@ -150,4 +150,34 @@ describe('SentinelRequestStore realtime events', () => {
       store.listAuditEntries(request.id).some((entry) => entry.action === 'request.attachment_analysis_updated'),
     ).toBe(true);
   });
+
+  it('tracks watchers and next actions for lightweight follow-up', () => {
+    const store = new SentinelRequestStore('/tmp/winston');
+    const projectId = store.listProjects()[0]!.id;
+    const request = store.createRequest({
+      projectId,
+      type: 'feedback',
+      title: 'Need follow-up tracking',
+      reporter: 'reporter-1',
+    });
+
+    const watched = store.setWatching(request.id, 'triager-1', true, 'triager-1');
+    const nextAction = store.setNextAction(
+      request.id,
+      { owner: 'reporter', label: 'Need steps to reproduce' },
+      'triager-1',
+    );
+    const replied = store.addComment(request.id, 'Here are the steps to reproduce.', 'reporter-1');
+
+    expect(watched?.watchers).toContain('triager-1');
+    expect(nextAction?.nextActionOwner).toBe('reporter');
+    expect(nextAction?.nextActionLabel).toBe('Need steps to reproduce');
+    expect(replied.author).toBe('reporter-1');
+    expect(store.getRequest(request.id)?.nextActionOwner).toBe('team');
+    expect(store.getRequest(request.id)?.lastActivitySummary).toBe('Reporter replied');
+    expect(store.listAuditEntries(request.id).some((entry) => entry.action === 'request.watch_updated')).toBe(true);
+    expect(store.listAuditEntries(request.id).some((entry) => entry.action === 'request.next_action_updated')).toBe(
+      true,
+    );
+  });
 });

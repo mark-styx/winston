@@ -20,6 +20,11 @@ const requests: RequestInfo[] = [
     priority: 'high',
     impactArea: 'terminal',
     reporter: 'user',
+    watchers: ['local-user'],
+    nextActionOwner: 'reporter',
+    nextActionLabel: 'Need reporter reply',
+    lastActivityActor: 'triager-1',
+    lastActivitySummary: 'Waiting on reporter follow-up',
     createdAt: '2026-03-08T01:00:00.000Z',
     updatedAt: '2026-03-08T01:00:00.000Z',
   },
@@ -33,6 +38,11 @@ const requests: RequestInfo[] = [
     priority: 'critical',
     impactArea: 'ux',
     reporter: 'user',
+    watchers: ['triager-1'],
+    nextActionOwner: 'team',
+    nextActionLabel: 'Needs implementation review',
+    lastActivityActor: 'triager-1',
+    lastActivitySummary: 'triager-1 added a comment',
     createdAt: '2026-03-08T02:00:00.000Z',
     updatedAt: '2026-03-08T02:00:00.000Z',
   },
@@ -46,6 +56,10 @@ const requests: RequestInfo[] = [
     priority: 'low',
     impactArea: 'ux',
     reporter: 'user',
+    watchers: ['local-user', 'triager-1'],
+    nextActionOwner: 'none',
+    lastActivityActor: 'admin-1',
+    lastActivitySummary: 'Changed status to done',
     createdAt: '2026-03-08T04:00:00.000Z',
     updatedAt: '2026-03-09T04:00:00.000Z',
   },
@@ -54,7 +68,13 @@ const requests: RequestInfo[] = [
 beforeEach(() => {
   vi.stubGlobal(
     'fetch',
-    vi.fn().mockImplementation((url: string) => {
+    vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (url.includes('/watch')) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true }) });
+      }
+      if (url.includes('/next-action')) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true }) });
+      }
       if (url.includes('/events')) {
         return Promise.resolve({
           ok: true,
@@ -72,6 +92,9 @@ beforeEach(() => {
         });
       }
       if (url.includes('/comments')) {
+        if (init?.method === 'POST') {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve({ id: 'c-new' }) });
+        }
         return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
       }
       if (url.includes('/links')) {
@@ -120,6 +143,8 @@ describe('RequestList', () => {
     await waitFor(() => expect(screen.getAllByText('Improve terminal split UX').length).toBeGreaterThan(0));
     expect(screen.getAllByText('Clipboard paste fails').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Shipped compact mode').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Need reporter reply').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Watching').length).toBeGreaterThan(0);
 
     const selects = container.querySelectorAll('select');
     fireEvent.change(selects[0]!, { target: { value: 'p1' } });
@@ -227,5 +252,65 @@ describe('RequestList', () => {
     expect(screen.getByTestId('request-board-column-triaged')).toBeInTheDocument();
     expect(screen.getByTestId('request-board-column-done')).toBeInTheDocument();
     expect(screen.getAllByText('Clipboard paste fails').length).toBeGreaterThan(0);
+  });
+
+  it('posts follow-up and watch actions from the detail view', async () => {
+    render(<RequestList projects={projects} requests={requests} />);
+
+    await waitFor(() => expect(screen.getAllByText('Improve terminal split UX').length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByText('Improve terminal split UX')[0]!);
+    await waitFor(() => expect(screen.getByText('Unfollow updates')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Need reporter reply' }));
+    await waitFor(() =>
+      expect(
+        vi
+          .mocked(fetch)
+          .mock.calls.some(
+            ([input, init]) =>
+              input === '/api/sentinel/requests/r1/next-action' &&
+              (init as RequestInit | undefined)?.method === 'POST' &&
+              (init as RequestInit | undefined)?.body ===
+                JSON.stringify({ owner: 'reporter', label: 'Need reporter reply' }),
+          ),
+      ).toBe(true),
+    );
+
+    fireEvent.change(screen.getByDisplayValue('Leave follow-up unchanged'), { target: { value: 'team' } });
+    fireEvent.change(screen.getByPlaceholderText('Optional follow-up note'), { target: { value: 'Need logs' } });
+    fireEvent.change(screen.getByPlaceholderText('Add a comment'), { target: { value: 'Please send logs.' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Comment' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Comment' }));
+
+    await waitFor(() =>
+      expect(
+        vi.mocked(fetch).mock.calls.some(
+          ([input, init]) =>
+            input === '/api/sentinel/requests/r1/comments' &&
+            (init as RequestInit | undefined)?.method === 'POST' &&
+            (init as RequestInit | undefined)?.body ===
+              JSON.stringify({
+                body: 'Please send logs.',
+                nextActionOwner: 'team',
+                nextActionLabel: 'Need logs',
+              }),
+        ),
+      ).toBe(true),
+    );
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Unfollow updates' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Unfollow updates' }));
+    await waitFor(() =>
+      expect(
+        vi
+          .mocked(fetch)
+          .mock.calls.some(
+            ([input, init]) =>
+              input === '/api/sentinel/requests/r1/watch' &&
+              (init as RequestInit | undefined)?.method === 'POST' &&
+              (init as RequestInit | undefined)?.body === JSON.stringify({ watching: false }),
+          ),
+      ).toBe(true),
+    );
   });
 });

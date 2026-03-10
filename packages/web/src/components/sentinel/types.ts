@@ -240,6 +240,7 @@ export type RequestType = 'feature' | 'feedback' | 'bug';
 export type RequestStatus = 'new' | 'triaged' | 'planned' | 'in_progress' | 'blocked' | 'done' | 'rejected';
 export type RequestPriority = 'low' | 'medium' | 'high' | 'critical';
 export type RequestImpactArea = 'ux' | 'terminal' | 'editor' | 'agent' | 'infra' | 'other';
+export type RequestNextActionOwner = 'none' | 'reporter' | 'team';
 
 export interface ProjectInfo {
   id: string;
@@ -261,6 +262,14 @@ export interface RequestInfo {
   reproducibility?: string;
   reporter: string;
   assignee?: string;
+  watchers?: string[];
+  nextActionOwner?: RequestNextActionOwner;
+  nextActionLabel?: string;
+  nextActionUpdatedAt?: string;
+  lastActivityActor?: string;
+  lastActivitySummary?: string;
+  lastCommentAt?: string;
+  lastCommentAuthor?: string;
   createdAt: string;
   updatedAt: string;
 }

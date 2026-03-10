@@ -5,6 +5,7 @@ import type {
   ProjectInfo,
   RequestCommentInfo,
   RequestEventInfo,
+  RequestNextActionOwner,
   RequestInfo,
   RequestLinkInfo,
   RequestLinkType,
@@ -131,6 +132,31 @@ const VALID_TRANSITIONS: Record<RequestStatus, RequestStatus[]> = {
   rejected: ['triaged'],
 };
 const TERMINAL_REOPENABLE_STATUSES = new Set<RequestStatus>(['done', 'rejected', 'blocked']);
+const CURRENT_ACTOR = 'local-user';
+
+function nextActionLabel(owner: RequestNextActionOwner | undefined, label?: string): string | null {
+  if (!owner || owner === 'none') return null;
+  return label || (owner === 'reporter' ? 'Waiting on reporter reply' : 'Waiting on team follow-up');
+}
+
+function nextActionColor(owner: RequestNextActionOwner | undefined): string {
+  switch (owner) {
+    case 'reporter':
+      return '#7c2d12';
+    case 'team':
+      return '#1d4ed8';
+    default:
+      return '#334155';
+  }
+}
+
+function watcherCount(request: RequestInfo): number {
+  return request.watchers?.length ?? 0;
+}
+
+function isWatching(request: RequestInfo): boolean {
+  return (request.watchers ?? []).includes(CURRENT_ACTOR);
+}
 
 const SAVED_VIEW_COPY: Record<RequestSavedView, { label: string; description: string }> = {
   all: { label: 'All requests', description: 'See the full intake stream.' },
@@ -158,6 +184,8 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
   const [linkType, setLinkType] = useState<RequestLinkType>('session');
   const [linkExternalId, setLinkExternalId] = useState('');
   const [linkUrl, setLinkUrl] = useState('');
+  const [nextActionOwner, setNextActionOwner] = useState<'unchanged' | RequestNextActionOwner>('unchanged');
+  const [nextActionLabelDraft, setNextActionLabelDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -256,6 +284,11 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
     return () => window.clearTimeout(timer);
   }, [hasPendingAttachmentAnalysis, refreshDetail, selectedId]);
 
+  useEffect(() => {
+    setNextActionOwner('unchanged');
+    setNextActionLabelDraft('');
+  }, [selectedId]);
+
   const handleTransition = useCallback(
     async (toStatus: RequestStatus, requestedReopenReason?: string) => {
       if (!selected) return;
@@ -292,16 +325,26 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
     setBusy(true);
     setError(null);
     try {
+      const payload =
+        nextActionOwner === 'unchanged'
+          ? { body: commentBody.trim() }
+          : {
+              body: commentBody.trim(),
+              nextActionOwner,
+              nextActionLabel: nextActionOwner === 'none' ? undefined : nextActionLabelDraft.trim() || undefined,
+            };
       const res = await fetch(`/api/sentinel/requests/${selected.id}/comments`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ body: commentBody.trim() }),
+        body: JSON.stringify(payload),
       });
       if (!res.ok) {
         const body = (await res.json()) as { error?: string };
         throw new Error(body.error ?? `HTTP ${res.status}`);
       }
       setCommentBody('');
+      setNextActionOwner('unchanged');
+      setNextActionLabelDraft('');
       onRequestUpdated?.();
       await refreshDetail();
     } catch (err) {
@@ -309,7 +352,54 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
     } finally {
       setBusy(false);
     }
-  }, [commentBody, onRequestUpdated, refreshDetail, selected]);
+  }, [commentBody, nextActionLabelDraft, nextActionOwner, onRequestUpdated, refreshDetail, selected]);
+
+  const handleToggleWatching = useCallback(async () => {
+    if (!selected) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/sentinel/requests/${selected.id}/watch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ watching: !isWatching(selected) }),
+      });
+      if (!res.ok) {
+        const body = (await res.json()) as { error?: string };
+        throw new Error(body.error ?? `HTTP ${res.status}`);
+      }
+      onRequestUpdated?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update watch state');
+    } finally {
+      setBusy(false);
+    }
+  }, [onRequestUpdated, selected]);
+
+  const handleSetNextAction = useCallback(
+    async (owner: RequestNextActionOwner, label?: string) => {
+      if (!selected) return;
+      setBusy(true);
+      setError(null);
+      try {
+        const res = await fetch(`/api/sentinel/requests/${selected.id}/next-action`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ owner, label }),
+        });
+        if (!res.ok) {
+          const body = (await res.json()) as { error?: string };
+          throw new Error(body.error ?? `HTTP ${res.status}`);
+        }
+        onRequestUpdated?.();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to update next action');
+      } finally {
+        setBusy(false);
+      }
+    },
+    [onRequestUpdated, selected],
+  );
 
   const handleAddLink = useCallback(async () => {
     if (!selected || !linkExternalId.trim()) return;
@@ -553,12 +643,39 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                     style={{
                       color: '#888',
                       fontSize: 11,
-                      whiteSpace: 'nowrap',
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',
                     }}
                   >
-                    {request.description || 'No description'}
+                    {request.lastActivitySummary || request.description || 'No description'}
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+                    {nextActionLabel(request.nextActionOwner, request.nextActionLabel) && (
+                      <span
+                        style={{
+                          fontSize: 10,
+                          borderRadius: 999,
+                          padding: '2px 7px',
+                          background: nextActionColor(request.nextActionOwner),
+                          color: '#fff',
+                        }}
+                      >
+                        {nextActionLabel(request.nextActionOwner, request.nextActionLabel)}
+                      </span>
+                    )}
+                    {isWatching(request) && (
+                      <span
+                        style={{
+                          fontSize: 10,
+                          borderRadius: 999,
+                          padding: '2px 7px',
+                          background: '#065f46',
+                          color: '#d1fae5',
+                        }}
+                      >
+                        Watching
+                      </span>
+                    )}
                   </div>
                 </div>
                 <div style={{ color: '#c5c5c5' }}>{projectMap.get(request.projectId)?.name ?? 'Unknown project'}</div>
@@ -580,7 +697,12 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                 <div style={{ color: priorityColor(request.priority), fontWeight: 600, textTransform: 'capitalize' }}>
                   {request.priority}
                 </div>
-                <div style={{ color: '#999' }}>{new Date(request.updatedAt).toLocaleString()}</div>
+                <div style={{ color: '#999', display: 'grid', gap: 4 }}>
+                  <span>{new Date(request.updatedAt).toLocaleString()}</span>
+                  <span style={{ fontSize: 11, color: '#71717a' }}>
+                    {watcherCount(request)} watcher{watcherCount(request) === 1 ? '' : 's'}
+                  </span>
+                </div>
               </button>
             ))}
           </div>
@@ -656,8 +778,22 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                         >
                           <div style={{ color: '#f8fafc', fontSize: 13, fontWeight: 600 }}>{request.title}</div>
                           <div style={{ color: '#94a3b8', fontSize: 12, lineHeight: 1.5 }}>
-                            {request.description || 'No description'}
+                            {request.lastActivitySummary || request.description || 'No description'}
                           </div>
+                          {nextActionLabel(request.nextActionOwner, request.nextActionLabel) && (
+                            <div
+                              style={{
+                                color: '#fff',
+                                background: nextActionColor(request.nextActionOwner),
+                                fontSize: 10,
+                                borderRadius: 999,
+                                padding: '3px 8px',
+                                justifySelf: 'start',
+                              }}
+                            >
+                              {nextActionLabel(request.nextActionOwner, request.nextActionLabel)}
+                            </div>
+                          )}
                           <div
                             style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}
                           >
@@ -669,7 +805,8 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                             </span>
                           </div>
                           <div style={{ color: '#71717a', fontSize: 11 }}>
-                            Updated {new Date(request.updatedAt).toLocaleString()}
+                            Updated {new Date(request.updatedAt).toLocaleString()} • {watcherCount(request)} watcher
+                            {watcherCount(request) === 1 ? '' : 's'}
                           </div>
                         </button>
                       ))}
@@ -692,9 +829,113 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
               <div style={{ fontSize: 12, color: '#999', marginTop: 4 }}>
                 {projectMap.get(selected.projectId)?.name ?? 'Unknown project'} • {selected.type}
               </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+                {nextActionLabel(selected.nextActionOwner, selected.nextActionLabel) && (
+                  <span
+                    style={{
+                      fontSize: 11,
+                      borderRadius: 999,
+                      padding: '4px 9px',
+                      background: nextActionColor(selected.nextActionOwner),
+                      color: '#fff',
+                    }}
+                  >
+                    {nextActionLabel(selected.nextActionOwner, selected.nextActionLabel)}
+                  </span>
+                )}
+                <span
+                  style={{
+                    fontSize: 11,
+                    borderRadius: 999,
+                    padding: '4px 9px',
+                    background: isWatching(selected) ? '#065f46' : '#1f2937',
+                    color: isWatching(selected) ? '#d1fae5' : '#cbd5e1',
+                  }}
+                >
+                  {watcherCount(selected)} watcher{watcherCount(selected) === 1 ? '' : 's'}
+                </span>
+              </div>
             </div>
 
             <p style={{ margin: 0, color: '#d4d4d4', fontSize: 13 }}>{selected.description || 'No description.'}</p>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleToggleWatching()}
+                style={{
+                  padding: '7px 10px',
+                  borderRadius: 999,
+                  border: '1px solid #3f3f46',
+                  background: isWatching(selected) ? 'rgba(6, 95, 70, 0.2)' : '#1f2937',
+                  color: '#e5e7eb',
+                  cursor: busy ? 'not-allowed' : 'pointer',
+                }}
+              >
+                {isWatching(selected) ? 'Unfollow updates' : 'Follow updates'}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleSetNextAction('reporter', 'Need reporter reply')}
+                style={{
+                  padding: '7px 10px',
+                  borderRadius: 999,
+                  border: '1px solid #7c2d12',
+                  background: 'rgba(124, 45, 18, 0.18)',
+                  color: '#fdba74',
+                  cursor: busy ? 'not-allowed' : 'pointer',
+                }}
+              >
+                Need reporter reply
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleSetNextAction('team', 'Needs team follow-up')}
+                style={{
+                  padding: '7px 10px',
+                  borderRadius: 999,
+                  border: '1px solid #1d4ed8',
+                  background: 'rgba(29, 78, 216, 0.16)',
+                  color: '#bfdbfe',
+                  cursor: busy ? 'not-allowed' : 'pointer',
+                }}
+              >
+                Needs team follow-up
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleSetNextAction('none')}
+                style={{
+                  padding: '7px 10px',
+                  borderRadius: 999,
+                  border: '1px solid #334155',
+                  background: '#111827',
+                  color: '#cbd5e1',
+                  cursor: busy ? 'not-allowed' : 'pointer',
+                }}
+              >
+                Clear follow-up
+              </button>
+            </div>
+            {(selected.lastActivitySummary || selected.lastActivityActor) && (
+              <div
+                style={{
+                  border: '1px solid #2f2f35',
+                  borderRadius: 10,
+                  padding: '10px 12px',
+                  background: 'rgba(18, 18, 18, 0.85)',
+                  color: '#cbd5e1',
+                  fontSize: 12,
+                }}
+              >
+                Latest update: {selected.lastActivitySummary || 'Activity updated'}
+                {selected.lastActivityActor ? ` by ${selected.lastActivityActor}` : ''}
+                {selected.updatedAt ? ` • ${new Date(selected.updatedAt).toLocaleString()}` : ''}
+              </div>
+            )}
             {(() => {
               const nextStatuses = VALID_TRANSITIONS[selected.status] ?? [];
               const showReopen = TERMINAL_REOPENABLE_STATUSES.has(selected.status) && nextStatuses.includes('triaged');
@@ -1025,30 +1266,51 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                   </div>
                 ))}
               </div>
-              <div style={{ marginTop: 8, display: 'flex', gap: 6 }}>
-                <input
-                  style={inputStyle}
-                  value={commentBody}
-                  onChange={(e) => setCommentBody(e.target.value)}
-                  placeholder="Add a comment"
-                />
-                <button
-                  type="button"
-                  onClick={() => void handleAddComment()}
-                  disabled={busy || !commentBody.trim()}
-                  style={{
-                    padding: '7px 10px',
-                    borderRadius: 4,
-                    border: '1px solid #444',
-                    background: '#2563eb',
-                    color: '#fff',
-                    fontSize: 12,
-                    cursor: busy || !commentBody.trim() ? 'not-allowed' : 'pointer',
-                    opacity: busy || !commentBody.trim() ? 0.5 : 1,
-                  }}
-                >
-                  Comment
-                </button>
+              <div style={{ marginTop: 8, display: 'grid', gap: 6 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                  <select
+                    style={inputStyle}
+                    value={nextActionOwner}
+                    onChange={(e) => setNextActionOwner(e.target.value as 'unchanged' | RequestNextActionOwner)}
+                  >
+                    <option value="unchanged">Leave follow-up unchanged</option>
+                    <option value="reporter">Request reporter reply</option>
+                    <option value="team">Needs team follow-up</option>
+                    <option value="none">Clear follow-up</option>
+                  </select>
+                  <input
+                    style={inputStyle}
+                    value={nextActionLabelDraft}
+                    onChange={(e) => setNextActionLabelDraft(e.target.value)}
+                    placeholder="Optional follow-up note"
+                    disabled={nextActionOwner === 'unchanged' || nextActionOwner === 'none'}
+                  />
+                </div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input
+                    style={inputStyle}
+                    value={commentBody}
+                    onChange={(e) => setCommentBody(e.target.value)}
+                    placeholder="Add a comment"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleAddComment()}
+                    disabled={busy || !commentBody.trim()}
+                    style={{
+                      padding: '7px 10px',
+                      borderRadius: 4,
+                      border: '1px solid #444',
+                      background: '#2563eb',
+                      color: '#fff',
+                      fontSize: 12,
+                      cursor: busy || !commentBody.trim() ? 'not-allowed' : 'pointer',
+                      opacity: busy || !commentBody.trim() ? 0.5 : 1,
+                    }}
+                  >
+                    Comment
+                  </button>
+                </div>
               </div>
             </div>
           </div>

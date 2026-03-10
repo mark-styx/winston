@@ -4,6 +4,7 @@ export type SentinelRequestType = 'feature' | 'feedback' | 'bug';
 export type SentinelRequestStatus = 'new' | 'triaged' | 'planned' | 'in_progress' | 'blocked' | 'done' | 'rejected';
 export type SentinelRequestPriority = 'low' | 'medium' | 'high' | 'critical';
 export type SentinelImpactArea = 'ux' | 'terminal' | 'editor' | 'agent' | 'infra' | 'other';
+export type SentinelRequestNextActionOwner = 'none' | 'reporter' | 'team';
 
 export interface SentinelProject {
   id: string;
@@ -25,6 +26,14 @@ export interface SentinelRequest {
   reproducibility?: string;
   reporter: string;
   assignee?: string;
+  watchers: string[];
+  nextActionOwner: SentinelRequestNextActionOwner;
+  nextActionLabel?: string;
+  nextActionUpdatedAt?: string;
+  lastActivityActor?: string;
+  lastActivitySummary?: string;
+  lastCommentAt?: string;
+  lastCommentAuthor?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -146,6 +155,11 @@ export interface UpdateRequestInput {
   reopenReason?: string;
 }
 
+export interface SetRequestNextActionInput {
+  owner: SentinelRequestNextActionOwner;
+  label?: string;
+}
+
 export interface RequestQuery {
   projectId?: string;
   type?: SentinelRequestType;
@@ -218,6 +232,7 @@ export class SentinelRequestStore {
 
   createRequest(input: CreateRequestInput): SentinelRequest {
     const now = nowIso();
+    const reporter = input.reporter?.trim() || 'local-user';
     const request: SentinelRequest = {
       id: randomUUID(),
       projectId: input.projectId,
@@ -228,8 +243,14 @@ export class SentinelRequestStore {
       priority: input.priority ?? 'medium',
       impactArea: input.impactArea ?? 'other',
       reproducibility: input.reproducibility?.trim() || undefined,
-      reporter: input.reporter?.trim() || 'local-user',
+      reporter,
       assignee: input.assignee?.trim() || undefined,
+      watchers: [reporter],
+      nextActionOwner: 'team',
+      nextActionLabel: 'Needs triage',
+      nextActionUpdatedAt: now,
+      lastActivityActor: reporter,
+      lastActivitySummary: 'Request created',
       createdAt: now,
       updatedAt: now,
     };
@@ -287,6 +308,21 @@ export class SentinelRequestStore {
     const existing = this.requests.get(id);
     if (!existing) return undefined;
 
+    const nextAction =
+      input.status === 'done' || input.status === 'rejected'
+        ? { owner: 'none' as const, label: undefined }
+        : input.status === 'triaged' && existing.status !== 'triaged'
+          ? { owner: 'team' as const, label: 'Triaged and ready for planning' }
+          : null;
+    const summary =
+      input.status !== undefined && input.status !== existing.status
+        ? `Changed status to ${input.status.replace('_', ' ')}`
+        : input.assignee !== undefined && input.assignee !== existing.assignee
+          ? input.assignee
+            ? `Assigned to ${input.assignee}`
+            : 'Assignment cleared'
+          : 'Updated request details';
+
     const updated: SentinelRequest = {
       ...existing,
       title: input.title?.trim() ?? existing.title,
@@ -297,6 +333,11 @@ export class SentinelRequestStore {
       assignee: input.assignee === undefined ? existing.assignee : input.assignee.trim() || undefined,
       reproducibility:
         input.reproducibility === undefined ? existing.reproducibility : input.reproducibility.trim() || undefined,
+      nextActionOwner: nextAction?.owner ?? existing.nextActionOwner,
+      nextActionLabel: nextAction?.owner === 'none' ? undefined : (nextAction?.label ?? existing.nextActionLabel),
+      nextActionUpdatedAt: nextAction ? nowIso() : existing.nextActionUpdatedAt,
+      lastActivityActor: actor,
+      lastActivitySummary: summary,
       updatedAt: nowIso(),
     };
 
@@ -338,6 +379,91 @@ export class SentinelRequestStore {
     return updated;
   }
 
+  setWatching(id: string, watcher: string, watching: boolean, actor = 'local-user'): SentinelRequest | undefined {
+    const existing = this.requests.get(id);
+    const normalizedWatcher = watcher.trim();
+    if (!existing || !normalizedWatcher) return existing;
+
+    const current = new Set(existing.watchers);
+    const hadWatcher = current.has(normalizedWatcher);
+    if (watching) current.add(normalizedWatcher);
+    else current.delete(normalizedWatcher);
+    if (hadWatcher === watching) return existing;
+
+    const updatedAt = nowIso();
+    const updated: SentinelRequest = {
+      ...existing,
+      watchers: [...current].sort((a, b) => a.localeCompare(b)),
+      lastActivityActor: actor,
+      lastActivitySummary: watching ? `${normalizedWatcher} started watching` : `${normalizedWatcher} stopped watching`,
+      updatedAt,
+    };
+    this.requests.set(id, updated);
+    this.appendEvent(id, {
+      actor,
+      eventType: 'updated',
+      payload: { watcher: normalizedWatcher, watching, watchers: updated.watchers },
+    });
+    this.appendAudit({
+      requestId: id,
+      projectId: updated.projectId,
+      actor,
+      action: 'request.watch_updated',
+      details: { watcher: normalizedWatcher, watching, watchers: updated.watchers, request: updated },
+    });
+    this.emit({
+      type: 'request.updated',
+      requestId: id,
+      projectId: updated.projectId,
+      at: updated.updatedAt,
+      actor,
+      payload: { watcher: normalizedWatcher, watching, request: updated },
+    });
+    return updated;
+  }
+
+  setNextAction(id: string, input: SetRequestNextActionInput, actor = 'local-user'): SentinelRequest | undefined {
+    const existing = this.requests.get(id);
+    if (!existing) return undefined;
+    const owner = input.owner;
+    const label = owner === 'none' ? undefined : input.label?.trim() || undefined;
+    if (existing.nextActionOwner === owner && existing.nextActionLabel === label) return existing;
+
+    const updatedAt = nowIso();
+    const updated: SentinelRequest = {
+      ...existing,
+      nextActionOwner: owner,
+      nextActionLabel: label,
+      nextActionUpdatedAt: updatedAt,
+      lastActivityActor: actor,
+      lastActivitySummary:
+        owner === 'none' ? 'Cleared next action' : `Waiting on ${owner === 'reporter' ? 'reporter' : 'team'} follow-up`,
+      updatedAt,
+    };
+    this.requests.set(id, updated);
+    this.appendEvent(id, {
+      actor,
+      eventType: 'updated',
+      payload: { nextActionOwner: owner, nextActionLabel: label },
+    });
+    this.appendAudit({
+      requestId: id,
+      projectId: updated.projectId,
+      actor,
+      action: 'request.next_action_updated',
+      details: { nextActionOwner: owner, nextActionLabel: label, request: updated },
+    });
+    this.emit({
+      type: 'request.updated',
+      requestId: id,
+      projectId: updated.projectId,
+      at: updated.updatedAt,
+      actor,
+      payload: { nextActionOwner: owner, nextActionLabel: label, request: updated },
+    });
+    return updated;
+  }
+
   listEvents(requestId: string): SentinelRequestEvent[] {
     return (this.events.get(requestId) ?? []).slice().sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
@@ -363,7 +489,21 @@ export class SentinelRequestStore {
     });
     const request = this.requests.get(requestId);
     if (request) {
-      const updated = { ...request, updatedAt: nowIso() };
+      const updatedAt = nowIso();
+      const reporterReplied = request.nextActionOwner === 'reporter' && created.author === request.reporter;
+      const teamReplied = request.nextActionOwner === 'team' && created.author !== request.reporter;
+      const updated = {
+        ...request,
+        nextActionOwner: reporterReplied ? 'team' : teamReplied ? 'none' : request.nextActionOwner,
+        nextActionLabel: reporterReplied ? 'Reporter replied' : teamReplied ? undefined : request.nextActionLabel,
+        nextActionUpdatedAt: reporterReplied || teamReplied ? updatedAt : request.nextActionUpdatedAt,
+        lastCommentAt: created.createdAt,
+        lastCommentAuthor: created.author,
+        lastActivityActor: created.author,
+        lastActivitySummary:
+          created.author === request.reporter ? 'Reporter replied' : `${created.author} added a comment`,
+        updatedAt,
+      };
       this.requests.set(requestId, updated);
       this.appendAudit({
         requestId,
@@ -406,7 +546,12 @@ export class SentinelRequestStore {
     });
     const request = this.requests.get(requestId);
     if (request) {
-      const updated = { ...request, updatedAt: nowIso() };
+      const updated = {
+        ...request,
+        lastActivityActor: 'system',
+        lastActivitySummary: `Linked ${linkType} ${created.externalId}`,
+        updatedAt: nowIso(),
+      };
       this.requests.set(requestId, updated);
       this.appendAudit({
         requestId,
@@ -466,7 +611,15 @@ export class SentinelRequestStore {
     });
     const request = this.requests.get(requestId);
     if (request) {
-      const updated = { ...request, updatedAt: nowIso() };
+      const updated = {
+        ...request,
+        lastActivityActor: actor,
+        lastActivitySummary:
+          created.kind === 'screenshot'
+            ? `Added screenshot ${created.filename}`
+            : `Added attachment ${created.filename}`,
+        updatedAt: nowIso(),
+      };
       this.requests.set(requestId, updated);
       this.appendAudit({
         requestId,
@@ -543,7 +696,17 @@ export class SentinelRequestStore {
 
     const request = this.requests.get(requestId);
     if (request) {
-      const updatedRequest = { ...request, updatedAt: nowIso() };
+      const updatedRequest = {
+        ...request,
+        lastActivityActor: actor,
+        lastActivitySummary:
+          updatedAttachment.analysisStatus === 'complete'
+            ? `Screenshot analysis ready for ${updatedAttachment.filename}`
+            : updatedAttachment.analysisStatus === 'failed'
+              ? `Screenshot analysis failed for ${updatedAttachment.filename}`
+              : `Screenshot analysis ${updatedAttachment.analysisStatus} for ${updatedAttachment.filename}`,
+        updatedAt: nowIso(),
+      };
       this.requests.set(requestId, updatedRequest);
       this.appendAudit({
         requestId,

@@ -10,6 +10,7 @@ import {
   SENTINEL_REQUEST_STATUSES,
   SENTINEL_REQUEST_TYPES,
   SentinelRequestStore,
+  type SentinelRequestNextActionOwner,
   type SentinelRequestType,
   type SentinelScreenshotAnalysis,
 } from '../sentinel/requests-store.js';
@@ -30,6 +31,10 @@ function errorMessage(err: unknown, fallback: string): string {
 
 function isOneOf<T extends readonly string[]>(values: T, value: unknown): value is T[number] {
   return typeof value === 'string' && values.includes(value);
+}
+
+function isNextActionOwner(value: unknown): value is SentinelRequestNextActionOwner {
+  return value === 'none' || value === 'reporter' || value === 'team';
 }
 
 function parseRole(rawRole: string | undefined): SentinelRole {
@@ -329,6 +334,41 @@ export function registerSentinelApi(
 
   app.post<{
     Params: { id: string };
+    Body: { watching?: boolean; watcher?: string };
+  }>('/api/sentinel/requests/:id/watch', async (req, reply) => {
+    const ctx = getActorContext(req.headers);
+    if (!hasRole(ctx, 'contributor', 'triager', 'admin')) {
+      return reply.status(403).send({ error: 'insufficient role for watch updates' });
+    }
+    const watcher = req.body.watcher?.trim() || ctx.actor;
+    const watching = req.body.watching ?? true;
+    const updated = requestStore.setWatching(req.params.id, watcher, watching, ctx.actor);
+    if (!updated) return reply.status(404).send({ error: 'request not found' });
+    return updated;
+  });
+
+  app.post<{
+    Params: { id: string };
+    Body: { owner?: string; label?: string };
+  }>('/api/sentinel/requests/:id/next-action', async (req, reply) => {
+    const ctx = getActorContext(req.headers);
+    if (!hasRole(ctx, 'contributor', 'triager', 'admin')) {
+      return reply.status(403).send({ error: 'insufficient role for next-action updates' });
+    }
+    if (!isNextActionOwner(req.body.owner)) {
+      return reply.status(400).send({ error: 'owner must be one of: none, reporter, team' });
+    }
+    const updated = requestStore.setNextAction(
+      req.params.id,
+      { owner: req.body.owner, label: req.body.label },
+      ctx.actor,
+    );
+    if (!updated) return reply.status(404).send({ error: 'request not found' });
+    return updated;
+  });
+
+  app.post<{
+    Params: { id: string };
     Body: { toStatus?: string; actor?: string; reopenReason?: string };
   }>('/api/sentinel/requests/:id/transition', async (req, reply) => {
     const ctx = getActorContext(req.headers);
@@ -370,7 +410,7 @@ export function registerSentinelApi(
 
   app.post<{
     Params: { id: string };
-    Body: { body?: string; author?: string };
+    Body: { body?: string; author?: string; nextActionOwner?: string; nextActionLabel?: string };
   }>('/api/sentinel/requests/:id/comments', async (req, reply) => {
     const ctx = getActorContext(req.headers);
     if (!hasRole(ctx, 'contributor', 'triager', 'admin')) {
@@ -380,7 +420,18 @@ export function registerSentinelApi(
     if (!request) return reply.status(404).send({ error: 'request not found' });
     const body = req.body.body?.trim();
     if (!body) return reply.status(400).send({ error: 'body is required' });
-    return requestStore.addComment(req.params.id, body, req.body.author || ctx.actor);
+    if (req.body.nextActionOwner !== undefined && !isNextActionOwner(req.body.nextActionOwner)) {
+      return reply.status(400).send({ error: 'nextActionOwner must be one of: none, reporter, team' });
+    }
+    const comment = requestStore.addComment(req.params.id, body, req.body.author || ctx.actor);
+    if (req.body.nextActionOwner !== undefined) {
+      requestStore.setNextAction(
+        req.params.id,
+        { owner: req.body.nextActionOwner, label: req.body.nextActionLabel },
+        ctx.actor,
+      );
+    }
+    return comment;
   });
 
   app.get<{ Params: { id: string } }>('/api/sentinel/requests/:id/links', async (req, reply) => {

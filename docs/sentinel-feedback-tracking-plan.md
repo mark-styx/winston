@@ -29,7 +29,7 @@ Current gaps:
 - Intake still needs to feel safe and obvious for non-technical users.
 - Screenshot evidence was not first-class in the request model.
 - Screenshot parsing still degrades on non-macOS hosts without a local OCR path.
-- Board view, watchers, and deeper lifecycle metadata are still missing.
+- Deeper lifecycle metadata such as milestones, due dates, and per-request notifications are still missing.
 
 ## Product Scope (v1)
 
@@ -98,6 +98,12 @@ Acceptance criteria:
 - Every status update writes an immutable timeline event.
 - Invalid transitions are rejected with clear UI error.
 - Users can see current owner and next expected action.
+
+Delivered in Winston:
+
+- Requests now track watcher lists so reporters automatically follow their own requests and triagers can opt in to updates
+- Requests now expose lightweight `next action` metadata (`team`, `reporter`, or clear) for reply routing
+- Request summaries now carry latest activity actor/summary so status changes and replies are visible from the list view
 
 ### P3. Tracking UX (List + Detail)
 
