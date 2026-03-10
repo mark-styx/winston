@@ -59,7 +59,8 @@ export function getFilteredRequests(
       if (filters.status !== 'all' && request.status !== filters.status) return false;
       if (filters.priority !== 'all' && request.priority !== filters.priority) return false;
       if (!query) return true;
-      const haystack = `${request.title}\n${request.description}\n${request.reporter}`.toLowerCase();
+      const haystack =
+        `${request.title}\n${request.description}\n${request.reporter}\n${request.affectedScope ?? ''}`.toLowerCase();
       return haystack.includes(query);
     })
     .sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));

@@ -433,6 +433,13 @@ Dependencies:
 - Stable request search and request IDs
 - Better request detail and board presentation from R2 and R3
 
+Delivered in Winston:
+
+- Request intake now captures concrete impact metadata: affected users, blocking flag, and affected team/account/workflow
+- Intake warns on likely duplicate open requests in the same project before submission
+- Requests can now be linked to a canonical request as duplicates without losing the incoming report
+- Canonical requests now expose rolled-up duplicate count, aggregate affected users, and aggregate blocking reports in list/detail views
+
 ### R5. Public-Facing Updates
 
 Problem:

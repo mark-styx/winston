@@ -19,6 +19,12 @@ const requests: RequestInfo[] = [
     status: 'new',
     priority: 'high',
     impactArea: 'terminal',
+    affectedUsers: 3,
+    isBlocking: true,
+    affectedScope: 'Support team',
+    duplicateCount: 1,
+    aggregateAffectedUsers: 5,
+    aggregateBlockingCount: 2,
     reporter: 'user',
     watchers: ['local-user'],
     nextActionOwner: 'reporter',
@@ -62,6 +68,24 @@ const requests: RequestInfo[] = [
     lastActivitySummary: 'Changed status to done',
     createdAt: '2026-03-08T04:00:00.000Z',
     updatedAt: '2026-03-09T04:00:00.000Z',
+  },
+  {
+    id: 'r4',
+    projectId: 'p1',
+    type: 'bug',
+    title: 'Terminal resize layout regression',
+    description: 'Another report about the terminal layout after resizing.',
+    status: 'triaged',
+    priority: 'high',
+    impactArea: 'terminal',
+    reporter: 'other-user',
+    duplicateCount: 2,
+    aggregateAffectedUsers: 9,
+    watchers: ['triager-1'],
+    nextActionOwner: 'team',
+    nextActionLabel: 'Needs implementation review',
+    createdAt: '2026-03-08T05:00:00.000Z',
+    updatedAt: '2026-03-09T05:00:00.000Z',
   },
 ];
 
@@ -114,6 +138,12 @@ beforeEach(() => {
         return Promise.resolve({ ok: true, json: () => Promise.resolve(notifications) });
       }
       if (url.includes('/watch')) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true }) });
+      }
+      if (url.includes('/duplicate')) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true }) });
+      }
+      if (url.includes('/api/sentinel/requests/r1') && init?.method === 'PATCH') {
         return Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true }) });
       }
       if (url.includes('/next-action')) {
@@ -467,6 +497,55 @@ describe('RequestList', () => {
               input === '/api/sentinel/requests/r1/watch' &&
               (init as RequestInit | undefined)?.method === 'POST' &&
               (init as RequestInit | undefined)?.body === JSON.stringify({ watching: false }),
+          ),
+      ).toBe(true),
+    );
+  });
+
+  it('saves impact metadata and links a duplicate request', async () => {
+    render(<RequestList projects={projects} requests={requests} />);
+
+    await waitFor(() => expect(screen.getAllByText('Improve terminal split UX').length).toBeGreaterThan(0));
+    expect(screen.getByText('5 affected • 2 blocking reports • 1 duplicate • Support team')).toBeInTheDocument();
+    fireEvent.click(screen.getAllByText('Improve terminal split UX')[0]!);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Blocking' })).toBeInTheDocument());
+
+    fireEvent.change(screen.getByPlaceholderText('Affected users'), { target: { value: '12' } });
+    fireEvent.change(screen.getByPlaceholderText('Affected team, account, or workflow'), {
+      target: { value: 'Customer success' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Blocking' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save impact' }));
+
+    await waitFor(() =>
+      expect(
+        vi.mocked(fetch).mock.calls.some(
+          ([input, init]) =>
+            input === '/api/sentinel/requests/r1' &&
+            (init as RequestInit | undefined)?.method === 'PATCH' &&
+            (init as RequestInit | undefined)?.body ===
+              JSON.stringify({
+                affectedUsers: 12,
+                isBlocking: false,
+                affectedScope: 'Customer success',
+              }),
+        ),
+      ).toBe(true),
+    );
+
+    const selects = screen.getAllByRole('combobox');
+    fireEvent.change(selects[4] as HTMLSelectElement, { target: { value: 'r4' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Mark duplicate' }));
+
+    await waitFor(() =>
+      expect(
+        vi
+          .mocked(fetch)
+          .mock.calls.some(
+            ([input, init]) =>
+              input === '/api/sentinel/requests/r1/duplicate' &&
+              (init as RequestInit | undefined)?.method === 'POST' &&
+              (init as RequestInit | undefined)?.body === JSON.stringify({ canonicalId: 'r4' }),
           ),
       ).toBe(true),
     );

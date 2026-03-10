@@ -221,4 +221,46 @@ describe('SentinelRequestStore realtime events', () => {
     expect(markedAll.every((entry) => entry.readAt)).toBe(true);
     expect(store.listNotifications('reporter-1', { unreadOnly: true })).toHaveLength(0);
   });
+
+  it('finds similar requests and rolls duplicate impact into a canonical request', () => {
+    const store = new SentinelRequestStore('/tmp/winston');
+    const projectId = store.listProjects()[0]!.id;
+    const canonical = store.createRequest({
+      projectId,
+      type: 'bug',
+      title: 'Terminal prompt is clipped after resize',
+      description: 'After resizing the terminal pane, the prompt overlaps the bottom border.',
+      impactArea: 'terminal',
+      affectedUsers: 4,
+      isBlocking: true,
+      affectedScope: 'Support',
+      reporter: 'reporter-1',
+    });
+    const duplicate = store.createRequest({
+      projectId,
+      type: 'bug',
+      title: 'Prompt gets cut off after resize',
+      description: 'The prompt overlaps the bottom border after resizing terminal panes.',
+      impactArea: 'terminal',
+      affectedUsers: 7,
+      reporter: 'reporter-2',
+    });
+
+    const matches = store.findSimilarRequests({
+      projectId,
+      title: 'Terminal prompt clipped after resize',
+      description: 'Prompt overlaps the bottom border after resizing',
+    });
+    expect(matches[0]?.request.id).toBe(canonical.id);
+    expect(matches[0]?.reasons).toContain('Similar title');
+
+    const updatedDuplicate = store.setDuplicateOf(duplicate.id, canonical.id, 'triager-1');
+    expect(updatedDuplicate?.duplicateOfId).toBe(canonical.id);
+
+    const canonicalView = store.getRequestView(canonical.id);
+    expect(canonicalView?.duplicateCount).toBe(1);
+    expect(canonicalView?.aggregateAffectedUsers).toBe(11);
+    expect(canonicalView?.aggregateBlockingCount).toBe(1);
+    expect(canonicalView?.duplicateRequestIds).toEqual([duplicate.id]);
+  });
 });

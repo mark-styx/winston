@@ -6,6 +6,7 @@ import type {
   RequestPriority,
   RequestScreenshotAnalysis,
   RequestType,
+  SimilarRequestInfo,
 } from './types.js';
 
 interface FeatureFormProps {
@@ -145,11 +146,16 @@ export default function FeatureForm({ projects, onClose, onSubmitted }: FeatureF
   const [description, setDescription] = useState('');
   const [priority, setPriority] = useState<RequestPriority>('medium');
   const [impactArea, setImpactArea] = useState<RequestImpactArea>('other');
+  const [affectedUsers, setAffectedUsers] = useState('');
+  const [isBlocking, setIsBlocking] = useState(false);
+  const [affectedScope, setAffectedScope] = useState('');
   const [reproducibility, setReproducibility] = useState('');
   const [attachments, setAttachments] = useState<LocalAttachment[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
+  const [similarRequests, setSimilarRequests] = useState<SimilarRequestInfo[]>([]);
+  const [loadingSimilar, setLoadingSimilar] = useState(false);
   const attachmentsRef = useRef<LocalAttachment[]>([]);
 
   useEffect(() => {
@@ -181,6 +187,12 @@ export default function FeatureForm({ projects, onClose, onSubmitted }: FeatureF
   const imageAttachments = attachments.filter((attachment) => attachment.file.type.startsWith('image/'));
   const currentPrompt = REQUEST_TYPE_COPY[requestType].prompt;
   const analysisReady = imageAttachments.some((attachment) => attachment.analysis);
+  const parsedAffectedUsers = useMemo(() => {
+    const trimmed = affectedUsers.trim();
+    if (!trimmed) return undefined;
+    const next = Number.parseInt(trimmed, 10);
+    return Number.isFinite(next) && next > 0 ? next : undefined;
+  }, [affectedUsers]);
 
   const applyAnalysisToDraft = useCallback((analysis: RequestScreenshotAnalysis) => {
     setTitle((current) => current || analysis.suggestedTitle || 'Visual feedback from screenshot');
@@ -372,6 +384,45 @@ export default function FeatureForm({ projects, onClose, onSubmitted }: FeatureF
     setPhase('review');
   }, [description, rawIdea, title]);
 
+  useEffect(() => {
+    if (phase !== 'review' || !projectId || !title.trim()) {
+      setSimilarRequests([]);
+      setLoadingSimilar(false);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setLoadingSimilar(true);
+      try {
+        const res = await fetch('/api/sentinel/requests/similar', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            projectId,
+            title: title.trim(),
+            description: [rawIdea, description].filter(Boolean).join('\n\n'),
+            limit: 3,
+          }),
+          signal: controller.signal,
+        });
+        if (!res.ok) {
+          const body = (await res.json()) as { error?: string };
+          throw new Error(body.error ?? `HTTP ${res.status}`);
+        }
+        setSimilarRequests((await res.json()) as SimilarRequestInfo[]);
+      } catch (err) {
+        if ((err as Error).name === 'AbortError') return;
+        setSimilarRequests([]);
+      } finally {
+        setLoadingSimilar(false);
+      }
+    }, 240);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [description, phase, projectId, rawIdea, title]);
+
   const handleSubmit = useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault();
@@ -397,6 +448,9 @@ export default function FeatureForm({ projects, onClose, onSubmitted }: FeatureF
             description,
             priority,
             impactArea,
+            affectedUsers: parsedAffectedUsers,
+            isBlocking,
+            affectedScope: affectedScope.trim() || undefined,
             reproducibility,
           }),
         });
@@ -447,8 +501,11 @@ export default function FeatureForm({ projects, onClose, onSubmitted }: FeatureF
       impactArea,
       onClose,
       onSubmitted,
+      parsedAffectedUsers,
       priority,
       rawIdea,
+      affectedScope,
+      isBlocking,
       reproducibility,
       requestType,
       resolveProject,
@@ -1023,6 +1080,114 @@ export default function FeatureForm({ projects, onClose, onSubmitted }: FeatureF
                     placeholder="Always, sometimes, once, or steps to reproduce"
                   />
                 </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '0.8fr 0.9fr 1.2fr', gap: 10 }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: 12, color: '#94a3b8', marginBottom: 6 }}>
+                    Affected users
+                  </label>
+                  <input
+                    style={inputStyle}
+                    inputMode="numeric"
+                    value={affectedUsers}
+                    onChange={(e) => setAffectedUsers(e.target.value.replace(/[^\d]/g, ''))}
+                    placeholder="How many people?"
+                  />
+                </div>
+                <label
+                  style={{
+                    display: 'grid',
+                    gap: 8,
+                    alignContent: 'start',
+                    color: '#e5e7eb',
+                    fontSize: 12,
+                  }}
+                >
+                  <span style={{ color: '#94a3b8' }}>Does this block work?</span>
+                  <button
+                    type="button"
+                    onClick={() => setIsBlocking((current) => !current)}
+                    style={{
+                      ...inputStyle,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <span>{isBlocking ? 'Blocking' : 'Not blocking'}</span>
+                    <span style={{ color: isBlocking ? '#fca5a5' : '#94a3b8' }}>{isBlocking ? 'Yes' : 'No'}</span>
+                  </button>
+                </label>
+                <div>
+                  <label style={{ display: 'block', fontSize: 12, color: '#94a3b8', marginBottom: 6 }}>
+                    Affected team or account
+                  </label>
+                  <input
+                    style={inputStyle}
+                    value={affectedScope}
+                    onChange={(e) => setAffectedScope(e.target.value)}
+                    placeholder="Which team, customer, or workflow is affected?"
+                  />
+                </div>
+              </div>
+
+              <div
+                style={{
+                  border: '1px solid #243041',
+                  borderRadius: 12,
+                  padding: 12,
+                  background: 'rgba(15, 23, 42, 0.42)',
+                  display: 'grid',
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'center' }}>
+                  <div>
+                    <div style={{ color: '#f8fafc', fontSize: 13, fontWeight: 700 }}>Similar open requests</div>
+                    <div style={{ color: '#94a3b8', fontSize: 12 }}>
+                      Winston checks for likely duplicates before this goes into triage.
+                    </div>
+                  </div>
+                  {loadingSimilar && <div style={{ color: '#93c5fd', fontSize: 12 }}>Checking...</div>}
+                </div>
+                {similarRequests.length === 0 && !loadingSimilar && (
+                  <div style={{ color: '#64748b', fontSize: 12 }}>No close matches found in this project.</div>
+                )}
+                {similarRequests.length > 0 && (
+                  <div style={{ display: 'grid', gap: 8 }}>
+                    <div style={{ color: '#fbbf24', fontSize: 12 }}>
+                      A similar request already exists. Submit this if it is still a separate report; triage can roll it
+                      into the canonical request later.
+                    </div>
+                    {similarRequests.map((match) => (
+                      <div
+                        key={match.request.id}
+                        style={{
+                          border: '1px solid #3f3f46',
+                          borderRadius: 10,
+                          padding: '9px 10px',
+                          background: 'rgba(10, 14, 20, 0.76)',
+                          display: 'grid',
+                          gap: 4,
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
+                          <div style={{ color: '#e5e7eb', fontSize: 12, fontWeight: 600 }}>{match.request.title}</div>
+                          <div style={{ color: '#93c5fd', fontSize: 11 }}>{Math.round(match.score * 100)}% match</div>
+                        </div>
+                        <div style={{ color: '#94a3b8', fontSize: 11 }}>
+                          {match.request.status.replace('_', ' ')} • {match.request.priority} priority
+                          {match.request.duplicateCount ? ` • ${match.request.duplicateCount} duplicates` : ''}
+                        </div>
+                        {match.reasons.length > 0 && (
+                          <div style={{ color: '#cbd5e1', fontSize: 11 }}>{match.reasons.join(' • ')}</div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </section>
 

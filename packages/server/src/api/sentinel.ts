@@ -109,10 +109,7 @@ function normalizeScreenshotAnalysis(analysis: SentinelScreenshotAnalysis): Sent
 
 function serializeRequest(requestStore: SentinelRequestStore, request: { id: string } | null | undefined) {
   if (!request) return request;
-  return {
-    ...request,
-    links: requestStore.listLinks(request.id),
-  };
+  return requestStore.getRequestView(request.id) ?? null;
 }
 
 export function registerSentinelApi(
@@ -218,6 +215,9 @@ export function registerSentinelApi(
       description?: string;
       priority?: string;
       impactArea?: string;
+      affectedUsers?: number;
+      isBlocking?: boolean;
+      affectedScope?: string;
       reproducibility?: string;
       reporter?: string;
       assignee?: string;
@@ -227,7 +227,20 @@ export function registerSentinelApi(
     if (!hasRole(ctx, 'contributor', 'triager', 'admin')) {
       return reply.status(403).send({ error: 'insufficient role for request creation' });
     }
-    const { projectId, type, title, description, priority, impactArea, reproducibility, reporter, assignee } = req.body;
+    const {
+      projectId,
+      type,
+      title,
+      description,
+      priority,
+      impactArea,
+      affectedUsers,
+      isBlocking,
+      affectedScope,
+      reproducibility,
+      reporter,
+      assignee,
+    } = req.body;
     if (!projectId) return reply.status(400).send({ error: 'projectId is required' });
     if (!requestStore.getProject(projectId)) return reply.status(404).send({ error: 'project not found' });
     if (!title?.trim()) return reply.status(400).send({ error: 'title is required' });
@@ -244,16 +257,45 @@ export function registerSentinelApi(
     const normalizedPriority = isOneOf(SENTINEL_REQUEST_PRIORITIES, priority) ? priority : undefined;
     const normalizedImpactArea = isOneOf(SENTINEL_IMPACT_AREAS, impactArea) ? impactArea : undefined;
 
-    return requestStore.createRequest({
+    const created = requestStore.createRequest({
       projectId,
       type,
       title,
       description,
       priority: normalizedPriority,
       impactArea: normalizedImpactArea,
+      affectedUsers,
+      isBlocking,
+      affectedScope,
       reproducibility,
       reporter: reporter || ctx.actor,
       assignee,
+    });
+    return serializeRequest(requestStore, created);
+  });
+
+  app.post<{
+    Body: {
+      projectId?: string;
+      title?: string;
+      description?: string;
+      excludeRequestId?: string;
+      limit?: number;
+    };
+  }>('/api/sentinel/requests/similar', async (req, reply) => {
+    const ctx = getActorContext(req.headers);
+    if (!hasRole(ctx, 'contributor', 'triager', 'admin')) {
+      return reply.status(403).send({ error: 'insufficient role for similar request lookup' });
+    }
+    const { projectId, title, description, excludeRequestId, limit } = req.body;
+    if (!projectId?.trim()) return reply.status(400).send({ error: 'projectId is required' });
+    if (!requestStore.getProject(projectId)) return reply.status(404).send({ error: 'project not found' });
+    return requestStore.findSimilarRequests({
+      projectId: projectId.trim(),
+      title,
+      description,
+      excludeRequestId: excludeRequestId?.trim() || undefined,
+      limit,
     });
   });
 
@@ -307,9 +349,9 @@ export function registerSentinelApi(
   });
 
   app.get<{ Params: { id: string } }>('/api/sentinel/requests/:id', async (req, reply) => {
-    const request = requestStore.getRequest(req.params.id);
+    const request = requestStore.getRequestView(req.params.id);
     if (!request) return reply.status(404).send({ error: 'request not found' });
-    return serializeRequest(requestStore, request);
+    return request;
   });
 
   app.patch<{
@@ -320,6 +362,9 @@ export function registerSentinelApi(
       status?: string;
       priority?: string;
       impactArea?: string;
+      affectedUsers?: number;
+      isBlocking?: boolean;
+      affectedScope?: string;
       assignee?: string;
       reproducibility?: string;
     };
@@ -354,6 +399,23 @@ export function registerSentinelApi(
     );
     if (!updated) return reply.status(404).send({ error: 'request not found' });
     return serializeRequest(requestStore, updated);
+  });
+
+  app.post<{
+    Params: { id: string };
+    Body: { canonicalId?: string | null };
+  }>('/api/sentinel/requests/:id/duplicate', async (req, reply) => {
+    const ctx = getActorContext(req.headers);
+    if (!hasRole(ctx, 'triager', 'admin')) {
+      return reply.status(403).send({ error: 'insufficient role for duplicate linking' });
+    }
+    try {
+      const updated = requestStore.setDuplicateOf(req.params.id, req.body.canonicalId?.trim() || null, ctx.actor);
+      if (!updated) return reply.status(404).send({ error: 'request not found' });
+      return updated;
+    } catch (err) {
+      return reply.status(400).send({ error: errorMessage(err, 'Failed to link duplicate request') });
+    }
   });
 
   app.get<{ Params: { id: string } }>('/api/sentinel/requests/:id/events', async (req, reply) => {

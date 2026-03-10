@@ -163,6 +163,28 @@ function watcherCount(request: RequestInfo): number {
   return request.watchers?.length ?? 0;
 }
 
+function formatImpactSummary(request: RequestInfo): string | null {
+  const parts: string[] = [];
+  if ((request.aggregateAffectedUsers ?? request.affectedUsers ?? 0) > 0) {
+    const total = request.aggregateAffectedUsers ?? request.affectedUsers ?? 0;
+    parts.push(`${total} affected`);
+  }
+  if (request.aggregateBlockingCount || request.isBlocking) {
+    const blockingCount = request.aggregateBlockingCount ?? (request.isBlocking ? 1 : 0);
+    parts.push(blockingCount > 1 ? `${blockingCount} blocking reports` : 'Blocking');
+  }
+  if (request.duplicateCount) {
+    parts.push(`${request.duplicateCount} duplicate${request.duplicateCount === 1 ? '' : 's'}`);
+  }
+  if (request.affectedScope) parts.push(request.affectedScope);
+  return parts.length > 0 ? parts.join(' • ') : null;
+}
+
+function duplicateBadgeLabel(request: RequestInfo, canonical?: RequestInfo | null): string | null {
+  if (!request.duplicateOfId) return null;
+  return canonical ? `Duplicate of ${canonical.title}` : 'Duplicate request';
+}
+
 function progressToneStyle(tone: RequestProgressTone): { background: string; color: string; border: string } {
   switch (tone) {
     case 'success':
@@ -238,6 +260,10 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
   const [linkType, setLinkType] = useState<RequestLinkType>('session');
   const [linkExternalId, setLinkExternalId] = useState('');
   const [linkUrl, setLinkUrl] = useState('');
+  const [affectedUsersDraft, setAffectedUsersDraft] = useState('');
+  const [affectedScopeDraft, setAffectedScopeDraft] = useState('');
+  const [blockingDraft, setBlockingDraft] = useState(false);
+  const [duplicateCanonicalId, setDuplicateCanonicalId] = useState('');
   const [nextActionOwner, setNextActionOwner] = useState<'unchanged' | RequestNextActionOwner>('unchanged');
   const [nextActionLabelDraft, setNextActionLabelDraft] = useState('');
   const [notifications, setNotifications] = useState<RequestNotificationInfo[]>([]);
@@ -301,6 +327,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
       ),
     [campaigns, proposals, requests, sessions],
   );
+  const requestById = useMemo(() => new Map(requests.map((request) => [request.id, request] as const)), [requests]);
   const restoreWorkspaceState = useCallback(
     (search: string) => {
       const state = sanitizeRequestWorkspaceState(readRequestWorkspaceState(search), projects, requests);
@@ -353,6 +380,25 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
   }, [restoreWorkspaceState]);
 
   const selected = filtered.find((request) => request.id === selectedId) ?? null;
+  const selectedCanonical = selected?.duplicateOfId ? (requestById.get(selected.duplicateOfId) ?? null) : null;
+  const duplicateCandidates = useMemo(() => {
+    if (!selected) return [];
+    return requests
+      .filter(
+        (request) =>
+          request.projectId === selected.projectId &&
+          request.id !== selected.id &&
+          !request.duplicateOfId &&
+          request.status !== 'done' &&
+          request.status !== 'rejected',
+      )
+      .sort((left, right) => {
+        const leftDupes = left.duplicateCount ?? 0;
+        const rightDupes = right.duplicateCount ?? 0;
+        if (rightDupes !== leftDupes) return rightDupes - leftDupes;
+        return Date.parse(right.updatedAt) - Date.parse(left.updatedAt);
+      });
+  }, [requests, selected]);
   const selectedProgress = useMemo(
     () =>
       selected
@@ -398,6 +444,20 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
       setAttachments([]);
     }
   }, [selectedId]);
+
+  useEffect(() => {
+    if (!selected) {
+      setAffectedUsersDraft('');
+      setAffectedScopeDraft('');
+      setBlockingDraft(false);
+      setDuplicateCanonicalId('');
+      return;
+    }
+    setAffectedUsersDraft(selected.affectedUsers ? String(selected.affectedUsers) : '');
+    setAffectedScopeDraft(selected.affectedScope ?? '');
+    setBlockingDraft(Boolean(selected.isBlocking));
+    setDuplicateCanonicalId(selected.duplicateOfId ?? '');
+  }, [selected]);
 
   useEffect(() => {
     void refreshDetail();
@@ -594,6 +654,60 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
       setBusy(false);
     }
   }, [linkExternalId, linkType, linkUrl, onRequestUpdated, refreshDetail, refreshNotifications, selected]);
+
+  const handleSaveImpact = useCallback(async () => {
+    if (!selected) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const normalizedAffectedUsers = affectedUsersDraft.trim()
+        ? Number.parseInt(affectedUsersDraft.trim(), 10) || undefined
+        : undefined;
+      const res = await fetch(`/api/sentinel/requests/${selected.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          affectedUsers: normalizedAffectedUsers,
+          isBlocking: blockingDraft,
+          affectedScope: affectedScopeDraft.trim() || undefined,
+        }),
+      });
+      if (!res.ok) {
+        const body = (await res.json()) as { error?: string };
+        throw new Error(body.error ?? `HTTP ${res.status}`);
+      }
+      onRequestUpdated?.();
+      await refreshNotifications();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update impact metadata');
+    } finally {
+      setBusy(false);
+    }
+  }, [affectedScopeDraft, affectedUsersDraft, blockingDraft, onRequestUpdated, refreshNotifications, selected]);
+
+  const handleSetDuplicate = useCallback(async () => {
+    if (!selected) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/sentinel/requests/${selected.id}/duplicate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ canonicalId: duplicateCanonicalId.trim() || null }),
+      });
+      if (!res.ok) {
+        const body = (await res.json()) as { error?: string };
+        throw new Error(body.error ?? `HTTP ${res.status}`);
+      }
+      onRequestUpdated?.();
+      await refreshNotifications();
+      await refreshDetail();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update duplicate link');
+    } finally {
+      setBusy(false);
+    }
+  }, [duplicateCanonicalId, onRequestUpdated, refreshDetail, refreshNotifications, selected]);
 
   const handleNotificationRead = useCallback(
     async (input: { ids?: string[]; requestId?: string; projectId?: string; all?: boolean }) => {
@@ -1080,7 +1194,31 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                             Watching
                           </span>
                         )}
+                        {duplicateBadgeLabel(
+                          request,
+                          request.duplicateOfId ? (requestById.get(request.duplicateOfId) ?? null) : null,
+                        ) && (
+                          <span
+                            style={{
+                              fontSize: 10,
+                              borderRadius: 999,
+                              padding: '2px 7px',
+                              background: '#3f2b0d',
+                              color: '#fde68a',
+                            }}
+                          >
+                            {duplicateBadgeLabel(
+                              request,
+                              request.duplicateOfId ? (requestById.get(request.duplicateOfId) ?? null) : null,
+                            )}
+                          </span>
+                        )}
                       </div>
+                      {formatImpactSummary(request) && (
+                        <div style={{ color: '#93c5fd', fontSize: 11, marginTop: 4 }}>
+                          {formatImpactSummary(request)}
+                        </div>
+                      )}
                     </div>
                   );
                 })()}
@@ -1215,6 +1353,20 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                                     })}
                                   </div>
                                 )}
+                                {duplicateBadgeLabel(
+                                  request,
+                                  request.duplicateOfId ? (requestById.get(request.duplicateOfId) ?? null) : null,
+                                ) && (
+                                  <div style={{ color: '#fde68a', fontSize: 11 }}>
+                                    {duplicateBadgeLabel(
+                                      request,
+                                      request.duplicateOfId ? (requestById.get(request.duplicateOfId) ?? null) : null,
+                                    )}
+                                  </div>
+                                )}
+                                {formatImpactSummary(request) && (
+                                  <div style={{ color: '#93c5fd', fontSize: 11 }}>{formatImpactSummary(request)}</div>
+                                )}
                               </>
                             );
                           })()}
@@ -1231,6 +1383,29 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                             >
                               {nextActionLabel(request.nextActionOwner, request.nextActionLabel)}
                             </div>
+                          )}
+                          {duplicateBadgeLabel(
+                            request,
+                            request.duplicateOfId ? (requestById.get(request.duplicateOfId) ?? null) : null,
+                          ) && (
+                            <div
+                              style={{
+                                color: '#fde68a',
+                                background: '#3f2b0d',
+                                fontSize: 10,
+                                borderRadius: 999,
+                                padding: '3px 8px',
+                                justifySelf: 'start',
+                              }}
+                            >
+                              {duplicateBadgeLabel(
+                                request,
+                                request.duplicateOfId ? (requestById.get(request.duplicateOfId) ?? null) : null,
+                              )}
+                            </div>
+                          )}
+                          {formatImpactSummary(request) && (
+                            <div style={{ color: '#93c5fd', fontSize: 11 }}>{formatImpactSummary(request)}</div>
                           )}
                           <div
                             style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}
@@ -1494,6 +1669,137 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                 </div>
               </div>
             )}
+            <div
+              style={{
+                border: '1px solid #2f2f35',
+                borderRadius: 12,
+                padding: 12,
+                background: 'rgba(18, 24, 39, 0.62)',
+                display: 'grid',
+                gap: 12,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'flex-start' }}>
+                <div style={{ display: 'grid', gap: 4 }}>
+                  <div style={{ color: '#f8fafc', fontSize: 13, fontWeight: 700 }}>Impact and duplicate handling</div>
+                  <div style={{ color: '#94a3b8', fontSize: 12 }}>
+                    Capture how broad this is, then roll it into a canonical request if it is a repeat ask.
+                  </div>
+                </div>
+                {formatImpactSummary(selected) && (
+                  <div style={{ color: '#93c5fd', fontSize: 12 }}>{formatImpactSummary(selected)}</div>
+                )}
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '0.7fr 1fr auto', gap: 8 }}>
+                <input
+                  style={inputStyle}
+                  value={affectedUsersDraft}
+                  onChange={(e) => setAffectedUsersDraft(e.target.value.replace(/[^\d]/g, ''))}
+                  placeholder="Affected users"
+                />
+                <input
+                  style={inputStyle}
+                  value={affectedScopeDraft}
+                  onChange={(e) => setAffectedScopeDraft(e.target.value)}
+                  placeholder="Affected team, account, or workflow"
+                />
+                <button
+                  type="button"
+                  onClick={() => setBlockingDraft((current) => !current)}
+                  style={{
+                    padding: '7px 10px',
+                    borderRadius: 8,
+                    border: `1px solid ${blockingDraft ? '#991b1b' : '#334155'}`,
+                    background: blockingDraft ? 'rgba(127, 29, 29, 0.26)' : '#111827',
+                    color: blockingDraft ? '#fecaca' : '#cbd5e1',
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {blockingDraft ? 'Blocking' : 'Not blocking'}
+                </button>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  onClick={() => void handleSaveImpact()}
+                  disabled={busy}
+                  style={{
+                    padding: '7px 10px',
+                    borderRadius: 8,
+                    border: '1px solid #1d4ed8',
+                    background: 'rgba(29, 78, 216, 0.16)',
+                    color: '#bfdbfe',
+                    cursor: busy ? 'not-allowed' : 'pointer',
+                  }}
+                >
+                  Save impact
+                </button>
+              </div>
+
+              {selectedCanonical && (
+                <div
+                  style={{
+                    border: '1px solid #4b5563',
+                    borderRadius: 10,
+                    padding: '10px 12px',
+                    background: 'rgba(24, 24, 27, 0.9)',
+                    display: 'grid',
+                    gap: 6,
+                  }}
+                >
+                  <div style={{ color: '#fde68a', fontSize: 12, fontWeight: 700 }}>
+                    This request is linked as a duplicate
+                  </div>
+                  <div style={{ color: '#e5e7eb', fontSize: 12 }}>{selectedCanonical.title}</div>
+                  <div style={{ color: '#94a3b8', fontSize: 11 }}>
+                    Canonical request has {selectedCanonical.duplicateCount ?? 0} duplicate
+                    {(selectedCanonical.duplicateCount ?? 0) === 1 ? '' : 's'} and{' '}
+                    {selectedCanonical.aggregateAffectedUsers ?? selectedCanonical.affectedUsers ?? 0} affected users.
+                  </div>
+                </div>
+              )}
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 8, alignItems: 'start' }}>
+                <div style={{ display: 'grid', gap: 8 }}>
+                  <select
+                    style={inputStyle}
+                    value={duplicateCanonicalId}
+                    onChange={(e) => setDuplicateCanonicalId(e.target.value)}
+                  >
+                    <option value="">No canonical request selected</option>
+                    {duplicateCandidates.map((request) => (
+                      <option key={request.id} value={request.id}>
+                        {request.title}
+                        {request.duplicateCount ? ` (${request.duplicateCount} duplicates)` : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <div style={{ color: '#94a3b8', fontSize: 11 }}>
+                    Pick the canonical request that should carry execution for this issue.
+                  </div>
+                </div>
+                <div style={{ display: 'grid', gap: 8 }}>
+                  <button
+                    type="button"
+                    onClick={() => void handleSetDuplicate()}
+                    disabled={busy}
+                    style={{
+                      padding: '7px 10px',
+                      borderRadius: 8,
+                      border: '1px solid #a16207',
+                      background: 'rgba(161, 98, 7, 0.18)',
+                      color: '#fcd34d',
+                      cursor: busy ? 'not-allowed' : 'pointer',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {duplicateCanonicalId ? 'Mark duplicate' : 'Clear duplicate'}
+                  </button>
+                </div>
+              </div>
+            </div>
             {(() => {
               const nextStatuses = VALID_TRANSITIONS[selected.status] ?? [];
               const showReopen = TERMINAL_REOPENABLE_STATUSES.has(selected.status) && nextStatuses.includes('triaged');

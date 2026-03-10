@@ -13,6 +13,32 @@ describe('FeatureForm', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: string) => {
+        if (input === '/api/sentinel/requests/similar') {
+          return {
+            ok: true,
+            json: async () => [
+              {
+                score: 0.84,
+                reasons: ['Similar title'],
+                request: {
+                  id: 'r-existing',
+                  projectId: 'p1',
+                  type: 'bug',
+                  title: 'Existing terminal resize issue',
+                  description: 'The prompt gets clipped after resize.',
+                  status: 'triaged',
+                  priority: 'high',
+                  impactArea: 'terminal',
+                  duplicateCount: 2,
+                  aggregateAffectedUsers: 5,
+                  reporter: 'user',
+                  createdAt: '2026-03-08T00:00:00.000Z',
+                  updatedAt: '2026-03-08T00:00:00.000Z',
+                },
+              },
+            ],
+          };
+        }
         if (input === '/api/sentinel/requests/analyze-screenshot') {
           return {
             ok: true,
@@ -78,12 +104,32 @@ describe('FeatureForm', () => {
     await waitFor(() => expect(screen.getByDisplayValue('Terminal prompt is clipped')).toBeInTheDocument());
     expect((screen.getByRole('option', { name: 'Bug' }) as HTMLOptionElement).selected).toBe(true);
     expect((screen.getByRole('option', { name: 'Terminal' }) as HTMLOptionElement).selected).toBe(true);
+    await waitFor(() =>
+      expect(vi.mocked(fetch).mock.calls.some(([input]) => input === '/api/sentinel/requests/similar')).toBe(true),
+    );
+
+    fireEvent.change(screen.getByPlaceholderText('How many people?'), { target: { value: '8' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Does this block work?' }));
+    fireEvent.change(screen.getByPlaceholderText('Which team, customer, or workflow is affected?'), {
+      target: { value: 'Support team' },
+    });
 
     fireEvent.click(screen.getByRole('button', { name: 'Submit request' }));
 
     await waitFor(() => expect(onSubmitted).toHaveBeenCalled());
     expect(onClose).toHaveBeenCalled();
     expect(fetch).toHaveBeenCalledWith('/api/sentinel/requests', expect.objectContaining({ method: 'POST' }));
+    const createCall = vi.mocked(fetch).mock.calls.find(([input]) => input === '/api/sentinel/requests');
+    const createBody = JSON.parse(String(createCall?.[1]?.body)) as Record<string, unknown>;
+    expect(createBody.projectId).toBe('p1');
+    expect(createBody.type).toBe('bug');
+    expect(createBody.title).toBe('Terminal prompt is clipped');
+    expect(String(createBody.description)).toContain('Prompt is clipped at the bottom edge.');
+    expect(createBody.priority).toBe('medium');
+    expect(createBody.impactArea).toBe('terminal');
+    expect(createBody.affectedUsers).toBe(8);
+    expect(createBody.isBlocking).toBe(true);
+    expect(createBody.affectedScope).toBe('Support team');
     expect(fetch).toHaveBeenCalledWith(
       '/api/sentinel/requests/r1/attachments',
       expect.objectContaining({ method: 'POST' }),

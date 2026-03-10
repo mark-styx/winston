@@ -135,12 +135,23 @@ describe('Sentinel request tracking API', () => {
         description: 'Users should track feedback end-to-end',
         priority: 'high',
         impactArea: 'ux',
+        affectedUsers: 6,
+        isBlocking: true,
+        affectedScope: 'Support',
       },
     });
     expect(createRequestRes.statusCode).toBe(200);
-    const request = createRequestRes.json() as { id: string; status: string; priority: string };
+    const request = createRequestRes.json() as {
+      id: string;
+      status: string;
+      priority: string;
+      aggregateAffectedUsers: number;
+      aggregateBlockingCount: number;
+    };
     expect(request.status).toBe('new');
     expect(request.priority).toBe('high');
+    expect(request.aggregateAffectedUsers).toBe(6);
+    expect(request.aggregateBlockingCount).toBe(1);
 
     const listRes = await app.inject({
       method: 'GET',
@@ -226,6 +237,71 @@ describe('Sentinel request tracking API', () => {
     expect(events[1]).toBeDefined();
     expect(events[0]!.eventType).toBe('created');
     expect(events[1]!.eventType).toBe('updated');
+  });
+
+  it('returns similar requests and supports duplicate rollup', async () => {
+    const projectsRes = await app.inject({ method: 'GET', url: '/api/sentinel/projects' });
+    const projectId = (projectsRes.json() as Array<{ id: string }>)[0]!.id;
+
+    const canonicalRes = await app.inject({
+      method: 'POST',
+      url: '/api/sentinel/requests',
+      payload: {
+        projectId,
+        type: 'bug',
+        title: 'Terminal prompt is clipped after resize',
+        description: 'Prompt overlaps bottom border when resizing.',
+        impactArea: 'terminal',
+        affectedUsers: 3,
+      },
+    });
+    const canonical = canonicalRes.json() as { id: string };
+
+    const duplicateRes = await app.inject({
+      method: 'POST',
+      url: '/api/sentinel/requests',
+      payload: {
+        projectId,
+        type: 'bug',
+        title: 'Prompt cut off after resize',
+        description: 'The prompt overlaps the bottom border after a resize.',
+        impactArea: 'terminal',
+        affectedUsers: 5,
+      },
+    });
+    const duplicate = duplicateRes.json() as { id: string };
+
+    const similarRes = await app.inject({
+      method: 'POST',
+      url: '/api/sentinel/requests/similar',
+      payload: {
+        projectId,
+        title: 'Terminal prompt clipped after resize',
+        description: 'Prompt overlaps the bottom border after resize',
+      },
+    });
+    expect(similarRes.statusCode).toBe(200);
+    const similar = similarRes.json() as Array<{ request: { id: string }; reasons: string[] }>;
+    expect(similar[0]?.request.id).toBe(canonical.id);
+    expect(similar[0]?.reasons.length).toBeGreaterThan(0);
+
+    const duplicateLinkRes = await app.inject({
+      method: 'POST',
+      url: `/api/sentinel/requests/${duplicate.id}/duplicate`,
+      payload: { canonicalId: canonical.id },
+    });
+    expect(duplicateLinkRes.statusCode).toBe(200);
+    const linked = duplicateLinkRes.json() as { duplicateOfId: string };
+    expect(linked.duplicateOfId).toBe(canonical.id);
+
+    const canonicalViewRes = await app.inject({
+      method: 'GET',
+      url: `/api/sentinel/requests/${canonical.id}`,
+    });
+    expect(canonicalViewRes.statusCode).toBe(200);
+    const canonicalView = canonicalViewRes.json() as { duplicateCount: number; aggregateAffectedUsers: number };
+    expect(canonicalView.duplicateCount).toBe(1);
+    expect(canonicalView.aggregateAffectedUsers).toBe(8);
   });
 
   it('rejects request creation without projectId', async () => {

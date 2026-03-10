@@ -259,6 +259,14 @@ export interface RequestInfo {
   status: RequestStatus;
   priority: RequestPriority;
   impactArea: RequestImpactArea;
+  affectedUsers?: number;
+  isBlocking?: boolean;
+  affectedScope?: string;
+  duplicateOfId?: string;
+  duplicateCount?: number;
+  duplicateRequestIds?: string[];
+  aggregateAffectedUsers?: number;
+  aggregateBlockingCount?: number;
   reproducibility?: string;
   reporter: string;
   assignee?: string;
@@ -365,6 +373,12 @@ export interface RequestLinkInfo {
   externalId: string;
   url?: string;
   createdAt: string;
+}
+
+export interface SimilarRequestInfo {
+  request: RequestInfo;
+  score: number;
+  reasons: string[];
 }
 
 export interface SentinelEvent {

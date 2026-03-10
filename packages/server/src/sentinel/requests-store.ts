@@ -23,6 +23,10 @@ export interface SentinelRequest {
   status: SentinelRequestStatus;
   priority: SentinelRequestPriority;
   impactArea: SentinelImpactArea;
+  affectedUsers?: number;
+  isBlocking?: boolean;
+  affectedScope?: string;
+  duplicateOfId?: string;
   reproducibility?: string;
   reporter: string;
   assignee?: string;
@@ -97,6 +101,19 @@ export interface SentinelRequestAttachment {
   analysis?: SentinelScreenshotAnalysis;
 }
 
+export interface SentinelRequestSimilarityMatch {
+  request: SentinelRequestWithDerivedFields;
+  score: number;
+  reasons: string[];
+}
+
+export interface SentinelRequestWithDerivedFields extends SentinelRequest {
+  duplicateCount: number;
+  duplicateRequestIds: string[];
+  aggregateAffectedUsers: number;
+  aggregateBlockingCount: number;
+}
+
 export interface SentinelRequestAuditEntry {
   id: string;
   requestId: string;
@@ -156,6 +173,9 @@ export interface CreateRequestInput {
   description?: string;
   priority?: SentinelRequestPriority;
   impactArea?: SentinelImpactArea;
+  affectedUsers?: number;
+  isBlocking?: boolean;
+  affectedScope?: string;
   reproducibility?: string;
   reporter?: string;
   assignee?: string;
@@ -167,6 +187,9 @@ export interface UpdateRequestInput {
   status?: SentinelRequestStatus;
   priority?: SentinelRequestPriority;
   impactArea?: SentinelImpactArea;
+  affectedUsers?: number;
+  isBlocking?: boolean;
+  affectedScope?: string;
   assignee?: string;
   reproducibility?: string;
   reopenReason?: string;
@@ -186,6 +209,14 @@ export interface RequestQuery {
   q?: string;
 }
 
+export interface SimilarRequestQuery {
+  projectId: string;
+  title?: string;
+  description?: string;
+  excludeRequestId?: string;
+  limit?: number;
+}
+
 export interface NotificationQuery {
   projectId?: string;
   unreadOnly?: boolean;
@@ -197,6 +228,39 @@ function nowIso(): string {
 
 function normalizePath(path: string): string {
   return path.trim().replace(/\/+$/, '') || '/';
+}
+
+function normalizeImpactCount(value: number | undefined): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
+  const next = Math.floor(value);
+  return next > 0 ? next : undefined;
+}
+
+function normalizeText(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function tokenize(text: string): string[] {
+  return normalizeText(text)
+    .split(' ')
+    .map((token) => token.trim())
+    .filter((token) => token.length >= 3);
+}
+
+function tokenOverlap(left: string[], right: string[]): number {
+  if (left.length === 0 || right.length === 0) return 0;
+  const leftSet = new Set(left);
+  const rightSet = new Set(right);
+  let intersection = 0;
+  for (const token of leftSet) {
+    if (rightSet.has(token)) intersection += 1;
+  }
+  const union = new Set([...leftSet, ...rightSet]).size;
+  return union > 0 ? intersection / union : 0;
 }
 
 export class SentinelRequestStore {
@@ -265,6 +329,9 @@ export class SentinelRequestStore {
       status: 'new',
       priority: input.priority ?? 'medium',
       impactArea: input.impactArea ?? 'other',
+      affectedUsers: normalizeImpactCount(input.affectedUsers),
+      isBlocking: input.isBlocking === true || undefined,
+      affectedScope: input.affectedScope?.trim() || undefined,
       reproducibility: input.reproducibility?.trim() || undefined,
       reporter,
       assignee: input.assignee?.trim() || undefined,
@@ -309,7 +376,12 @@ export class SentinelRequestStore {
     return this.requests.get(id);
   }
 
-  listRequests(query: RequestQuery): SentinelRequest[] {
+  getRequestView(id: string): SentinelRequestWithDerivedFields | undefined {
+    const request = this.requests.get(id);
+    return request ? this.hydrateRequest(request) : undefined;
+  }
+
+  listRequests(query: RequestQuery): SentinelRequestWithDerivedFields[] {
     const needle = query.q?.trim().toLowerCase();
     return [...this.requests.values()]
       .filter((request) => {
@@ -325,7 +397,53 @@ export class SentinelRequestStore {
         return true;
       })
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-      .map((request) => ({ ...request, links: this.listLinks(request.id) }));
+      .map((request) => this.hydrateRequest(request));
+  }
+
+  findSimilarRequests(query: SimilarRequestQuery): SentinelRequestSimilarityMatch[] {
+    const titleTokens = tokenize(query.title ?? '');
+    const descriptionTokens = tokenize(query.description ?? '');
+    const normalizedTitle = normalizeText(query.title ?? '');
+    const normalizedDescription = normalizeText(query.description ?? '');
+    const limit = Math.min(Math.max(query.limit ?? 5, 1), 10);
+    if (!query.projectId || (titleTokens.length === 0 && descriptionTokens.length === 0)) return [];
+
+    return [...this.requests.values()]
+      .filter((request) => {
+        if (request.projectId !== query.projectId) return false;
+        if (query.excludeRequestId && request.id === query.excludeRequestId) return false;
+        if (request.status === 'done' || request.status === 'rejected') return false;
+        return true;
+      })
+      .map((request) => {
+        const requestTitleTokens = tokenize(request.title);
+        const requestDescriptionTokens = tokenize(request.description);
+        const titleScore = tokenOverlap(titleTokens, requestTitleTokens);
+        const descriptionScore = tokenOverlap(descriptionTokens, requestDescriptionTokens);
+        const exactTitleBoost =
+          normalizedTitle.length >= 8 && normalizeText(request.title).includes(normalizedTitle) ? 0.35 : 0;
+        const phraseBoost =
+          normalizedDescription.length >= 12 && normalizeText(request.description).includes(normalizedDescription)
+            ? 0.2
+            : 0;
+        const score = Math.max(titleScore * 0.7 + descriptionScore * 0.3 + exactTitleBoost + phraseBoost, 0);
+        const reasons: string[] = [];
+        if (titleScore >= 0.28) reasons.push('Similar title');
+        if (descriptionScore >= 0.22) reasons.push('Similar description');
+        if (exactTitleBoost > 0) reasons.push('Title closely matches');
+        if (phraseBoost > 0) reasons.push('Description closely matches');
+        return {
+          request: this.hydrateRequest(request),
+          score,
+          reasons,
+        };
+      })
+      .filter((entry) => entry.score >= 0.22)
+      .sort((left, right) => {
+        if (right.score !== left.score) return right.score - left.score;
+        return right.request.updatedAt.localeCompare(left.request.updatedAt);
+      })
+      .slice(0, limit);
   }
 
   listNotifications(actor: string, query: NotificationQuery = {}): SentinelRequestNotification[] {
@@ -388,6 +506,11 @@ export class SentinelRequestStore {
       status: input.status ?? existing.status,
       priority: input.priority ?? existing.priority,
       impactArea: input.impactArea ?? existing.impactArea,
+      affectedUsers:
+        input.affectedUsers === undefined ? existing.affectedUsers : normalizeImpactCount(input.affectedUsers),
+      isBlocking: input.isBlocking === undefined ? existing.isBlocking : input.isBlocking || undefined,
+      affectedScope:
+        input.affectedScope === undefined ? existing.affectedScope : input.affectedScope.trim() || undefined,
       assignee: input.assignee === undefined ? existing.assignee : input.assignee.trim() || undefined,
       reproducibility:
         input.reproducibility === undefined ? existing.reproducibility : input.reproducibility.trim() || undefined,
@@ -443,6 +566,116 @@ export class SentinelRequestStore {
     }
 
     return updated;
+  }
+
+  setDuplicateOf(
+    id: string,
+    canonicalId: string | null,
+    actor = 'local-user',
+  ): SentinelRequestWithDerivedFields | undefined {
+    const existing = this.requests.get(id);
+    if (!existing) return undefined;
+    if (canonicalId && canonicalId === id) {
+      throw new Error('request cannot be marked as duplicate of itself');
+    }
+
+    let canonical: SentinelRequest | undefined;
+    if (canonicalId) {
+      canonical = this.requests.get(canonicalId);
+      if (!canonical) throw new Error('canonical request not found');
+      if (canonical.projectId !== existing.projectId) {
+        throw new Error('canonical request must belong to the same project');
+      }
+      if (canonical.duplicateOfId) {
+        throw new Error('canonical request cannot itself be a duplicate');
+      }
+    }
+
+    if ((existing.duplicateOfId ?? null) === canonicalId) {
+      return this.getRequestView(id);
+    }
+
+    const updatedAt = nowIso();
+    const updated: SentinelRequest = {
+      ...existing,
+      duplicateOfId: canonicalId ?? undefined,
+      nextActionOwner: canonicalId ? 'none' : existing.nextActionOwner,
+      nextActionLabel: canonicalId ? undefined : existing.nextActionLabel,
+      nextActionUpdatedAt: canonicalId ? updatedAt : existing.nextActionUpdatedAt,
+      lastActivityActor: actor,
+      lastActivitySummary: canonicalId
+        ? `Linked as duplicate of ${canonical?.title ?? canonicalId}`
+        : 'Duplicate link cleared',
+      updatedAt,
+    };
+    this.requests.set(id, updated);
+    this.appendEvent(id, {
+      actor,
+      eventType: 'updated',
+      payload: {
+        duplicateOfId: updated.duplicateOfId,
+        canonicalId: updated.duplicateOfId,
+      },
+    });
+    this.appendAudit({
+      requestId: id,
+      projectId: updated.projectId,
+      actor,
+      action: canonicalId ? 'request.duplicate_linked' : 'request.duplicate_cleared',
+      details: {
+        request: this.hydrateRequest(updated),
+        canonicalId: updated.duplicateOfId,
+      },
+    });
+    this.emit({
+      type: 'request.updated',
+      requestId: id,
+      projectId: updated.projectId,
+      at: updated.updatedAt,
+      actor,
+      payload: { request: this.hydrateRequest(updated), canonicalId: updated.duplicateOfId },
+    });
+    if (canonical) {
+      const canonicalUpdated: SentinelRequest = {
+        ...canonical,
+        lastActivityActor: actor,
+        lastActivitySummary: `Duplicate linked from ${updated.title}`,
+        updatedAt,
+      };
+      this.requests.set(canonical.id, canonicalUpdated);
+      this.appendEvent(canonical.id, {
+        actor,
+        eventType: 'updated',
+        payload: {
+          duplicateLinkedRequestId: updated.id,
+        },
+      });
+      this.appendAudit({
+        requestId: canonical.id,
+        projectId: canonical.projectId,
+        actor,
+        action: 'request.duplicate_received',
+        details: {
+          duplicateRequestId: updated.id,
+          request: this.hydrateRequest(canonicalUpdated),
+        },
+      });
+      this.emit({
+        type: 'request.updated',
+        requestId: canonical.id,
+        projectId: canonical.projectId,
+        at: updatedAt,
+        actor,
+        payload: { request: this.hydrateRequest(canonicalUpdated), duplicateRequestId: updated.id },
+      });
+      this.notifyWatchers(canonicalUpdated, actor, {
+        kind: 'linked_work',
+        eventType: 'request.updated',
+        title: `Duplicate linked to ${canonicalUpdated.title}`,
+        message: `${updated.title} now rolls up under this request.`,
+      });
+    }
+    return this.hydrateRequest(updated);
   }
 
   setWatching(id: string, watcher: string, watching: boolean, actor = 'local-user'): SentinelRequest | undefined {
@@ -868,6 +1101,26 @@ export class SentinelRequestStore {
     return [header, ...rows]
       .map((row) => row.map((value) => `"${String(value).replaceAll('"', '""')}"`).join(','))
       .join('\n');
+  }
+
+  private hydrateRequest(request: SentinelRequest): SentinelRequestWithDerivedFields {
+    const duplicateRequests = [...this.requests.values()].filter((entry) => entry.duplicateOfId === request.id);
+    const aggregateAffectedUsers = [request, ...duplicateRequests].reduce(
+      (total, entry) => total + (entry.affectedUsers ?? 0),
+      0,
+    );
+    const aggregateBlockingCount = [request, ...duplicateRequests].reduce(
+      (total, entry) => total + (entry.isBlocking ? 1 : 0),
+      0,
+    );
+    return {
+      ...request,
+      links: this.listLinks(request.id),
+      duplicateCount: duplicateRequests.length,
+      duplicateRequestIds: duplicateRequests.map((entry) => entry.id),
+      aggregateAffectedUsers,
+      aggregateBlockingCount,
+    };
   }
 
   private appendAudit(entry: Omit<SentinelRequestAuditEntry, 'id' | 'createdAt'>): SentinelRequestAuditEntry {
