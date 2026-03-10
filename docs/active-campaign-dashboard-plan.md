@@ -186,8 +186,8 @@ Acceptance criteria:
 
 Deliver:
 
-- Add guarded controls for stop and bulk operations.
-- Add bulk actions for multi-select:
+- [x] Add guarded controls for stop and bulk operations.
+- [x] Add bulk actions for multi-select:
   - pause selected
   - resume selected
   - stop selected
@@ -197,11 +197,11 @@ Deliver:
   - resume paused work
   - create follow-up request
 - [x] Add optimistic pause/resume UI with rollback on failed actions.
-- [ ] Extend the same guardrail pattern to stop and future bulk actions.
+- [x] Extend the same guardrail pattern to stop and future bulk actions.
 
 Backend additions likely required:
 
-- batch campaign action endpoints
+- optional batch campaign action endpoints to replace the current client fan-out
 - optional campaign-level recommendation hints
 
 Acceptance criteria:
@@ -250,7 +250,9 @@ Deliver:
   - [x] viewing active campaigns from dashboard
   - [x] filtering to needs-attention campaigns
   - [x] pausing and resuming a campaign
+  - [x] guarded bulk stop actions
   - [x] drill-in from campaign to linked artifact
+- [x] Harden real-server browser navigation against transient local restarts during suite startup/retry.
 
 Acceptance criteria:
 
@@ -277,7 +279,7 @@ Acceptance criteria:
   - last activity
   - budget risk
   - eta/confidence
-- bulk campaign actions
+- true batch campaign action endpoints
 
 ## Recommended Order
 

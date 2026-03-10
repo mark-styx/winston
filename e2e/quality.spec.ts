@@ -1,4 +1,5 @@
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
+import { gotoApp } from './navigation';
 
 declare global {
   interface Window {
@@ -52,7 +53,7 @@ test.describe('Quality critical flows', () => {
 
   test('chat message copy writes expected text to clipboard', async ({ page }) => {
     await installClipboardSpy(page);
-    await page.goto('/');
+    await gotoApp(page);
     await page.waitForSelector('.chat-panel', { timeout: 8000 });
 
     await page.locator('.chat-input').fill('/help');
@@ -70,7 +71,7 @@ test.describe('Quality critical flows', () => {
 
   test('editor tab copy path writes absolute file path', async ({ page }) => {
     await installClipboardSpy(page);
-    await page.goto('/');
+    await gotoApp(page);
     await page.waitForSelector('.editor-tab', { timeout: 8000 });
 
     const editorTab = page.locator('.editor-tab').first();
@@ -86,7 +87,7 @@ test.describe('Quality critical flows', () => {
 
   test('terminal context menu copy-all writes buffer content', async ({ page }) => {
     await installClipboardSpy(page);
-    await page.goto('/');
+    await gotoApp(page);
     await page.waitForSelector('.terminal-container', { timeout: 8000 });
 
     const terminal = page.locator('.terminal-container').first();
@@ -107,7 +108,7 @@ test.describe('Quality critical flows', () => {
   });
 
   test('terminal keyboard matrix toggles split/switcher and cycles tabs', async ({ page }) => {
-    await page.goto('/');
+    await gotoApp(page);
     await page.waitForSelector('.terminal-tab', { timeout: 8000 });
 
     await page.click('.terminal-tab-add');
@@ -137,7 +138,7 @@ test.describe('Quality critical flows', () => {
   });
 
   test('tab lifecycle persists across reload', async ({ page }) => {
-    await page.goto('/');
+    await gotoApp(page);
     await page.waitForSelector('.terminal-tab', { timeout: 8000 });
 
     await page.click('.terminal-tab-add');
@@ -156,7 +157,7 @@ test.describe('Quality critical flows', () => {
   });
 
   test('broadcast mode guardrails enable and disable safely', async ({ page }) => {
-    await page.goto('/');
+    await gotoApp(page);
     await page.waitForSelector('.terminal-tab', { timeout: 8000 });
 
     await page.click('.terminal-tab-add');
@@ -187,7 +188,7 @@ test.describe('Quality critical flows', () => {
         ]),
       );
     });
-    await page.goto('/');
+    await gotoApp(page);
     await page.waitForSelector('.terminal-toolbar-btn', { timeout: 8000 });
 
     await page.locator('.terminal-toolbar-btn', { hasText: 'History' }).click();

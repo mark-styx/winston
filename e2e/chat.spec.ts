@@ -1,8 +1,9 @@
 import { test, expect } from '@playwright/test';
+import { gotoApp } from './navigation';
 
 test.describe('Chat panel', () => {
   test.beforeEach(async ({ page }) => {
-    await page.goto('/');
+    await gotoApp(page);
     await page.waitForSelector('.chat-panel', { timeout: 8000 });
   });
 

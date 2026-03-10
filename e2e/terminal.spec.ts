@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { gotoApp } from './navigation';
 
 /**
  * Clean slate: delete all terminal sessions via the API before each test,
@@ -18,7 +19,7 @@ async function resetTerminals(request: Parameters<Parameters<typeof test.beforeE
 test.describe('Terminal tabs', () => {
   test.beforeEach(async ({ page, request }) => {
     await resetTerminals(request);
-    await page.goto('/');
+    await gotoApp(page);
     await page.waitForSelector('.terminal-tab', { timeout: 8000 });
     // Ensure exactly one tab after page load (server creates one if empty)
     await expect(page.locator('.terminal-tab')).toHaveCount(1, { timeout: 5000 });

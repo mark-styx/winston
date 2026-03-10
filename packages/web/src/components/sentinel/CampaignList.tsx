@@ -11,6 +11,8 @@ import {
   type CampaignSort,
 } from './campaigns';
 
+type CampaignAction = 'pause' | 'resume' | 'stop';
+
 interface CampaignListProps {
   campaigns: CampaignInfo[];
   onNewCampaign: () => void;
@@ -69,9 +71,11 @@ export default function CampaignList({
   onOpenSession,
 }: CampaignListProps) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [actionLoading, setActionLoading] = useState<Record<string, boolean>>({});
   const [actionError, setActionError] = useState<string | null>(null);
   const [optimisticCampaigns, setOptimisticCampaigns] = useState<Record<string, Partial<CampaignInfo>>>({});
+  const [selectedCampaignIds, setSelectedCampaignIds] = useState<string[]>([]);
+  const [pendingStopIds, setPendingStopIds] = useState<string[] | null>(null);
   const [section, setSection] = useState<'active' | 'history'>(
     initialSavedView === 'completed_recently' ? 'history' : 'active',
   );
@@ -117,43 +121,80 @@ export default function CampaignList({
     ...optimisticCampaigns[campaign.id],
   }));
 
-  const handleAction = useCallback(
-    async (id: string, action: 'pause' | 'resume' | 'stop') => {
-      const previousOverride = optimisticCampaigns[id];
-      const optimisticStatus = action === 'pause' ? 'paused' : action === 'resume' ? 'running' : null;
+  const setLoadingState = useCallback((ids: string[], action: CampaignAction, loading: boolean) => {
+    setActionLoading((prev) => {
+      const next = { ...prev };
+      for (const id of ids) {
+        const key = `${id}-${action}`;
+        if (loading) next[key] = true;
+        else delete next[key];
+      }
+      return next;
+    });
+  }, []);
 
-      setActionLoading(`${id}-${action}`);
+  const handleAction = useCallback(
+    async (ids: string[], action: CampaignAction) => {
+      const previousOverrides = Object.fromEntries(ids.map((id) => [id, optimisticCampaigns[id]]));
+      const optimisticStatus = action === 'pause' ? 'paused' : action === 'resume' ? 'running' : 'completed';
+
       setActionError(null);
-      if (optimisticStatus) {
-        setOptimisticCampaigns((prev) => ({
-          ...prev,
-          [id]: {
+      setLoadingState(ids, action, true);
+      setOptimisticCampaigns((prev) => {
+        const next = { ...prev };
+        const updatedAt = new Date().toISOString();
+        for (const id of ids) {
+          next[id] = {
             ...prev[id],
             status: optimisticStatus,
-            updatedAt: new Date().toISOString(),
-          },
-        }));
-      }
-      try {
-        const response = await fetch(`/api/sentinel/campaigns/${id}/${action}`, { method: 'POST' });
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status}`);
+            updatedAt,
+          };
         }
-      } catch {
-        if (optimisticStatus) {
-          setOptimisticCampaigns((prev) => {
-            const next = { ...prev };
+        return next;
+      });
+
+      const failures: string[] = [];
+
+      await Promise.all(
+        ids.map(async (id) => {
+          try {
+            const response = await fetch(`/api/sentinel/campaigns/${id}/${action}`, { method: 'POST' });
+            if (!response.ok) {
+              throw new Error(`HTTP ${response.status}`);
+            }
+          } catch {
+            failures.push(id);
+          }
+        }),
+      );
+
+      if (failures.length > 0) {
+        setOptimisticCampaigns((prev) => {
+          const next = { ...prev };
+          for (const id of failures) {
+            const previousOverride = previousOverrides[id];
             if (previousOverride) next[id] = previousOverride;
             else delete next[id];
-            return next;
-          });
-        }
-        setActionError(`Failed to ${action} campaign. UI state was restored.`);
-      } finally {
-        setActionLoading(null);
+          }
+          return next;
+        });
+        setActionError(
+          failures.length === ids.length
+            ? `Failed to ${action} ${ids.length === 1 ? 'campaign' : `${ids.length} campaigns`}. UI state was restored.`
+            : `Failed to ${action} ${failures.length} ${failures.length === 1 ? 'campaign' : 'campaigns'}. UI state was restored for the failed items.`,
+        );
       }
+
+      if (action === 'stop') {
+        const successfulIds = ids.filter((id) => !failures.includes(id));
+        setExpandedId((prev) => (prev && successfulIds.includes(prev) ? null : prev));
+        setSelectedCampaignIds((prev) => prev.filter((id) => !successfulIds.includes(id)));
+        setPendingStopIds(null);
+      }
+
+      setLoadingState(ids, action, false);
     },
-    [optimisticCampaigns],
+    [optimisticCampaigns, setLoadingState],
   );
 
   const visibleCampaigns = buildCampaignView(resolvedCampaigns, {
@@ -164,6 +205,24 @@ export default function CampaignList({
     savedView,
     section,
   });
+
+  useEffect(() => {
+    if (section !== 'active') {
+      setSelectedCampaignIds((prev) => (prev.length === 0 ? prev : []));
+      setPendingStopIds((prev) => (prev === null ? prev : null));
+      return;
+    }
+    const visibleIds = new Set(visibleCampaigns.map((campaign) => campaign.id));
+    setSelectedCampaignIds((prev) => {
+      const next = prev.filter((id) => visibleIds.has(id));
+      return next.length === prev.length && next.every((id, index) => id === prev[index]) ? prev : next;
+    });
+    setPendingStopIds((prev) => {
+      if (!prev) return prev;
+      const next = prev.filter((id) => visibleIds.has(id));
+      return next.length === prev.length && next.every((id, index) => id === prev[index]) ? prev : next;
+    });
+  }, [section, visibleCampaigns]);
 
   const activeCount = resolvedCampaigns.filter(
     (c) => c.status === 'running' || c.status === 'planning' || c.status === 'pending' || c.status === 'paused',
@@ -181,6 +240,32 @@ export default function CampaignList({
         .map((c) => c.status),
     ),
   ).sort();
+  const selectedCampaigns = visibleCampaigns.filter((campaign) => selectedCampaignIds.includes(campaign.id));
+  const bulkPauseIds = selectedCampaigns
+    .filter((campaign) => campaign.status === 'running')
+    .map((campaign) => campaign.id);
+  const bulkResumeIds = selectedCampaigns
+    .filter((campaign) => campaign.status === 'paused')
+    .map((campaign) => campaign.id);
+  const bulkStopIds = selectedCampaigns
+    .filter((campaign) => campaign.status === 'running' || campaign.status === 'paused')
+    .map((campaign) => campaign.id);
+
+  const toggleSelectedCampaign = useCallback((id: string) => {
+    setPendingStopIds(null);
+    setSelectedCampaignIds((prev) =>
+      prev.includes(id) ? prev.filter((candidate) => candidate !== id) : [...prev, id],
+    );
+  }, []);
+
+  const selectAllVisible = useCallback(() => {
+    setPendingStopIds(null);
+    setSelectedCampaignIds(
+      visibleCampaigns
+        .filter((campaign) => campaign.status === 'running' || campaign.status === 'paused')
+        .map((campaign) => campaign.id),
+    );
+  }, [visibleCampaigns]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -341,6 +426,85 @@ export default function CampaignList({
         </div>
       )}
 
+      {section === 'active' && visibleCampaigns.length > 0 && (
+        <div
+          data-testid="campaign-bulk-toolbar"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            flexWrap: 'wrap',
+            padding: '12px 14px',
+            borderRadius: 10,
+            border: '1px solid #2d3748',
+            background: '#15171d',
+          }}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <div style={{ fontSize: 12, fontWeight: 600, color: '#d4d4d8' }}>
+              {selectedCampaignIds.length > 0
+                ? `${selectedCampaignIds.length} campaign${selectedCampaignIds.length === 1 ? '' : 's'} selected`
+                : 'Bulk actions'}
+            </div>
+            <div style={{ fontSize: 11, color: '#7c8798' }}>
+              Select running or paused campaigns to pause, resume, or stop them together.
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <button onClick={selectAllVisible} style={actionBtnStyle('#93c5fd')}>
+              Select visible
+            </button>
+            <button
+              onClick={() => {
+                setSelectedCampaignIds([]);
+                setPendingStopIds(null);
+              }}
+              disabled={selectedCampaignIds.length === 0}
+              style={actionBtnStyle('#888')}
+            >
+              Clear
+            </button>
+            <button
+              onClick={() => void handleAction(bulkPauseIds, 'pause')}
+              disabled={bulkPauseIds.length === 0}
+              style={actionBtnStyle('#f59e0b')}
+            >
+              Pause selected
+            </button>
+            <button
+              onClick={() => void handleAction(bulkResumeIds, 'resume')}
+              disabled={bulkResumeIds.length === 0}
+              style={actionBtnStyle('#3b82f6')}
+            >
+              Resume selected
+            </button>
+            {pendingStopIds && pendingStopIds.length > 0 ? (
+              <>
+                <button
+                  onClick={() => void handleAction(pendingStopIds, 'stop')}
+                  disabled={pendingStopIds.some((id) => actionLoading[`${id}-stop`])}
+                  style={actionBtnStyle('#ef4444')}
+                >
+                  Confirm stop ({pendingStopIds.length})
+                </button>
+                <button onClick={() => setPendingStopIds(null)} style={actionBtnStyle('#888')}>
+                  Cancel
+                </button>
+              </>
+            ) : (
+              <button
+                onClick={() => setPendingStopIds(bulkStopIds)}
+                disabled={bulkStopIds.length === 0}
+                style={actionBtnStyle('#ef4444')}
+              >
+                Stop selected
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {visibleCampaigns.length > 0 ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {visibleCampaigns.map((campaign) => (
@@ -348,9 +512,21 @@ export default function CampaignList({
               key={campaign.id}
               campaign={campaign}
               expanded={expandedId === campaign.id}
+              selectable={section === 'active'}
+              selected={selectedCampaignIds.includes(campaign.id)}
               onToggle={() => setExpandedId(expandedId === campaign.id ? null : campaign.id)}
-              onAction={handleAction}
+              onToggleSelected={() => toggleSelectedCampaign(campaign.id)}
+              onAction={(id, action) => {
+                if (action === 'stop') {
+                  setPendingStopIds([id]);
+                  return;
+                }
+                void handleAction([id], action);
+              }}
+              onConfirmStop={(id) => void handleAction([id], 'stop')}
+              onCancelStop={(id) => setPendingStopIds((prev) => (prev?.length === 1 && prev[0] === id ? null : prev))}
               actionLoading={actionLoading}
+              stopPending={pendingStopIds?.length === 1 && pendingStopIds[0] === campaign.id}
               onOpenSession={onOpenSession}
             />
           ))}
@@ -453,13 +629,32 @@ function SavedViewButton({
 interface CampaignCardProps {
   campaign: CampaignInfo;
   expanded: boolean;
+  selectable: boolean;
+  selected: boolean;
   onToggle: () => void;
-  onAction: (id: string, action: 'pause' | 'resume' | 'stop') => void;
-  actionLoading: string | null;
+  onToggleSelected: () => void;
+  onAction: (id: string, action: CampaignAction) => void;
+  onConfirmStop: (id: string) => void;
+  onCancelStop: (id: string) => void;
+  actionLoading: Record<string, boolean>;
+  stopPending: boolean;
   onOpenSession?: (sessionId?: string) => void;
 }
 
-function CampaignCard({ campaign: c, expanded, onToggle, onAction, actionLoading, onOpenSession }: CampaignCardProps) {
+function CampaignCard({
+  campaign: c,
+  expanded,
+  selectable,
+  selected,
+  onToggle,
+  onToggleSelected,
+  onAction,
+  onConfirmStop,
+  onCancelStop,
+  actionLoading,
+  stopPending,
+  onOpenSession,
+}: CampaignCardProps) {
   const total = getCampaignTotal(c);
   const health = getCampaignHealth(c);
   const burn = getCampaignBudgetBurn(c);
@@ -503,6 +698,16 @@ function CampaignCard({ campaign: c, expanded, onToggle, onAction, actionLoading
           &#9654;
         </span>
 
+        {selectable && (c.status === 'running' || c.status === 'paused') && (
+          <input
+            type="checkbox"
+            aria-label={`Select ${c.name}`}
+            checked={selected}
+            onChange={() => onToggleSelected()}
+            onClick={(e) => e.stopPropagation()}
+          />
+        )}
+
         <div style={{ minWidth: 0, flex: 1 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <span style={{ fontWeight: 600, fontSize: 13 }}>{c.name}</span>
@@ -538,30 +743,44 @@ function CampaignCard({ campaign: c, expanded, onToggle, onAction, actionLoading
             {c.status === 'running' && (
               <button
                 onClick={() => onAction(c.id, 'pause')}
-                disabled={actionLoading === `${c.id}-pause`}
+                disabled={actionLoading[`${c.id}-pause`]}
                 style={actionBtnStyle('#f59e0b')}
               >
-                {actionLoading === `${c.id}-pause` ? '...' : 'Pause'}
+                {actionLoading[`${c.id}-pause`] ? '...' : 'Pause'}
               </button>
             )}
             {c.status === 'paused' && (
               <button
                 onClick={() => onAction(c.id, 'resume')}
-                disabled={actionLoading === `${c.id}-resume`}
+                disabled={actionLoading[`${c.id}-resume`]}
                 style={actionBtnStyle('#3b82f6')}
               >
-                {actionLoading === `${c.id}-resume` ? '...' : 'Resume'}
+                {actionLoading[`${c.id}-resume`] ? '...' : 'Resume'}
               </button>
             )}
-            {(c.status === 'running' || c.status === 'paused') && (
-              <button
-                onClick={() => onAction(c.id, 'stop')}
-                disabled={actionLoading === `${c.id}-stop`}
-                style={actionBtnStyle('#ef4444')}
-              >
-                {actionLoading === `${c.id}-stop` ? '...' : 'Stop'}
-              </button>
-            )}
+            {(c.status === 'running' || c.status === 'paused') &&
+              (stopPending ? (
+                <>
+                  <button
+                    onClick={() => onConfirmStop(c.id)}
+                    disabled={actionLoading[`${c.id}-stop`]}
+                    style={actionBtnStyle('#ef4444')}
+                  >
+                    {actionLoading[`${c.id}-stop`] ? '...' : 'Confirm stop'}
+                  </button>
+                  <button onClick={() => onCancelStop(c.id)} style={actionBtnStyle('#888')}>
+                    Cancel
+                  </button>
+                </>
+              ) : (
+                <button
+                  onClick={() => onAction(c.id, 'stop')}
+                  disabled={actionLoading[`${c.id}-stop`]}
+                  style={actionBtnStyle('#ef4444')}
+                >
+                  Stop
+                </button>
+              ))}
           </div>
         </div>
       </div>

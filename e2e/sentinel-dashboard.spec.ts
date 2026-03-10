@@ -1,4 +1,5 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
+import { gotoApp } from './navigation';
 
 type CampaignInfo = {
   id: string;
@@ -344,7 +345,7 @@ async function installSentinelDashboardMocks(page: Page) {
 }
 
 async function openSentinelDashboard(page: Page) {
-  await page.goto('/');
+  await gotoApp(page);
   await page.getByRole('button', { name: /^Sentinel/ }).click();
   await expect(page.getByRole('heading', { name: 'Sentinel' })).toBeVisible();
 }
@@ -392,6 +393,28 @@ test.describe('Sentinel active campaign dashboard', () => {
     await healthyCard.getByRole('button', { name: 'Resume', exact: true }).click();
     await expect(healthyCard.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
     await expect(healthyCard.getByRole('button', { name: 'Resume', exact: true })).toHaveCount(0);
+  });
+
+  test('supports guarded bulk stop actions for selected campaigns', async ({ page }) => {
+    await openSentinelDashboard(page);
+
+    await page.locator('nav').getByRole('button', { name: /Campaigns/ }).click();
+    await expect(page.getByRole('heading', { name: 'Campaigns' })).toBeVisible();
+
+    await page.getByLabel('Select Clipboard stabilization').check();
+    await page.getByLabel('Select Healthy build-out').check();
+    await expect(page.getByTestId('campaign-bulk-toolbar')).toContainText('2 campaigns selected');
+
+    await page.getByRole('button', { name: 'Stop selected' }).click();
+    await expect(page.getByRole('button', { name: 'Confirm stop (2)' })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Confirm stop (2)' }).click();
+    await expect(page.getByTestId('campaign-card-camp-risk')).toHaveCount(0);
+    await expect(page.getByTestId('campaign-card-camp-healthy')).toHaveCount(0);
+
+    await page.getByRole('button', { name: /History \(3\)/ }).click();
+    await expect(page.getByTestId('campaign-card-camp-risk')).toBeVisible();
+    await expect(page.getByTestId('campaign-card-camp-healthy')).toBeVisible();
   });
 
   test('renders the mission panel and jumps from campaign detail to sessions', async ({ page }) => {

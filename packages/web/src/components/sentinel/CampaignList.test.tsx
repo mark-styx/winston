@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import CampaignList from './CampaignList';
 import type { CampaignInfo } from './types';
 
@@ -94,5 +94,45 @@ describe('CampaignList', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
     await waitFor(() => expect(card).toHaveTextContent('running'));
     expect(screen.getByRole('button', { name: 'Pause' })).toBeInTheDocument();
+  });
+
+  it('requires confirmation before stopping a campaign', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const campaigns = [makeCampaign({ id: 'active', name: 'Healthy campaign', status: 'running', failedCount: 0 })];
+
+    render(<CampaignList campaigns={campaigns} onNewCampaign={() => {}} />);
+    const card = screen.getByTestId('campaign-card-active');
+
+    fireEvent.click(within(card).getByRole('button', { name: 'Stop' }));
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(within(card).getByRole('button', { name: 'Confirm stop' })).toBeInTheDocument();
+
+    fireEvent.click(within(card).getByRole('button', { name: 'Confirm stop' }));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith('/api/sentinel/campaigns/active/stop', { method: 'POST' }),
+    );
+    await waitFor(() => expect(screen.queryByTestId('campaign-card-active')).toBeNull());
+  });
+
+  it('applies bulk pause to selected visible campaigns', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true }));
+
+    const campaigns = [
+      makeCampaign({ id: 'run-a', name: 'Run A', status: 'running' }),
+      makeCampaign({ id: 'run-b', name: 'Run B', status: 'running' }),
+      makeCampaign({ id: 'paused', name: 'Paused campaign', status: 'paused' }),
+    ];
+
+    render(<CampaignList campaigns={campaigns} onNewCampaign={() => {}} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select visible' }));
+    expect(screen.getByText('3 campaigns selected')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pause selected' }));
+
+    await waitFor(() => expect(screen.getByTestId('campaign-card-run-a')).toHaveTextContent('paused'));
+    await waitFor(() => expect(screen.getByTestId('campaign-card-run-b')).toHaveTextContent('paused'));
   });
 });
