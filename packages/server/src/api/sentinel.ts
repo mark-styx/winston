@@ -69,12 +69,31 @@ export interface SentinelApiOptions {
   analyzeScreenshot?: (input: ScreenshotAnalysisInput) => Promise<SentinelScreenshotAnalysis>;
 }
 
+interface UploadedAttachmentMeta {
+  index: number;
+  localId?: string;
+  analysis?: SentinelScreenshotAnalysis;
+}
+
 function sanitizeFilename(filename: string): string {
   return path.basename(filename).replace(/[^\w.-]+/g, '_') || 'attachment.bin';
 }
 
 function attachmentDir(config: WinstonConfig, requestId: string): string {
   return path.join(config.project.directory, SENTINEL_ATTACHMENT_DIR, requestId);
+}
+
+function parseAttachmentMeta(value: unknown): UploadedAttachmentMeta | null {
+  if (typeof value !== 'string') return null;
+  try {
+    const parsed = JSON.parse(value) as UploadedAttachmentMeta;
+    if (!parsed || typeof parsed.index !== 'number' || !Number.isInteger(parsed.index) || parsed.index < 0) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
 }
 
 export function registerSentinelApi(
@@ -395,6 +414,8 @@ export function registerSentinelApi(
     let parseScreenshots = false;
     let context = '';
     let requestType: SentinelRequestType | undefined;
+    const attachmentMeta = new Map<number, UploadedAttachmentMeta>();
+    let fileIndex = 0;
 
     for await (const part of parts) {
       if (part.type === 'field') {
@@ -402,6 +423,10 @@ export function registerSentinelApi(
         if (part.fieldname === 'context') context = String(part.value);
         if (part.fieldname === 'requestType' && isOneOf(SENTINEL_REQUEST_TYPES, part.value)) {
           requestType = part.value;
+        }
+        if (part.fieldname === 'attachmentMeta') {
+          const meta = parseAttachmentMeta(part.value);
+          if (meta) attachmentMeta.set(meta.index, meta);
         }
         continue;
       }
@@ -419,15 +444,19 @@ export function registerSentinelApi(
       await fs.writeFile(targetPath, buffer);
 
       const shouldAnalyze = parseScreenshots && contentType.startsWith('image/');
-      const analysis = shouldAnalyze
-        ? await screenshotAnalyzer({
-            buffer,
-            contentType,
-            filename,
-            requestType,
-            context,
-          })
-        : undefined;
+      const providedMeta = attachmentMeta.get(fileIndex);
+      const analysis =
+        providedMeta?.analysis ??
+        (shouldAnalyze
+          ? await screenshotAnalyzer({
+              buffer,
+              contentType,
+              filename,
+              requestType,
+              context,
+            })
+          : undefined);
+      fileIndex += 1;
 
       const attachment = requestStore.addAttachment(
         req.params.id,

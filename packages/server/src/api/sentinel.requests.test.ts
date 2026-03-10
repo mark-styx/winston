@@ -56,6 +56,7 @@ function buildMultipartPayload(
 
 let app: ReturnType<typeof Fastify>;
 let testProjectDir = '';
+let analyzeCalls = 0;
 
 beforeAll(async () => {
   testProjectDir = await fs.mkdtemp(path.join(os.tmpdir(), 'winston-sentinel-'));
@@ -63,14 +64,17 @@ beforeAll(async () => {
   app = Fastify({ logger: false });
   await app.register(fastifyMultipart, { limits: { fileSize: 5 * 1024 * 1024 } });
   registerSentinelApi(app, testConfig, undefined, {
-    analyzeScreenshot: async ({ filename, requestType }) => ({
-      summary: `${filename} shows a UI issue.`,
-      suggestedTitle: 'Terminal rendering issue',
-      suggestedType: requestType ?? 'feedback',
-      suggestedImpactArea: 'terminal',
-      extractedText: 'npm run dev',
-      observations: ['Prompt overlaps with border', 'Cursor appears clipped'],
-    }),
+    analyzeScreenshot: async ({ filename, requestType }) => {
+      analyzeCalls += 1;
+      return {
+        summary: `${filename} shows a UI issue.`,
+        suggestedTitle: 'Terminal rendering issue',
+        suggestedType: requestType ?? 'feedback',
+        suggestedImpactArea: 'terminal',
+        extractedText: 'npm run dev',
+        observations: ['Prompt overlaps with border', 'Cursor appears clipped'],
+      };
+    },
   });
   await app.ready();
 });
@@ -385,6 +389,7 @@ describe('Sentinel request tracking API', () => {
   });
 
   it('analyzes screenshots and stores request attachments', async () => {
+    analyzeCalls = 0;
     const projectsRes = await app.inject({ method: 'GET', url: '/api/sentinel/projects' });
     const projects = projectsRes.json() as Array<{ id: string }>;
     const projectId = projects[0]!.id;
@@ -471,5 +476,66 @@ describe('Sentinel request tracking API', () => {
     });
     const events = eventsRes.json() as Array<{ payload?: { attachment?: { filename?: string } } }>;
     expect(events.some((event) => event.payload?.attachment?.filename === 'terminal.png')).toBe(true);
+    expect(analyzeCalls).toBe(2);
+  });
+
+  it('reuses client-provided screenshot analysis during attachment upload', async () => {
+    analyzeCalls = 0;
+    const projectsRes = await app.inject({ method: 'GET', url: '/api/sentinel/projects' });
+    const projects = projectsRes.json() as Array<{ id: string }>;
+    const projectId = projects[0]!.id;
+
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/sentinel/requests',
+      headers: { 'x-sentinel-role': 'contributor', 'x-sentinel-actor': 'reporter-1' },
+      payload: { projectId, type: 'bug', title: 'Already analyzed screenshot' },
+    });
+    expect(createRes.statusCode).toBe(200);
+    const request = createRes.json() as { id: string };
+
+    const uploadPayload = buildMultipartPayload(
+      {
+        parseScreenshots: '1',
+        requestType: 'bug',
+        context: 'The prompt overlaps the terminal border',
+        attachmentMeta: JSON.stringify({
+          index: 0,
+          localId: 'terminal.png-1234-100',
+          analysis: {
+            summary: 'Prompt is clipped under the terminal border.',
+            suggestedTitle: 'Prompt clipping regression',
+            suggestedType: 'bug',
+            suggestedImpactArea: 'terminal',
+            extractedText: 'npm run dev',
+            observations: ['Prompt overlaps border'],
+          },
+        }),
+      },
+      [
+        {
+          fieldName: 'attachment',
+          filename: 'terminal.png',
+          contentType: 'image/png',
+          body: Buffer.from('fake png body'),
+        },
+      ],
+    );
+
+    const uploadRes = await app.inject({
+      method: 'POST',
+      url: `/api/sentinel/requests/${request.id}/attachments`,
+      headers: {
+        'x-sentinel-role': 'contributor',
+        'x-sentinel-actor': 'reporter-1',
+        'content-type': uploadPayload.contentType,
+      },
+      payload: uploadPayload.body,
+    });
+    expect(uploadRes.statusCode).toBe(200);
+    const attachments = uploadRes.json() as Array<{ analysis?: { summary: string; observations: string[] } }>;
+    expect(attachments[0]?.analysis?.summary).toBe('Prompt is clipped under the terminal border.');
+    expect(attachments[0]?.analysis?.observations).toEqual(['Prompt overlaps border']);
+    expect(analyzeCalls).toBe(0);
   });
 });

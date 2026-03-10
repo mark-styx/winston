@@ -23,6 +23,12 @@ interface LocalAttachment {
   error?: string;
 }
 
+interface AttachmentMetaPayload {
+  index: number;
+  localId: string;
+  analysis?: RequestScreenshotAnalysis;
+}
+
 const PRIORITY_MAP: Record<number, RequestPriority> = {
   0: 'critical',
   1: 'high',
@@ -75,6 +81,28 @@ function buildAnalysisDescription(analysis: RequestScreenshotAnalysis): string {
   return parts.filter(Boolean).join('\n\n');
 }
 
+function buildAttachmentId(file: File): string {
+  return `${file.name}-${file.size}-${file.lastModified}`;
+}
+
+function toLocalAttachment(file: File): LocalAttachment {
+  return {
+    id: buildAttachmentId(file),
+    file,
+    previewUrl: URL.createObjectURL(file),
+    analyzing: false,
+  };
+}
+
+function collectClipboardFiles(event: React.ClipboardEvent<HTMLElement>): File[] {
+  const fromFiles = Array.from(event.clipboardData.files ?? []);
+  if (fromFiles.length > 0) return fromFiles;
+  return Array.from(event.clipboardData.items ?? [])
+    .filter((item) => item.kind === 'file')
+    .map((item) => item.getAsFile())
+    .filter((file): file is File => Boolean(file));
+}
+
 export default function FeatureForm({ projects, onClose, onSubmitted }: FeatureFormProps) {
   const [phase, setPhase] = useState<'intake' | 'review'>('intake');
   const [rawIdea, setRawIdea] = useState('');
@@ -95,6 +123,7 @@ export default function FeatureForm({ projects, onClose, onSubmitted }: FeatureF
   const [attachments, setAttachments] = useState<LocalAttachment[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [dragActive, setDragActive] = useState(false);
   const attachmentsRef = useRef<LocalAttachment[]>([]);
 
   useEffect(() => {
@@ -197,16 +226,50 @@ export default function FeatureForm({ projects, onClose, onSubmitted }: FeatureF
     }
   }, [rawIdea]);
 
-  const handleAttachmentSelection = useCallback((files: FileList | null) => {
-    if (!files || files.length === 0) return;
-    const next = Array.from(files).map((file) => ({
-      id: `${file.name}-${file.size}-${file.lastModified}`,
-      file,
-      previewUrl: URL.createObjectURL(file),
-      analyzing: false,
-    }));
-    setAttachments((current) => [...current, ...next]);
+  const addAttachments = useCallback((files: Iterable<File>) => {
+    const nextEntries = Array.from(files).map(toLocalAttachment);
+    if (nextEntries.length === 0) return;
+    setAttachments((current) => {
+      const existingIds = new Set(current.map((attachment) => attachment.id));
+      const unique = nextEntries.filter((attachment) => {
+        if (existingIds.has(attachment.id)) {
+          URL.revokeObjectURL(attachment.previewUrl);
+          return false;
+        }
+        existingIds.add(attachment.id);
+        return true;
+      });
+      return unique.length > 0 ? [...current, ...unique] : current;
+    });
   }, []);
+
+  const handleAttachmentSelection = useCallback(
+    (files: FileList | null) => {
+      if (!files || files.length === 0) return;
+      addAttachments(Array.from(files));
+    },
+    [addAttachments],
+  );
+
+  const handleAttachmentDrop = useCallback(
+    (event: React.DragEvent<HTMLElement>) => {
+      event.preventDefault();
+      setDragActive(false);
+      if (event.dataTransfer.files.length === 0) return;
+      addAttachments(Array.from(event.dataTransfer.files));
+    },
+    [addAttachments],
+  );
+
+  const handleAttachmentPaste = useCallback(
+    (event: React.ClipboardEvent<HTMLElement>) => {
+      const files = collectClipboardFiles(event);
+      if (files.length === 0) return;
+      event.preventDefault();
+      addAttachments(files);
+    },
+    [addAttachments],
+  );
 
   const removeAttachment = useCallback((attachmentId: string) => {
     setAttachments((current) => {
@@ -217,10 +280,13 @@ export default function FeatureForm({ projects, onClose, onSubmitted }: FeatureF
   }, []);
 
   const handleAnalyzeScreenshots = useCallback(async () => {
-    if (imageAttachments.length === 0) return;
+    const pendingAttachments = imageAttachments.filter(
+      (attachment) => !attachment.analyzing && (!attachment.analysis || attachment.analysis.unavailableReason),
+    );
+    if (pendingAttachments.length === 0) return;
     setError(null);
 
-    for (const attachment of imageAttachments) {
+    for (const attachment of pendingAttachments) {
       setAttachments((current) =>
         current.map((entry) => (entry.id === attachment.id ? { ...entry, analyzing: true, error: undefined } : entry)),
       );
@@ -321,9 +387,15 @@ export default function FeatureForm({ projects, onClose, onSubmitted }: FeatureF
           formData.append('parseScreenshots', imageAttachments.length > 0 ? '1' : '0');
           formData.append('requestType', requestType);
           formData.append('context', [rawIdea, description, title].filter(Boolean).join('\n\n'));
-          for (const attachment of attachments) {
+          attachments.forEach((attachment, index) => {
+            const meta: AttachmentMetaPayload = {
+              index,
+              localId: attachment.id,
+              analysis: attachment.analysis,
+            };
+            formData.append('attachmentMeta', JSON.stringify(meta));
             formData.append('attachment', attachment.file);
-          }
+          });
           const attachmentRes = await fetch(`/api/sentinel/requests/${created.id}/attachments`, {
             method: 'POST',
             body: formData,
@@ -608,21 +680,40 @@ export default function FeatureForm({ projects, onClose, onSubmitted }: FeatureF
               </div>
 
               <label
+                aria-label="Attachment dropzone"
+                tabIndex={0}
+                onDragEnter={() => setDragActive(true)}
+                onDragOver={(event) => {
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = 'copy';
+                  if (!dragActive) setDragActive(true);
+                }}
+                onDragLeave={(event) => {
+                  if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+                  setDragActive(false);
+                }}
+                onDrop={handleAttachmentDrop}
+                onPaste={handleAttachmentPaste}
                 style={{
                   display: 'grid',
                   gap: 8,
-                  border: '1px dashed #31506f',
+                  border: `1px dashed ${dragActive ? '#7dd3fc' : '#31506f'}`,
                   borderRadius: 16,
                   padding: 18,
-                  background: 'rgba(12, 18, 28, 0.72)',
+                  background: dragActive ? 'rgba(18, 56, 88, 0.34)' : 'rgba(12, 18, 28, 0.72)',
                   cursor: 'pointer',
+                  outline: 'none',
+                  boxShadow: dragActive ? '0 0 0 1px rgba(125, 211, 252, 0.18)' : 'none',
                 }}
               >
                 <span style={{ color: '#e0f2fe', fontSize: 13, fontWeight: 600 }}>
-                  Drop screenshots here or choose files
+                  Drop screenshots here, paste with Cmd/Ctrl+V, or choose files
                 </span>
                 <span style={{ color: '#94a3b8', fontSize: 12 }}>
                   PNG, JPG, GIF, PDF, logs, or anything else that explains the report.
+                </span>
+                <span style={{ color: '#64748b', fontSize: 11 }}>
+                  Tip: click this area first, then paste directly from your clipboard.
                 </span>
                 <input
                   type="file"
@@ -635,12 +726,26 @@ export default function FeatureForm({ projects, onClose, onSubmitted }: FeatureF
               {imageAttachments.length > 0 && (
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
                   <div style={{ color: '#94a3b8', fontSize: 12 }}>
-                    {imageAttachments.length} screenshot{imageAttachments.length === 1 ? '' : 's'} ready for analysis
+                    {
+                      imageAttachments.filter(
+                        (attachment) => !attachment.analysis || attachment.analysis.unavailableReason,
+                      ).length
+                    }{' '}
+                    screenshot
+                    {imageAttachments.filter(
+                      (attachment) => !attachment.analysis || attachment.analysis.unavailableReason,
+                    ).length === 1
+                      ? ''
+                      : 's'}{' '}
+                    ready for analysis
                   </div>
                   <button
                     type="button"
                     onClick={() => void handleAnalyzeScreenshots()}
-                    disabled={imageAttachments.every((attachment) => attachment.analyzing)}
+                    disabled={imageAttachments.every(
+                      (attachment) =>
+                        attachment.analyzing || (attachment.analysis && !attachment.analysis.unavailableReason),
+                    )}
                     style={{
                       padding: '8px 12px',
                       borderRadius: 999,

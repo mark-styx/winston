@@ -88,5 +88,32 @@ describe('FeatureForm', () => {
       '/api/sentinel/requests/r1/attachments',
       expect.objectContaining({ method: 'POST' }),
     );
+    const uploadCall = vi.mocked(fetch).mock.calls.find(([input]) => input === '/api/sentinel/requests/r1/attachments');
+    const uploadBody = uploadCall?.[1]?.body;
+    expect(uploadBody).toBeInstanceOf(FormData);
+    const uploadFormData = uploadBody as FormData;
+    const meta = uploadFormData.getAll('attachmentMeta').map((entry) => JSON.parse(String(entry))) as Array<{
+      index: number;
+      localId: string;
+      analysis?: { summary: string };
+    }>;
+    expect(meta).toHaveLength(1);
+    expect(meta[0]?.index).toBe(0);
+    expect(meta[0]?.analysis?.summary).toBe('Prompt is clipped at the bottom edge.');
+  });
+
+  it('accepts pasted screenshots into the dropzone', async () => {
+    const { container } = render(<FeatureForm projects={projects} onClose={vi.fn()} />);
+
+    const screenshot = new File(['image-bytes'], 'clipboard.png', { type: 'image/png' });
+    const dropzone = container.querySelector('[aria-label="Attachment dropzone"]') as HTMLElement;
+    fireEvent.paste(dropzone, {
+      clipboardData: {
+        files: [screenshot],
+        items: [],
+      },
+    });
+
+    expect(await screen.findByText('clipboard.png')).toBeInTheDocument();
   });
 });

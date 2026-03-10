@@ -315,8 +315,9 @@ Soak:
 
 ## Current Follow-Ups
 
-- Make screenshot analysis asynchronous and cached per attachment so intake analysis is not repeated on upload.
-- Add drag/drop paste from clipboard screenshots directly into the intake form.
+- [x] Reuse intake screenshot analysis on attachment upload so already-analyzed screenshots are persisted without a second model call.
+- [x] Add drag/drop and clipboard-paste screenshot capture directly in the intake form.
+- Move screenshot analysis to a background job with attachment-level caching so large uploads do not block request creation.
 - Add board view and reporter-friendly saved views (`Needs triage`, `Waiting on reply`, `Recently shipped`).
 - Add richer multimodal prompting or OCR fallback for models that do not support vision natively.
 
