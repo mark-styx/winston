@@ -28,7 +28,7 @@ Current gaps:
 
 - Intake still needs to feel safe and obvious for non-technical users.
 - Screenshot parsing still degrades on non-macOS hosts without a local OCR path.
-- Request workspace state is not URL-addressable yet, so filtered boards cannot be shared cleanly.
+- Request workspace state is now URL-addressable and shareable, but there is still no global request permalink entry point outside the Requests workspace.
 - Watchers now have an in-app notification feed, but digest delivery and global notification surfacing are still missing.
 - Request-to-work linkage is present, but not promoted as a plain-language progress model for reporters.
 - Duplicate detection, impact aggregation, and public-facing status updates are still missing.
@@ -356,6 +356,18 @@ Dependencies:
 
 - Current request view helper and saved view model
 
+Delivered in Winston:
+
+- Requests workspace state now restores from the URL for:
+  - project
+  - saved view
+  - layout
+  - search query
+  - type/status/priority filters
+  - selected request
+- Browser history navigation now reapplies shared workspace state safely instead of leaving stale in-memory filters behind
+- Requests workspace now includes a `Copy view link` action with clipboard fallback behavior
+
 ### R3. Request-to-Work Tracking
 
 Problem:
@@ -514,7 +526,7 @@ Soak:
 - [x] Add attachment-level caching so identical screenshots do not trigger repeated analysis work.
 - [x] Add OCR fallback for models that do not support vision natively.
 - [x] Add in-app notification feed and unread state for watchers.
-- Add URL-restorable request workspace views and copy-link support.
+- [x] Add URL-restorable request workspace views and copy-link support.
 - Promote request-to-work progress in list/detail views with plain-language execution states.
 - Add duplicate detection and impact aggregation during intake and triage.
 

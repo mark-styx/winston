@@ -1,4 +1,4 @@
-import { useMemo, useState, useEffect, useCallback } from 'react';
+import { useMemo, useState, useEffect, useCallback, useRef } from 'react';
 import type {
   RequestAttachmentInfo,
   RequestAttachmentAnalysisStatus,
@@ -21,6 +21,12 @@ import {
   type RequestLayoutMode,
   type RequestSavedView,
 } from './requestViews.js';
+import {
+  buildRequestWorkspaceHref,
+  buildRequestWorkspaceSearch,
+  readRequestWorkspaceState,
+  sanitizeRequestWorkspaceState,
+} from './requestWorkspaceState.js';
 
 interface RequestListProps {
   projects: ProjectInfo[];
@@ -182,15 +188,20 @@ const SAVED_VIEW_COPY: Record<RequestSavedView, { label: string; description: st
 };
 
 export default function RequestList({ projects, requests, onRequestUpdated }: RequestListProps) {
-  const [projectId, setProjectId] = useState('all');
-  const [type, setType] = useState<'all' | RequestType>('all');
-  const [status, setStatus] = useState<'all' | RequestStatus>('all');
-  const [priority, setPriority] = useState<'all' | RequestPriority>('all');
-  const [q, setQ] = useState('');
-  const [savedView, setSavedView] = useState<RequestSavedView>('all');
-  const [layoutMode, setLayoutMode] = useState<RequestLayoutMode>('list');
+  const initialWorkspaceState = sanitizeRequestWorkspaceState(
+    readRequestWorkspaceState(typeof window === 'undefined' ? '' : window.location.search),
+    projects,
+    requests,
+  );
+  const [projectId, setProjectId] = useState(initialWorkspaceState.projectId);
+  const [type, setType] = useState<'all' | RequestType>(initialWorkspaceState.type);
+  const [status, setStatus] = useState<'all' | RequestStatus>(initialWorkspaceState.status);
+  const [priority, setPriority] = useState<'all' | RequestPriority>(initialWorkspaceState.priority);
+  const [q, setQ] = useState(initialWorkspaceState.query);
+  const [savedView, setSavedView] = useState<RequestSavedView>(initialWorkspaceState.savedView);
+  const [layoutMode, setLayoutMode] = useState<RequestLayoutMode>(initialWorkspaceState.layoutMode);
 
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialWorkspaceState.selectedId);
   const [timeline, setTimeline] = useState<RequestEventInfo[]>([]);
   const [comments, setComments] = useState<RequestCommentInfo[]>([]);
   const [links, setLinks] = useState<RequestLinkInfo[]>([]);
@@ -205,8 +216,10 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
   const [notifications, setNotifications] = useState<RequestNotificationInfo[]>([]);
   const [notificationFilter, setNotificationFilter] = useState<'unread' | 'all'>('unread');
   const [notificationsBusy, setNotificationsBusy] = useState(false);
+  const [shareStatus, setShareStatus] = useState<'copied' | 'failed' | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const shareStatusTimerRef = useRef<number | null>(null);
 
   const projectMap = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects]);
 
@@ -252,6 +265,20 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
       ),
     [requests],
   );
+  const restoreWorkspaceState = useCallback(
+    (search: string) => {
+      const state = sanitizeRequestWorkspaceState(readRequestWorkspaceState(search), projects, requests);
+      setProjectId(state.projectId);
+      setType(state.type);
+      setStatus(state.status);
+      setPriority(state.priority);
+      setQ(state.query);
+      setSavedView(state.savedView);
+      setLayoutMode(state.layoutMode);
+      setSelectedId(state.selectedId);
+    },
+    [projects, requests],
+  );
 
   useEffect(() => {
     if (!selectedId && filtered.length > 0) {
@@ -262,6 +289,32 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
       setSelectedId(filtered[0]?.id ?? null);
     }
   }, [filtered, selectedId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const nextSearch = buildRequestWorkspaceSearch(window.location.search, {
+      projectId,
+      type,
+      status,
+      priority,
+      query: q,
+      savedView,
+      layoutMode,
+      selectedId,
+    });
+    const nextUrl = `${window.location.pathname}${nextSearch}${window.location.hash}`;
+    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (nextUrl !== currentUrl) {
+      window.history.replaceState({}, '', nextUrl);
+    }
+  }, [layoutMode, priority, projectId, q, savedView, selectedId, status, type]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onPopState = () => restoreWorkspaceState(window.location.search);
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [restoreWorkspaceState]);
 
   const selected = filtered.find((request) => request.id === selectedId) ?? null;
   const hasPendingAttachmentAnalysis = useMemo(
@@ -319,6 +372,14 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
     setNextActionOwner('unchanged');
     setNextActionLabelDraft('');
   }, [selectedId]);
+
+  useEffect(() => {
+    return () => {
+      if (shareStatusTimerRef.current) {
+        window.clearTimeout(shareStatusTimerRef.current);
+      }
+    };
+  }, []);
 
   const refreshNotifications = useCallback(async () => {
     setNotificationsBusy(true);
@@ -507,6 +568,44 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
     [handleNotificationRead],
   );
 
+  const handleCopyWorkspaceLink = useCallback(async () => {
+    if (typeof window === 'undefined') return;
+    const href = buildRequestWorkspaceHref(window.location.href, {
+      projectId,
+      type,
+      status,
+      priority,
+      query: q,
+      savedView,
+      layoutMode,
+      selectedId,
+    });
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(href);
+      } else {
+        const input = document.createElement('textarea');
+        input.value = href;
+        input.setAttribute('readonly', 'true');
+        input.style.position = 'absolute';
+        input.style.left = '-9999px';
+        document.body.appendChild(input);
+        input.select();
+        const copied = document.execCommand?.('copy');
+        document.body.removeChild(input);
+        if (!copied) throw new Error('copy failed');
+      }
+      setShareStatus('copied');
+    } catch {
+      setShareStatus('failed');
+    } finally {
+      if (shareStatusTimerRef.current) {
+        window.clearTimeout(shareStatusTimerRef.current);
+      }
+      shareStatusTimerRef.current = window.setTimeout(() => setShareStatus(null), 1800);
+    }
+  }, [layoutMode, priority, projectId, q, savedView, selectedId, status, type]);
+
   useEffect(() => {
     void refreshNotifications();
   }, [refreshNotifications, requests]);
@@ -542,7 +641,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                 {filtered.length} visible request{filtered.length === 1 ? '' : 's'}
               </div>
             </div>
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               {(['list', 'board'] as RequestLayoutMode[]).map((mode) => {
                 const active = layoutMode === mode;
                 return (
@@ -566,8 +665,30 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                   </button>
                 );
               })}
+              <button
+                type="button"
+                onClick={() => void handleCopyWorkspaceLink()}
+                style={{
+                  padding: '8px 12px',
+                  borderRadius: 999,
+                  border: '1px solid #3f3f46',
+                  background: 'rgba(15, 23, 42, 0.88)',
+                  color: '#e2e8f0',
+                  cursor: 'pointer',
+                  fontSize: 12,
+                }}
+              >
+                Copy view link
+              </button>
             </div>
           </div>
+          {shareStatus && (
+            <div style={{ color: shareStatus === 'copied' ? '#7dd3fc' : '#fca5a5', fontSize: 12 }}>
+              {shareStatus === 'copied'
+                ? 'Workspace link copied to clipboard.'
+                : 'Unable to copy link automatically. Use the current URL instead.'}
+            </div>
+          )}
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8 }}>
             {(Object.keys(SAVED_VIEW_COPY) as RequestSavedView[]).map((view) => {

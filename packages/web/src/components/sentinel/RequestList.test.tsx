@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import RequestList from './RequestList';
 import type { ProjectInfo, RequestInfo, RequestNotificationInfo } from './types';
 
@@ -94,6 +94,13 @@ const notifications: RequestNotificationInfo[] = [
 ];
 
 beforeEach(() => {
+  window.history.replaceState({}, '', '/');
+  Object.defineProperty(window.navigator, 'clipboard', {
+    configurable: true,
+    value: {
+      writeText: vi.fn().mockResolvedValue(undefined),
+    },
+  });
   vi.stubGlobal(
     'fetch',
     vi.fn().mockImplementation((url: string, init?: RequestInit) => {
@@ -170,6 +177,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  window.history.replaceState({}, '', '/');
   vi.restoreAllMocks();
 });
 
@@ -291,6 +299,52 @@ describe('RequestList', () => {
     expect(screen.getByTestId('request-board-column-triaged')).toBeInTheDocument();
     expect(screen.getByTestId('request-board-column-done')).toBeInTheDocument();
     expect(screen.getAllByText('Clipboard paste fails').length).toBeGreaterThan(0);
+  });
+
+  it('restores workspace state from the URL and responds to history navigation', async () => {
+    window.history.replaceState(
+      {},
+      '',
+      '/?requestsProject=p1&requestsView=needs_triage&requestsLayout=board&requestsQ=terminal&requestsId=r1',
+    );
+
+    const { container } = render(<RequestList projects={projects} requests={requests} />);
+
+    await waitFor(() => expect(screen.getByTestId('request-board-column-new')).toBeInTheDocument());
+    const selects = container.querySelectorAll('select');
+    const searchInput = container.querySelector(
+      'input[placeholder="Search title, description, or reporter"]',
+    ) as HTMLInputElement;
+    expect((selects[0] as HTMLSelectElement).value).toBe('p1');
+    expect(searchInput.value).toBe('terminal');
+    expect(screen.getAllByText('Improve terminal split UX').length).toBeGreaterThan(0);
+
+    act(() => {
+      window.history.replaceState({}, '', '/?requestsProject=p2&requestsQ=clipboard&requestsId=r2');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+
+    await waitFor(() => expect(searchInput.value).toBe('clipboard'));
+    expect((selects[0] as HTMLSelectElement).value).toBe('p2');
+    expect(screen.getAllByText('Clipboard paste fails').length).toBeGreaterThan(0);
+  });
+
+  it('copies a shareable workspace link', async () => {
+    const { container } = render(<RequestList projects={projects} requests={requests} />);
+    const writeText = vi.mocked(window.navigator.clipboard.writeText);
+
+    await waitFor(() => expect(screen.getAllByText('Improve terminal split UX').length).toBeGreaterThan(0));
+    const selects = container.querySelectorAll('select');
+    fireEvent.change(selects[0]!, { target: { value: 'p1' } });
+    fireEvent.click(screen.getByRole('button', { name: /Needs triage/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'View board' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Copy view link' }));
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('requestsProject=p1'));
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('requestsView=needs_triage'));
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('requestsLayout=board'));
+    expect(screen.getByText('Workspace link copied to clipboard.')).toBeInTheDocument();
   });
 
   it('posts follow-up and watch actions from the detail view', async () => {
