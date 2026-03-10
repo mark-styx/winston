@@ -270,6 +270,7 @@ export interface RequestInfo {
   lastActivitySummary?: string;
   lastCommentAt?: string;
   lastCommentAuthor?: string;
+  links?: RequestLinkInfo[];
   createdAt: string;
   updatedAt: string;
 }

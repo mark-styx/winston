@@ -207,6 +207,14 @@ describe('Sentinel request tracking API', () => {
     expect(links[0]).toBeDefined();
     expect(links[0]!.linkType).toBe('session');
 
+    const getRequestRes = await app.inject({
+      method: 'GET',
+      url: `/api/sentinel/requests/${request.id}`,
+    });
+    expect(getRequestRes.statusCode).toBe(200);
+    const hydratedRequest = getRequestRes.json() as { links?: Array<{ linkType: string; externalId: string }> };
+    expect(hydratedRequest.links?.[0]?.externalId).toBe('sess-123');
+
     const eventsRes = await app.inject({
       method: 'GET',
       url: `/api/sentinel/requests/${request.id}/events`,

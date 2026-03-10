@@ -107,6 +107,14 @@ function normalizeScreenshotAnalysis(analysis: SentinelScreenshotAnalysis): Sent
   return { ...analysis, mode: 'vision' };
 }
 
+function serializeRequest(requestStore: SentinelRequestStore, request: { id: string } | null | undefined) {
+  if (!request) return request;
+  return {
+    ...request,
+    links: requestStore.listLinks(request.id),
+  };
+}
+
 export function registerSentinelApi(
   app: FastifyInstance,
   config: WinstonConfig,
@@ -301,7 +309,7 @@ export function registerSentinelApi(
   app.get<{ Params: { id: string } }>('/api/sentinel/requests/:id', async (req, reply) => {
     const request = requestStore.getRequest(req.params.id);
     if (!request) return reply.status(404).send({ error: 'request not found' });
-    return request;
+    return serializeRequest(requestStore, request);
   });
 
   app.patch<{
@@ -345,7 +353,7 @@ export function registerSentinelApi(
       ctx.actor,
     );
     if (!updated) return reply.status(404).send({ error: 'request not found' });
-    return updated;
+    return serializeRequest(requestStore, updated);
   });
 
   app.get<{ Params: { id: string } }>('/api/sentinel/requests/:id/events', async (req, reply) => {
@@ -366,7 +374,7 @@ export function registerSentinelApi(
     const watching = req.body.watching ?? true;
     const updated = requestStore.setWatching(req.params.id, watcher, watching, ctx.actor);
     if (!updated) return reply.status(404).send({ error: 'request not found' });
-    return updated;
+    return serializeRequest(requestStore, updated);
   });
 
   app.post<{
@@ -386,7 +394,7 @@ export function registerSentinelApi(
       ctx.actor,
     );
     if (!updated) return reply.status(404).send({ error: 'request not found' });
-    return updated;
+    return serializeRequest(requestStore, updated);
   });
 
   app.post<{
@@ -417,10 +425,13 @@ export function registerSentinelApi(
     if (isReopen && !reopenReason) {
       return reply.status(400).send({ error: 'reopenReason is required when reopening an item' });
     }
-    return requestStore.updateRequest(
-      req.params.id,
-      { status: toStatus, reopenReason: isReopen ? reopenReason : undefined },
-      ctx.actor,
+    return serializeRequest(
+      requestStore,
+      requestStore.updateRequest(
+        req.params.id,
+        { status: toStatus, reopenReason: isReopen ? reopenReason : undefined },
+        ctx.actor,
+      ),
     );
   });
 

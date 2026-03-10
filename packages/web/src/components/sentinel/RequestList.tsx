@@ -21,12 +21,14 @@ import {
   type RequestLayoutMode,
   type RequestSavedView,
 } from './requestViews.js';
+import { getRequestProgress, type RequestProgressState, type RequestProgressTone } from './requestProgress.js';
 import {
   buildRequestWorkspaceHref,
   buildRequestWorkspaceSearch,
   readRequestWorkspaceState,
   sanitizeRequestWorkspaceState,
 } from './requestWorkspaceState.js';
+import { useSentinel } from './SentinelProvider.js';
 
 interface RequestListProps {
   projects: ProjectInfo[];
@@ -161,6 +163,30 @@ function watcherCount(request: RequestInfo): number {
   return request.watchers?.length ?? 0;
 }
 
+function progressToneStyle(tone: RequestProgressTone): { background: string; color: string; border: string } {
+  switch (tone) {
+    case 'success':
+      return { background: 'rgba(6, 95, 70, 0.2)', color: '#d1fae5', border: '#065f46' };
+    case 'warning':
+      return { background: 'rgba(124, 45, 18, 0.2)', color: '#fdba74', border: '#9a3412' };
+    case 'info':
+      return { background: 'rgba(29, 78, 216, 0.16)', color: '#bfdbfe', border: '#1d4ed8' };
+    default:
+      return { background: 'rgba(51, 65, 85, 0.28)', color: '#cbd5e1', border: '#334155' };
+  }
+}
+
+function progressStepColors(state: RequestProgressState): { background: string; border: string; color: string } {
+  switch (state) {
+    case 'complete':
+      return { background: '#0f766e', border: '#0f766e', color: '#d1fae5' };
+    case 'current':
+      return { background: '#1d4ed8', border: '#1d4ed8', color: '#dbeafe' };
+    default:
+      return { background: '#18181b', border: '#3f3f46', color: '#71717a' };
+  }
+}
+
 function isWatching(request: RequestInfo): boolean {
   return (request.watchers ?? []).includes(CURRENT_ACTOR);
 }
@@ -188,6 +214,7 @@ const SAVED_VIEW_COPY: Record<RequestSavedView, { label: string; description: st
 };
 
 export default function RequestList({ projects, requests, onRequestUpdated }: RequestListProps) {
+  const { campaigns, sessions, proposals } = useSentinel();
   const initialWorkspaceState = sanitizeRequestWorkspaceState(
     readRequestWorkspaceState(typeof window === 'undefined' ? '' : window.location.search),
     projects,
@@ -265,6 +292,15 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
       ),
     [requests],
   );
+  const progressByRequestId = useMemo(
+    () =>
+      new Map(
+        requests.map(
+          (request) => [request.id, getRequestProgress(request, { campaigns, sessions, proposals })] as const,
+        ),
+      ),
+    [campaigns, proposals, requests, sessions],
+  );
   const restoreWorkspaceState = useCallback(
     (search: string) => {
       const state = sanitizeRequestWorkspaceState(readRequestWorkspaceState(search), projects, requests);
@@ -317,6 +353,18 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
   }, [restoreWorkspaceState]);
 
   const selected = filtered.find((request) => request.id === selectedId) ?? null;
+  const selectedProgress = useMemo(
+    () =>
+      selected
+        ? getRequestProgress(selected, {
+            links: links.length > 0 ? links : selected.links,
+            campaigns,
+            sessions,
+            proposals,
+          })
+        : null,
+    [campaigns, links, proposals, selected, sessions],
+  );
   const hasPendingAttachmentAnalysis = useMemo(
     () =>
       attachments.some(
@@ -357,6 +405,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
 
   useEffect(() => {
     if (!selected) return;
+    setLinks(selected.links ?? []);
     void refreshDetail();
   }, [selected?.updatedAt, selected, refreshDetail]);
 
@@ -961,57 +1010,80 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                   cursor: 'pointer',
                 }}
               >
-                <div style={{ minWidth: 0 }}>
-                  <div
-                    style={{
-                      color: '#f5f5f5',
-                      fontWeight: 600,
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                    }}
-                  >
-                    {request.title}
-                  </div>
-                  <div
-                    style={{
-                      color: '#888',
-                      fontSize: 11,
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                    }}
-                  >
-                    {request.lastActivitySummary || request.description || 'No description'}
-                  </div>
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
-                    {nextActionLabel(request.nextActionOwner, request.nextActionLabel) && (
-                      <span
+                {(() => {
+                  const progress = progressByRequestId.get(request.id);
+                  return (
+                    <div style={{ minWidth: 0 }}>
+                      <div
                         style={{
-                          fontSize: 10,
-                          borderRadius: 999,
-                          padding: '2px 7px',
-                          background: nextActionColor(request.nextActionOwner),
-                          color: '#fff',
+                          color: '#f5f5f5',
+                          fontWeight: 600,
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
                         }}
                       >
-                        {nextActionLabel(request.nextActionOwner, request.nextActionLabel)}
-                      </span>
-                    )}
-                    {isWatching(request) && (
-                      <span
+                        {request.title}
+                      </div>
+                      <div
                         style={{
-                          fontSize: 10,
-                          borderRadius: 999,
-                          padding: '2px 7px',
-                          background: '#065f46',
-                          color: '#d1fae5',
+                          color: '#888',
+                          fontSize: 11,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
                         }}
                       >
-                        Watching
-                      </span>
-                    )}
-                  </div>
-                </div>
+                        {progress?.headline || request.lastActivitySummary || request.description || 'No description'}
+                      </div>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+                        {progress?.badges.slice(0, 2).map((badge) => {
+                          const tone = progressToneStyle(badge.tone);
+                          return (
+                            <span
+                              key={badge.label}
+                              style={{
+                                fontSize: 10,
+                                borderRadius: 999,
+                                padding: '2px 7px',
+                                background: tone.background,
+                                color: tone.color,
+                                border: `1px solid ${tone.border}`,
+                              }}
+                            >
+                              {badge.label}
+                            </span>
+                          );
+                        })}
+                        {nextActionLabel(request.nextActionOwner, request.nextActionLabel) && (
+                          <span
+                            style={{
+                              fontSize: 10,
+                              borderRadius: 999,
+                              padding: '2px 7px',
+                              background: nextActionColor(request.nextActionOwner),
+                              color: '#fff',
+                            }}
+                          >
+                            {nextActionLabel(request.nextActionOwner, request.nextActionLabel)}
+                          </span>
+                        )}
+                        {isWatching(request) && (
+                          <span
+                            style={{
+                              fontSize: 10,
+                              borderRadius: 999,
+                              padding: '2px 7px',
+                              background: '#065f46',
+                              color: '#d1fae5',
+                            }}
+                          >
+                            Watching
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
                 <div style={{ color: '#c5c5c5' }}>{projectMap.get(request.projectId)?.name ?? 'Unknown project'}</div>
                 <div style={{ color: '#ddd', textTransform: 'capitalize' }}>{request.type}</div>
                 <div>
@@ -1110,10 +1182,42 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                             cursor: 'pointer',
                           }}
                         >
-                          <div style={{ color: '#f8fafc', fontSize: 13, fontWeight: 600 }}>{request.title}</div>
-                          <div style={{ color: '#94a3b8', fontSize: 12, lineHeight: 1.5 }}>
-                            {request.lastActivitySummary || request.description || 'No description'}
-                          </div>
+                          {(() => {
+                            const progress = progressByRequestId.get(request.id);
+                            return (
+                              <>
+                                <div style={{ color: '#f8fafc', fontSize: 13, fontWeight: 600 }}>{request.title}</div>
+                                <div style={{ color: '#94a3b8', fontSize: 12, lineHeight: 1.5 }}>
+                                  {progress?.detail ||
+                                    request.lastActivitySummary ||
+                                    request.description ||
+                                    'No description'}
+                                </div>
+                                {progress && progress.badges.length > 0 && (
+                                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                    {progress.badges.slice(0, 2).map((badge) => {
+                                      const tone = progressToneStyle(badge.tone);
+                                      return (
+                                        <span
+                                          key={badge.label}
+                                          style={{
+                                            fontSize: 10,
+                                            borderRadius: 999,
+                                            padding: '3px 8px',
+                                            background: tone.background,
+                                            color: tone.color,
+                                            border: `1px solid ${tone.border}`,
+                                          }}
+                                        >
+                                          {badge.label}
+                                        </span>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </>
+                            );
+                          })()}
                           {nextActionLabel(request.nextActionOwner, request.nextActionLabel) && (
                             <div
                               style={{
@@ -1270,6 +1374,126 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                 {selected.updatedAt ? ` • ${new Date(selected.updatedAt).toLocaleString()}` : ''}
               </div>
             )}
+            {selectedProgress && (
+              <div
+                style={{
+                  border: '1px solid #2f2f35',
+                  borderRadius: 12,
+                  padding: 12,
+                  background: 'rgba(15, 23, 42, 0.44)',
+                  display: 'grid',
+                  gap: 12,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'flex-start' }}>
+                  <div style={{ display: 'grid', gap: 5 }}>
+                    <div style={{ color: '#f8fafc', fontSize: 13, fontWeight: 700 }}>Progress</div>
+                    <div style={{ color: '#dbeafe', fontSize: 13 }}>{selectedProgress.headline}</div>
+                    <div style={{ color: '#94a3b8', fontSize: 12, lineHeight: 1.5 }}>{selectedProgress.detail}</div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                    {selectedProgress.outcome &&
+                      (() => {
+                        const tone = progressToneStyle(selectedProgress.outcome.tone);
+                        return (
+                          <span
+                            style={{
+                              fontSize: 10,
+                              borderRadius: 999,
+                              padding: '3px 8px',
+                              background: tone.background,
+                              color: tone.color,
+                              border: `1px solid ${tone.border}`,
+                            }}
+                          >
+                            {selectedProgress.outcome.label}
+                          </span>
+                        );
+                      })()}
+                    {selectedProgress.badges.map((badge) => {
+                      const tone = progressToneStyle(badge.tone);
+                      return (
+                        <span
+                          key={badge.label}
+                          style={{
+                            fontSize: 10,
+                            borderRadius: 999,
+                            padding: '3px 8px',
+                            background: tone.background,
+                            color: tone.color,
+                            border: `1px solid ${tone.border}`,
+                          }}
+                        >
+                          {badge.label}
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
+                    gap: 8,
+                  }}
+                >
+                  {selectedProgress.steps.map((step) => {
+                    const colors = progressStepColors(step.state);
+                    return (
+                      <div key={step.key} style={{ display: 'grid', gap: 6 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <span
+                            style={{
+                              width: 20,
+                              height: 20,
+                              borderRadius: 999,
+                              border: `1px solid ${colors.border}`,
+                              background: colors.background,
+                              color: '#fff',
+                              display: 'grid',
+                              placeItems: 'center',
+                              fontSize: 10,
+                              fontWeight: 700,
+                            }}
+                          >
+                            {step.state === 'complete' ? '✓' : step.state === 'current' ? '•' : ''}
+                          </span>
+                          <span style={{ color: colors.color, fontSize: 11, fontWeight: 600 }}>{step.label}</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div style={{ display: 'grid', gap: 8 }}>
+                  <div style={{ fontSize: 11, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: 0.4 }}>
+                    Execution milestones
+                  </div>
+                  {selectedProgress.milestones.length === 0 && (
+                    <div style={{ color: '#777', fontSize: 12 }}>
+                      No linked execution milestones yet. Link a proposal, session, campaign, or PR to show progress
+                      here.
+                    </div>
+                  )}
+                  {selectedProgress.milestones.map((milestone) => (
+                    <div
+                      key={milestone.id}
+                      style={{
+                        border: '1px solid #233047',
+                        borderRadius: 10,
+                        padding: '9px 10px',
+                        background: 'rgba(2, 6, 23, 0.68)',
+                      }}
+                    >
+                      <div style={{ color: '#e2e8f0', fontSize: 12, fontWeight: 600 }}>{milestone.title}</div>
+                      <div style={{ color: '#cbd5e1', fontSize: 12, marginTop: 4 }}>{milestone.detail}</div>
+                      <div style={{ color: '#64748b', fontSize: 11, marginTop: 4 }}>
+                        {new Date(milestone.timestamp).toLocaleString()}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
             {(() => {
               const nextStatuses = VALID_TRANSITIONS[selected.status] ?? [];
               const showReopen = TERMINAL_REOPENABLE_STATUSES.has(selected.status) && nextStatuses.includes('triaged');
@@ -1341,7 +1565,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
 
             <div>
               <h4 style={{ margin: '0 0 6px', fontSize: 12, color: '#9ca3af', textTransform: 'uppercase' }}>
-                Timeline
+                Request timeline
               </h4>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {timeline.length === 0 && <div style={{ color: '#777', fontSize: 12 }}>No timeline events yet.</div>}
@@ -1522,14 +1746,15 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
 
             <div>
               <h4 style={{ margin: '0 0 6px', fontSize: 12, color: '#9ca3af', textTransform: 'uppercase' }}>
-                Linked artifacts
+                Linked work
               </h4>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {links.length === 0 && <div style={{ color: '#777', fontSize: 12 }}>No links yet.</div>}
                 {links.map((link) => (
                   <div key={link.id} style={{ border: '1px solid #333', borderRadius: 6, padding: '7px 9px' }}>
                     <div style={{ fontSize: 11, color: '#a3a3a3' }}>
-                      {link.linkType} • {new Date(link.createdAt).toLocaleString()}
+                      {link.linkType === 'pr' ? 'PR' : link.linkType.charAt(0).toUpperCase() + link.linkType.slice(1)} •{' '}
+                      {new Date(link.createdAt).toLocaleString()}
                     </div>
                     <div style={{ fontSize: 12, color: '#ddd', marginTop: 4 }}>{link.externalId}</div>
                     {link.url && (

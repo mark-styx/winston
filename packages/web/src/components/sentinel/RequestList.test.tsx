@@ -301,6 +301,71 @@ describe('RequestList', () => {
     expect(screen.getAllByText('Clipboard paste fails').length).toBeGreaterThan(0);
   });
 
+  it('promotes linked work into list and detail progress UI', async () => {
+    const progressRequests: RequestInfo[] = [
+      {
+        ...requests[0]!,
+        status: 'in_progress',
+        links: [
+          {
+            id: 'link-campaign-1',
+            requestId: 'r1',
+            linkType: 'campaign',
+            externalId: 'camp-1',
+            createdAt: '2026-03-09T10:00:00.000Z',
+          },
+          {
+            id: 'link-pr-1',
+            requestId: 'r1',
+            linkType: 'pr',
+            externalId: 'PR-22',
+            createdAt: '2026-03-09T11:00:00.000Z',
+          },
+        ],
+      },
+    ];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((url: string) => {
+        if (url.includes('/notifications')) return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
+        if (url.includes('/events') || url.includes('/comments') || url.includes('/attachments')) {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
+        }
+        if (url.includes('/links')) {
+          return Promise.resolve({
+            ok: true,
+            json: () =>
+              Promise.resolve([
+                {
+                  id: 'link-campaign-1',
+                  requestId: 'r1',
+                  linkType: 'campaign',
+                  externalId: 'camp-1',
+                  createdAt: '2026-03-09T10:00:00.000Z',
+                },
+                {
+                  id: 'link-pr-1',
+                  requestId: 'r1',
+                  linkType: 'pr',
+                  externalId: 'PR-22',
+                  createdAt: '2026-03-09T11:00:00.000Z',
+                },
+              ]),
+          });
+        }
+        return Promise.resolve({ ok: false, json: () => Promise.resolve({ error: 'not found' }) });
+      }),
+    );
+
+    render(<RequestList projects={projects} requests={progressRequests} />);
+
+    await waitFor(() => expect(screen.getAllByText('Campaign linked').length).toBeGreaterThan(0));
+    expect(screen.getByText('Execution milestones')).toBeInTheDocument();
+    expect(screen.getAllByText('PR linked').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('PR-22').length).toBeGreaterThan(0);
+  });
+
   it('restores workspace state from the URL and responds to history navigation', async () => {
     window.history.replaceState(
       {},

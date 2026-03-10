@@ -399,6 +399,13 @@ Dependencies:
 - Existing request link model
 - Existing Sentinel campaign/session/proposal event wiring
 
+Delivered in Winston:
+
+- Request list and board cards now promote linked work with plain-language execution badges instead of only raw status pills
+- Request detail now includes a reporter-facing progress rail from `Received` through `Shipped`
+- Linked work now renders as execution milestones ahead of the raw request timeline so non-technical users can answer whether the request turned into work
+- Request payloads now carry lightweight link data directly so progress state does not require per-row browser fan-out
+
 ### R4. Duplicate + Impact Signals
 
 Problem:

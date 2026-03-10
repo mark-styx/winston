@@ -34,6 +34,7 @@ export interface SentinelRequest {
   lastActivitySummary?: string;
   lastCommentAt?: string;
   lastCommentAuthor?: string;
+  links?: SentinelRequestLink[];
   createdAt: string;
   updatedAt: string;
 }
@@ -323,7 +324,8 @@ export class SentinelRequestStore {
         }
         return true;
       })
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map((request) => ({ ...request, links: this.listLinks(request.id) }));
   }
 
   listNotifications(actor: string, query: NotificationQuery = {}): SentinelRequestNotification[] {
