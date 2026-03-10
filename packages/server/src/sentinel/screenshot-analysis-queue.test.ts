@@ -28,6 +28,7 @@ describe('ScreenshotAnalysisQueue', () => {
         analyzeCalls += 1;
         return {
           summary: 'Screenshot shows a clipped prompt.',
+          mode: 'vision',
           observations: ['Prompt overlaps border'],
         };
       },
@@ -92,6 +93,8 @@ describe('ScreenshotAnalysisQueue', () => {
 
     expect(store.getAttachment(requestB.id, second.id)?.analysisStatus).toBe('complete');
     expect(store.getAttachment(requestB.id, second.id)?.analysis?.summary).toBe('Screenshot shows a clipped prompt.');
+    expect(store.getAttachment(requestA.id, first.id)?.analysisCached).toBe(false);
+    expect(store.getAttachment(requestB.id, second.id)?.analysisCached).toBe(true);
     expect(analyzeCalls).toBe(1);
   });
 
@@ -108,6 +111,7 @@ describe('ScreenshotAnalysisQueue', () => {
         await new Promise((resolve) => setTimeout(resolve, 25));
         return {
           summary: 'Screenshot shows a broken command bar.',
+          mode: 'vision',
           observations: ['Input field is misaligned'],
         };
       },
@@ -172,6 +176,8 @@ describe('ScreenshotAnalysisQueue', () => {
     expect(store.getAttachment(requestB.id, second.id)?.analysis?.summary).toBe(
       'Screenshot shows a broken command bar.',
     );
+    expect(store.getAttachment(requestA.id, first.id)?.analysisCached).toBe(false);
+    expect(store.getAttachment(requestB.id, second.id)?.analysisCached).toBe(false);
     expect(analyzeCalls).toBe(1);
   });
 });

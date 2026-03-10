@@ -68,6 +68,7 @@ export class ScreenshotAnalysisQueue {
           analysisStatus: 'complete',
           analysis: cached.analysis,
           analysisError: undefined,
+          analysisCached: true,
         },
         job.actor,
       );
@@ -117,7 +118,7 @@ export class ScreenshotAnalysisQueue {
           this.requestStore.updateAttachmentAnalysis(
             target.requestId,
             target.attachmentId,
-            { analysisStatus: 'processing', analysisError: undefined },
+            { analysisStatus: 'processing', analysisError: undefined, analysisCached: false },
             target.actor,
           );
         }
@@ -133,6 +134,7 @@ export class ScreenshotAnalysisQueue {
                 analysisStatus: 'complete',
                 analysis,
                 analysisError: undefined,
+                analysisCached: false,
               },
               target.actor,
             );
@@ -145,6 +147,7 @@ export class ScreenshotAnalysisQueue {
               {
                 analysisStatus: 'failed',
                 analysisError: err instanceof Error ? err.message : 'Screenshot analysis failed',
+                analysisCached: false,
               },
               target.actor,
             );

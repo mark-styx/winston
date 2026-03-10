@@ -9,6 +9,7 @@ import type {
   RequestLinkInfo,
   RequestLinkType,
   RequestPriority,
+  RequestScreenshotAnalysis,
   RequestStatus,
   RequestType,
 } from './types.js';
@@ -88,6 +89,32 @@ function attachmentAnalysisColor(status: RequestAttachmentAnalysisStatus): strin
       return '#991b1b';
     case 'complete':
       return '#14532d';
+    default:
+      return '#334155';
+  }
+}
+
+function attachmentModeLabel(mode: RequestScreenshotAnalysis['mode']): string | null {
+  switch (mode) {
+    case 'vision':
+      return 'Vision parsed';
+    case 'ocr_summary':
+      return 'OCR summary';
+    case 'ocr_text_only':
+      return 'OCR only';
+    default:
+      return null;
+  }
+}
+
+function attachmentModeColor(mode: RequestScreenshotAnalysis['mode']): string {
+  switch (mode) {
+    case 'vision':
+      return '#164e63';
+    case 'ocr_summary':
+      return '#4338ca';
+    case 'ocr_text_only':
+      return '#9a3412';
     default:
       return '#334155';
   }
@@ -825,6 +852,36 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                               {attachmentAnalysisLabel(attachment.analysisStatus)}
                             </span>
                           )}
+                          {attachment.analysis?.mode && attachmentModeLabel(attachment.analysis.mode) && (
+                            <span
+                              style={{
+                                fontSize: 10,
+                                textTransform: 'uppercase',
+                                letterSpacing: 0.6,
+                                color: '#e2e8f0',
+                                background: attachmentModeColor(attachment.analysis.mode),
+                                borderRadius: 999,
+                                padding: '3px 7px',
+                              }}
+                            >
+                              {attachmentModeLabel(attachment.analysis.mode)}
+                            </span>
+                          )}
+                          {attachment.analysisCached && (
+                            <span
+                              style={{
+                                fontSize: 10,
+                                textTransform: 'uppercase',
+                                letterSpacing: 0.6,
+                                color: '#d1fae5',
+                                background: '#065f46',
+                                borderRadius: 999,
+                                padding: '3px 7px',
+                              }}
+                            >
+                              Cached analysis
+                            </span>
+                          )}
                         </div>
                         <div style={{ color: '#94a3b8', fontSize: 11, marginTop: 3 }}>
                           {attachment.kind} • {formatAttachmentSize(attachment.sizeBytes)} •{' '}
@@ -848,6 +905,16 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                         {attachment.analysis?.summary && (
                           <div style={{ color: '#dbeafe', fontSize: 12, marginTop: 8 }}>
                             {attachment.analysis.summary}
+                          </div>
+                        )}
+                        {attachment.analysis?.mode === 'ocr_summary' && (
+                          <div style={{ color: '#c4b5fd', fontSize: 11, marginTop: 6 }}>
+                            Direct image parsing was unavailable. This summary was derived from OCR text.
+                          </div>
+                        )}
+                        {attachment.analysis?.mode === 'ocr_text_only' && (
+                          <div style={{ color: '#fdba74', fontSize: 11, marginTop: 6 }}>
+                            OCR text was extracted, but no higher-confidence screenshot summary was available.
                           </div>
                         )}
                         {attachment.analysis?.observations && attachment.analysis.observations.length > 0 && (

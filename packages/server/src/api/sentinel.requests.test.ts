@@ -436,9 +436,12 @@ describe('Sentinel request tracking API', () => {
       payload: analysisPayload.body,
     });
     expect(analysisRes.statusCode).toBe(200);
-    const analysisResult = analysisRes.json() as { analysis: { suggestedImpactArea: string; observations: string[] } };
+    const analysisResult = analysisRes.json() as {
+      analysis: { suggestedImpactArea: string; observations: string[]; mode?: string };
+    };
     expect(analysisResult.analysis.suggestedImpactArea).toBe('terminal');
     expect(analysisResult.analysis.observations).toHaveLength(2);
+    expect(analysisResult.analysis.mode).toBe('vision');
 
     const uploadPayload = buildMultipartPayload(
       {
@@ -463,6 +466,7 @@ describe('Sentinel request tracking API', () => {
     const attachments = uploadRes.json() as Array<{
       id: string;
       analysisStatus: string;
+      analysisCached?: boolean;
       analysis?: { summary: string; extractedText?: string };
       url: string;
     }>;
@@ -482,7 +486,8 @@ describe('Sentinel request tracking API', () => {
           id: string;
           url: string;
           analysisStatus: string;
-          analysis?: { summary: string; extractedText?: string };
+          analysisCached?: boolean;
+          analysis?: { summary: string; extractedText?: string; mode?: string };
         }>;
       },
       (entries) => entries[0]?.analysisStatus === 'complete',
@@ -491,6 +496,8 @@ describe('Sentinel request tracking API', () => {
     expect(listed[0]?.id).toBe(attachments[0]?.id);
     expect(listed[0]?.analysis?.summary).toBe('Screenshot shows a UI issue.');
     expect(listed[0]?.analysis?.extractedText).toBe('npm run dev');
+    expect(listed[0]?.analysis?.mode).toBe('vision');
+    expect(listed[0]?.analysisCached).toBe(false);
 
     const contentRes = await app.inject({
       method: 'GET',
@@ -533,6 +540,7 @@ describe('Sentinel request tracking API', () => {
           localId: 'terminal.png-1234-100',
           analysis: {
             summary: 'Prompt is clipped under the terminal border.',
+            mode: 'vision',
             suggestedTitle: 'Prompt clipping regression',
             suggestedType: 'bug',
             suggestedImpactArea: 'terminal',
@@ -564,11 +572,14 @@ describe('Sentinel request tracking API', () => {
     expect(uploadRes.statusCode).toBe(200);
     const attachments = uploadRes.json() as Array<{
       analysisStatus: string;
-      analysis?: { summary: string; observations: string[] };
+      analysisCached?: boolean;
+      analysis?: { summary: string; observations: string[]; mode?: string };
     }>;
     expect(attachments[0]?.analysisStatus).toBe('complete');
     expect(attachments[0]?.analysis?.summary).toBe('Prompt is clipped under the terminal border.');
     expect(attachments[0]?.analysis?.observations).toEqual(['Prompt overlaps border']);
+    expect(attachments[0]?.analysis?.mode).toBe('vision');
+    expect(attachments[0]?.analysisCached).toBe(false);
     expect(analyzeCalls).toBe(0);
   });
 
@@ -645,10 +656,13 @@ describe('Sentinel request tracking API', () => {
     expect(secondUploadRes.statusCode).toBe(200);
     const secondAttachments = secondUploadRes.json() as Array<{
       analysisStatus: string;
-      analysis?: { summary: string };
+      analysisCached?: boolean;
+      analysis?: { summary: string; mode?: string };
     }>;
     expect(secondAttachments[0]?.analysisStatus).toBe('complete');
     expect(secondAttachments[0]?.analysis?.summary).toBe('Screenshot shows a UI issue.');
+    expect(secondAttachments[0]?.analysis?.mode).toBe('vision');
+    expect(secondAttachments[0]?.analysisCached).toBe(true);
     expect(analyzeCalls).toBe(1);
   });
 

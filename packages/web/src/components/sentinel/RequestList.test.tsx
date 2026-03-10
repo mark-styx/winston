@@ -92,9 +92,11 @@ beforeEach(() => {
                 createdAt: new Date().toISOString(),
                 analysisStatus: 'complete',
                 analysisUpdatedAt: new Date().toISOString(),
+                analysisCached: true,
                 url: '/api/sentinel/requests/r1/attachments/a1/content',
                 analysis: {
                   summary: 'Prompt is clipped at the bottom edge.',
+                  mode: 'ocr_summary',
                   observations: ['Prompt overlaps border'],
                   extractedText: 'npm run dev',
                 },
@@ -157,6 +159,11 @@ describe('RequestList', () => {
     expect(screen.getByText('Prompt overlaps border')).toBeInTheDocument();
     expect(screen.getByText('terminal.png')).toBeInTheDocument();
     expect(screen.getByText('Analysis ready')).toBeInTheDocument();
+    expect(screen.getByText('OCR summary')).toBeInTheDocument();
+    expect(screen.getByText('Cached analysis')).toBeInTheDocument();
+    expect(
+      screen.getByText('Direct image parsing was unavailable. This summary was derived from OCR text.'),
+    ).toBeInTheDocument();
   });
 
   it('shows pending screenshot analysis state in request detail', async () => {

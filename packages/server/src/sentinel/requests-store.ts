@@ -59,6 +59,7 @@ export interface SentinelRequestLink {
 
 export interface SentinelScreenshotAnalysis {
   summary: string;
+  mode?: 'vision' | 'ocr_summary' | 'ocr_text_only';
   suggestedTitle?: string;
   suggestedType?: SentinelRequestType;
   suggestedImpactArea?: SentinelImpactArea;
@@ -82,6 +83,7 @@ export interface SentinelRequestAttachment {
   analysisStatus: SentinelAttachmentAnalysisStatus;
   analysisUpdatedAt?: string;
   analysisError?: string;
+  analysisCached?: boolean;
   analysis?: SentinelScreenshotAnalysis;
 }
 
@@ -457,6 +459,8 @@ export class SentinelRequestStore {
           contentType: created.contentType,
           hasAnalysis: Boolean(created.analysis),
           analysisStatus: created.analysisStatus,
+          analysisMode: created.analysis?.mode,
+          analysisCached: created.analysisCached,
         },
       },
     });
@@ -476,6 +480,8 @@ export class SentinelRequestStore {
           contentType: created.contentType,
           hasAnalysis: Boolean(created.analysis),
           analysisStatus: created.analysisStatus,
+          analysisMode: created.analysis?.mode,
+          analysisCached: created.analysisCached,
         },
       });
       this.emit({
@@ -497,6 +503,7 @@ export class SentinelRequestStore {
       analysisStatus: SentinelAttachmentAnalysisStatus;
       analysis?: SentinelScreenshotAnalysis;
       analysisError?: string;
+      analysisCached?: boolean;
     },
     actor = 'system',
   ): SentinelRequestAttachment | undefined {
@@ -509,6 +516,7 @@ export class SentinelRequestStore {
       analysisStatus: input.analysisStatus,
       analysisUpdatedAt: nowIso(),
       analysisError: input.analysisError?.trim() || undefined,
+      analysisCached: input.analysisCached ?? false,
       analysis: input.analysis,
     };
     const next = existing.slice();
@@ -527,6 +535,8 @@ export class SentinelRequestStore {
           hasAnalysis: Boolean(updatedAttachment.analysis),
           analysisStatus: updatedAttachment.analysisStatus,
           analysisError: updatedAttachment.analysisError,
+          analysisMode: updatedAttachment.analysis?.mode,
+          analysisCached: updatedAttachment.analysisCached,
         },
       },
     });
@@ -546,6 +556,8 @@ export class SentinelRequestStore {
           analysisStatus: updatedAttachment.analysisStatus,
           analysisError: updatedAttachment.analysisError,
           hasAnalysis: Boolean(updatedAttachment.analysis),
+          analysisMode: updatedAttachment.analysis?.mode,
+          analysisCached: updatedAttachment.analysisCached,
         },
       });
       this.emit({

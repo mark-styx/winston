@@ -267,6 +267,7 @@ export interface RequestInfo {
 
 export interface RequestScreenshotAnalysis {
   summary: string;
+  mode?: 'vision' | 'ocr_summary' | 'ocr_text_only';
   suggestedTitle?: string;
   suggestedType?: RequestType;
   suggestedImpactArea?: RequestImpactArea;
@@ -289,6 +290,7 @@ export interface RequestAttachmentInfo {
   analysisStatus: RequestAttachmentAnalysisStatus;
   analysisUpdatedAt?: string;
   analysisError?: string;
+  analysisCached?: boolean;
   analysis?: RequestScreenshotAnalysis;
   url: string;
 }

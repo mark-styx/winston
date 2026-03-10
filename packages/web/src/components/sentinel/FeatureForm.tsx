@@ -81,6 +81,32 @@ function buildAnalysisDescription(analysis: RequestScreenshotAnalysis): string {
   return parts.filter(Boolean).join('\n\n');
 }
 
+function analysisModeLabel(mode: RequestScreenshotAnalysis['mode']): string | null {
+  switch (mode) {
+    case 'vision':
+      return 'Vision parsed';
+    case 'ocr_summary':
+      return 'OCR summary';
+    case 'ocr_text_only':
+      return 'OCR only';
+    default:
+      return null;
+  }
+}
+
+function analysisModeColor(mode: RequestScreenshotAnalysis['mode']): string {
+  switch (mode) {
+    case 'vision':
+      return '#164e63';
+    case 'ocr_summary':
+      return '#4338ca';
+    case 'ocr_text_only':
+      return '#9a3412';
+    default:
+      return '#334155';
+  }
+}
+
 function buildAttachmentId(file: File): string {
   return `${file.name}-${file.size}-${file.lastModified}`;
 }
@@ -831,6 +857,23 @@ export default function FeatureForm({ projects, onClose, onSubmitted }: FeatureF
                           )}
                           {attachment.analysis && (
                             <div style={{ marginTop: 8, display: 'grid', gap: 6 }}>
+                              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                {analysisModeLabel(attachment.analysis.mode) && (
+                                  <span
+                                    style={{
+                                      fontSize: 10,
+                                      textTransform: 'uppercase',
+                                      letterSpacing: 0.6,
+                                      color: '#e2e8f0',
+                                      background: analysisModeColor(attachment.analysis.mode),
+                                      borderRadius: 999,
+                                      padding: '3px 7px',
+                                    }}
+                                  >
+                                    {analysisModeLabel(attachment.analysis.mode)}
+                                  </span>
+                                )}
+                              </div>
                               <div style={{ color: '#e2e8f0', fontSize: 12 }}>{attachment.analysis.summary}</div>
                               {attachment.analysis.observations.length > 0 && (
                                 <div style={{ color: '#93c5fd', fontSize: 11 }}>

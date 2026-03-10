@@ -128,6 +128,8 @@ Delivered in Winston:
 
 - Request detail now shows screenshot/file evidence separately from linked artifacts
 - Screenshot analysis summaries and extracted text render inline in the detail view
+- Request evidence now labels screenshot analysis strength (`Vision parsed`, `OCR summary`, `OCR only`)
+- Cached analysis reuse is visible in the evidence UI so operators can tell when Winston reused prior screenshot parsing
 
 ### P4. Sentinel Integration Hooks
 

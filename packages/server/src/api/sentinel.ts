@@ -97,6 +97,11 @@ function parseAttachmentMeta(value: unknown): UploadedAttachmentMeta | null {
   }
 }
 
+function normalizeScreenshotAnalysis(analysis: SentinelScreenshotAnalysis): SentinelScreenshotAnalysis {
+  if (analysis.mode || analysis.unavailableReason) return analysis;
+  return { ...analysis, mode: 'vision' };
+}
+
 export function registerSentinelApi(
   app: FastifyInstance,
   config: WinstonConfig,
@@ -115,8 +120,10 @@ export function registerSentinelApi(
         observations: [],
         unavailableReason: errorMessage(err, 'Screenshot analysis unavailable'),
       })));
+  const runScreenshotAnalyzer = (input: ScreenshotAnalysisInput) =>
+    screenshotAnalyzer(input).then((analysis) => normalizeScreenshotAnalysis(analysis));
   const screenshotAnalysisQueue = new ScreenshotAnalysisQueue(requestStore, {
-    analyzeScreenshot: screenshotAnalyzer,
+    analyzeScreenshot: runScreenshotAnalyzer,
   });
 
   app.get('/api/sentinel/projects', async () => {
@@ -254,7 +261,7 @@ export function registerSentinelApi(
       return reply.status(400).send({ error: 'screenshot must be an image' });
     }
 
-    const analysis = await screenshotAnalyzer({
+    const analysis = await runScreenshotAnalyzer({
       buffer: fileBuffer,
       contentType,
       filename,
@@ -471,6 +478,7 @@ export function registerSentinelApi(
           storedPath: targetPath,
           analysisStatus: analysis ? 'complete' : shouldAnalyze ? 'pending' : 'not_requested',
           analysisUpdatedAt: analysis ? new Date().toISOString() : undefined,
+          analysisCached: false,
           analysis,
         },
         ctx.actor,

@@ -43,6 +43,7 @@ describe('analyzeScreenshotBuffer', () => {
       extractText,
     });
 
+    expect(result.mode).toBe('vision');
     expect(result.summary).toBe('Screenshot shows a clipped prompt.');
     expect(result.observations).toEqual(['Prompt overlaps the bottom border']);
     expect(extractText).not.toHaveBeenCalled();
@@ -67,6 +68,7 @@ describe('analyzeScreenshotBuffer', () => {
       summarizeTextOnly,
     });
 
+    expect(result.mode).toBe('ocr_summary');
     expect(result.summary).toBe('OCR text suggests a terminal rendering failure.');
     expect(result.extractedText).toBe('$ npm run dev\nError: render failed');
     expect(result.suggestedImpactArea).toBe('terminal');
@@ -91,6 +93,7 @@ describe('analyzeScreenshotBuffer', () => {
     expect(result.summary).toBe(
       'Screenshot text was extracted with OCR because direct image analysis was unavailable.',
     );
+    expect(result.mode).toBe('ocr_text_only');
     expect(result.extractedText).toBe('npm run dev\npanic: index out of range');
     expect(result.unavailableReason).toContain('vision model unavailable');
     expect(result.unavailableReason).toContain('text summarizer unavailable');
@@ -111,6 +114,7 @@ describe('analyzeScreenshotBuffer', () => {
       extractText,
     });
 
+    expect(result.mode).toBe('ocr_text_only');
     expect(result.extractedText).toBe('Permission denied\nconnect ETIMEDOUT');
     expect(result.unavailableReason).toContain('LLM screenshot analysis is not configured');
     expect(result.unavailableReason).toContain('LLM text summarization is not configured');

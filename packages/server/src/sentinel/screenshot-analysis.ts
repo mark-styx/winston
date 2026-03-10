@@ -130,7 +130,11 @@ function toObservations(value: unknown): string[] {
     : [];
 }
 
-function parseAnalysisResponse(raw: string, fallbackExtractedText?: string): SentinelScreenshotAnalysis {
+function parseAnalysisResponse(
+  raw: string,
+  fallbackExtractedText?: string,
+  mode: SentinelScreenshotAnalysis['mode'] = 'vision',
+): SentinelScreenshotAnalysis {
   const parsed = extractAnalysisJson(raw);
   const summary = typeof parsed.summary === 'string' && parsed.summary.trim() ? parsed.summary.trim() : '';
   if (!summary) {
@@ -139,6 +143,7 @@ function parseAnalysisResponse(raw: string, fallbackExtractedText?: string): Sen
 
   return {
     summary,
+    mode,
     suggestedTitle:
       typeof parsed.suggestedTitle === 'string' && parsed.suggestedTitle.trim()
         ? parsed.suggestedTitle.trim()
@@ -152,6 +157,13 @@ function parseAnalysisResponse(raw: string, fallbackExtractedText?: string): Sen
     observations: toObservations(parsed.observations),
     rawResponse: raw,
   };
+}
+
+function withAnalysisMode(
+  analysis: SentinelScreenshotAnalysis,
+  mode: NonNullable<SentinelScreenshotAnalysis['mode']>,
+): SentinelScreenshotAnalysis {
+  return analysis.mode ? analysis : { ...analysis, mode };
 }
 
 async function analyzeWithVisionModel(
@@ -198,7 +210,7 @@ async function analyzeWithVisionModel(
   });
 
   const raw = response.choices[0]?.message?.content?.trim() || '';
-  return parseAnalysisResponse(raw);
+  return parseAnalysisResponse(raw, undefined, 'vision');
 }
 
 async function ensureOcrSwiftScriptPath(): Promise<string> {
@@ -282,7 +294,7 @@ async function summarizeExtractedText(
   });
 
   const raw = response.choices[0]?.message?.content?.trim() || '';
-  return parseAnalysisResponse(raw, extractedText);
+  return parseAnalysisResponse(raw, extractedText, 'ocr_summary');
 }
 
 function buildOcrOnlyFallback(
@@ -295,6 +307,7 @@ function buildOcrOnlyFallback(
   );
   return {
     summary: 'Screenshot text was extracted with OCR because direct image analysis was unavailable.',
+    mode: 'ocr_text_only',
     extractedText,
     observations: ['Visual analysis was unavailable, so this result is based on OCR text only.'],
     unavailableReason: reasons.join(' | ') || 'Visual analysis unavailable',
@@ -311,7 +324,7 @@ export async function analyzeScreenshotBuffer(
   const summarizeTextOnly = options.summarizeTextOnly ?? summarizeExtractedText;
 
   try {
-    return await analyzeWithVision(config, input);
+    return withAnalysisMode(await analyzeWithVision(config, input), 'vision');
   } catch (err) {
     const visionError = err instanceof Error ? err : new Error('Visual screenshot analysis failed');
     const extractedText = await extractText(input);
@@ -320,7 +333,7 @@ export async function analyzeScreenshotBuffer(
     }
 
     try {
-      return await summarizeTextOnly(config, input, extractedText, visionError);
+      return withAnalysisMode(await summarizeTextOnly(config, input, extractedText, visionError), 'ocr_summary');
     } catch (summaryErr) {
       return buildOcrOnlyFallback(
         extractedText,

@@ -82,6 +82,7 @@ describe('SentinelRequestStore realtime events', () => {
         analysisUpdatedAt: '2026-03-10T00:00:00.000Z',
         analysis: {
           summary: 'Terminal prompt is visually clipped.',
+          mode: 'vision',
           observations: ['Prompt overlaps the bottom border'],
           extractedText: 'npm run dev',
         },
@@ -91,6 +92,8 @@ describe('SentinelRequestStore realtime events', () => {
 
     expect(store.listAttachments(request.id)).toHaveLength(1);
     expect(store.getAttachment(request.id, attachment.id)?.analysis?.summary).toContain('clipped');
+    expect(store.getAttachment(request.id, attachment.id)?.analysis?.mode).toBe('vision');
+    expect(store.getAttachment(request.id, attachment.id)?.analysisCached).toBeFalsy();
     expect(events).toContain('request.attachment_added');
     expect(store.listAuditEntries(request.id).some((entry) => entry.action === 'request.attachment_added')).toBe(true);
   });
@@ -130,14 +133,18 @@ describe('SentinelRequestStore realtime events', () => {
         analysisStatus: 'complete',
         analysis: {
           summary: 'The command prompt is clipped.',
+          mode: 'ocr_summary',
           observations: ['Prompt overlaps border'],
         },
+        analysisCached: true,
       },
       'system',
     );
 
     expect(updated?.analysisStatus).toBe('complete');
     expect(updated?.analysis?.summary).toContain('clipped');
+    expect(updated?.analysis?.mode).toBe('ocr_summary');
+    expect(updated?.analysisCached).toBe(true);
     expect(events).toContain('request.attachment_analysis_updated');
     expect(
       store.listAuditEntries(request.id).some((entry) => entry.action === 'request.attachment_analysis_updated'),
