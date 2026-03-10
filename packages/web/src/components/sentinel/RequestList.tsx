@@ -11,6 +11,12 @@ import type {
   RequestStatus,
   RequestType,
 } from './types.js';
+import {
+  buildBoardColumns,
+  getFilteredRequests,
+  type RequestLayoutMode,
+  type RequestSavedView,
+} from './requestViews.js';
 
 interface RequestListProps {
   projects: ProjectInfo[];
@@ -68,12 +74,21 @@ const VALID_TRANSITIONS: Record<RequestStatus, RequestStatus[]> = {
 };
 const TERMINAL_REOPENABLE_STATUSES = new Set<RequestStatus>(['done', 'rejected', 'blocked']);
 
+const SAVED_VIEW_COPY: Record<RequestSavedView, { label: string; description: string }> = {
+  all: { label: 'All requests', description: 'See the full intake stream.' },
+  needs_triage: { label: 'Needs triage', description: 'Fresh requests that still need review.' },
+  waiting_on_reply: { label: 'Waiting on reply', description: 'Blocked items that need more input.' },
+  recently_shipped: { label: 'Recently shipped', description: 'Completed requests updated in the last two weeks.' },
+};
+
 export default function RequestList({ projects, requests, onRequestUpdated }: RequestListProps) {
   const [projectId, setProjectId] = useState('all');
   const [type, setType] = useState<'all' | RequestType>('all');
   const [status, setStatus] = useState<'all' | RequestStatus>('all');
   const [priority, setPriority] = useState<'all' | RequestPriority>('all');
   const [q, setQ] = useState('');
+  const [savedView, setSavedView] = useState<RequestSavedView>('all');
+  const [layoutMode, setLayoutMode] = useState<RequestLayoutMode>('list');
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [timeline, setTimeline] = useState<RequestEventInfo[]>([]);
@@ -91,19 +106,35 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
   const projectMap = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects]);
 
   const filtered = useMemo(() => {
-    const query = q.trim().toLowerCase();
-    return requests.filter((request) => {
-      if (projectId !== 'all' && request.projectId !== projectId) return false;
-      if (type !== 'all' && request.type !== type) return false;
-      if (status !== 'all' && request.status !== status) return false;
-      if (priority !== 'all' && request.priority !== priority) return false;
-      if (query) {
-        const haystack = `${request.title}\n${request.description}`.toLowerCase();
-        if (!haystack.includes(query)) return false;
-      }
-      return true;
+    return getFilteredRequests(requests, {
+      projectId,
+      type,
+      status,
+      priority,
+      query: q,
+      savedView,
     });
-  }, [projectId, type, status, priority, q, requests]);
+  }, [projectId, priority, q, requests, savedView, status, type]);
+
+  const boardColumns = useMemo(() => buildBoardColumns(filtered), [filtered]);
+  const savedViewCounts = useMemo(
+    () =>
+      (Object.keys(SAVED_VIEW_COPY) as RequestSavedView[]).reduce<Record<RequestSavedView, number>>(
+        (acc, key) => {
+          acc[key] = getFilteredRequests(requests, {
+            projectId: 'all',
+            type: 'all',
+            status: 'all',
+            priority: 'all',
+            query: '',
+            savedView: key,
+          }).length;
+          return acc;
+        },
+        { all: 0, needs_triage: 0, waiting_on_reply: 0, recently_shipped: 0 },
+      ),
+    [requests],
+  );
 
   useEffect(() => {
     if (!selectedId && filtered.length > 0) {
@@ -243,157 +274,342 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
     boxSizing: 'border-box',
   };
 
-  return (
-    <section style={{ display: 'grid', gridTemplateColumns: '1.6fr 1fr', gap: 14, height: '100%' }}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
-        <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr 1fr 1fr 2fr', gap: 8 }}>
-          <select style={inputStyle} value={projectId} onChange={(e) => setProjectId(e.target.value)}>
-            <option value="all">All projects</option>
-            {projects.map((project) => (
-              <option key={project.id} value={project.id}>
-                {project.name}
-              </option>
-            ))}
-          </select>
-          <select style={inputStyle} value={type} onChange={(e) => setType(e.target.value as 'all' | RequestType)}>
-            <option value="all">All types</option>
-            <option value="feature">Feature</option>
-            <option value="feedback">Feedback</option>
-            <option value="bug">Bug</option>
-          </select>
-          <select
-            style={inputStyle}
-            value={status}
-            onChange={(e) => setStatus(e.target.value as 'all' | RequestStatus)}
-          >
-            <option value="all">All status</option>
-            <option value="new">New</option>
-            <option value="triaged">Triaged</option>
-            <option value="planned">Planned</option>
-            <option value="in_progress">In Progress</option>
-            <option value="blocked">Blocked</option>
-            <option value="done">Done</option>
-            <option value="rejected">Rejected</option>
-          </select>
-          <select
-            style={inputStyle}
-            value={priority}
-            onChange={(e) => setPriority(e.target.value as 'all' | RequestPriority)}
-          >
-            <option value="all">All priority</option>
-            <option value="critical">Critical</option>
-            <option value="high">High</option>
-            <option value="medium">Medium</option>
-            <option value="low">Low</option>
-          </select>
-          <input
-            style={inputStyle}
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Search title or description"
-          />
-        </div>
+  const panelStyle: React.CSSProperties = {
+    border: '1px solid #333',
+    borderRadius: 16,
+    background: 'linear-gradient(180deg, rgba(23, 23, 23, 0.98) 0%, rgba(15, 15, 15, 0.98) 100%)',
+  };
 
-        <div style={{ border: '1px solid #333', borderRadius: 8, overflow: 'hidden' }}>
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '1.6fr 1fr 0.7fr 0.7fr 0.9fr 1fr',
-              gap: 8,
-              padding: '10px 12px',
-              background: '#1b1b1b',
-              borderBottom: '1px solid #333',
-              fontSize: 11,
-              color: '#999',
-              textTransform: 'uppercase',
-              letterSpacing: 0.4,
-            }}
-          >
-            <div>Title</div>
-            <div>Project</div>
-            <div>Type</div>
-            <div>Status</div>
-            <div>Priority</div>
-            <div>Updated</div>
+  return (
+    <section style={{ display: 'grid', gridTemplateColumns: '1.65fr 1fr', gap: 14, height: '100%' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
+        <div style={{ ...panelStyle, padding: 14, display: 'grid', gap: 12 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'flex-start' }}>
+            <div>
+              <div style={{ fontSize: 11, color: '#7dd3fc', textTransform: 'uppercase', letterSpacing: 0.8 }}>
+                Request Workspace
+              </div>
+              <h3 style={{ margin: '6px 0 0', fontSize: 18, color: '#f8fafc' }}>Triage incoming feedback fast</h3>
+              <div style={{ marginTop: 6, color: '#94a3b8', fontSize: 12 }}>
+                {filtered.length} visible request{filtered.length === 1 ? '' : 's'}
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              {(['list', 'board'] as RequestLayoutMode[]).map((mode) => {
+                const active = layoutMode === mode;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-label={`View ${mode}`}
+                    onClick={() => setLayoutMode(mode)}
+                    style={{
+                      padding: '8px 12px',
+                      borderRadius: 999,
+                      border: `1px solid ${active ? '#2f5b87' : '#3f3f46'}`,
+                      background: active ? 'rgba(37, 99, 235, 0.16)' : 'transparent',
+                      color: active ? '#dbeafe' : '#cbd5e1',
+                      cursor: 'pointer',
+                      fontSize: 12,
+                      textTransform: 'capitalize',
+                    }}
+                  >
+                    {mode}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          {filtered.length === 0 && (
-            <div style={{ padding: 16, color: '#888', fontSize: 13 }}>No requests match current filters.</div>
-          )}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8 }}>
+            {(Object.keys(SAVED_VIEW_COPY) as RequestSavedView[]).map((view) => {
+              const active = savedView === view;
+              return (
+                <button
+                  key={view}
+                  type="button"
+                  onClick={() => setSavedView(view)}
+                  style={{
+                    textAlign: 'left',
+                    borderRadius: 14,
+                    border: `1px solid ${active ? '#2f5b87' : '#2f2f35'}`,
+                    background: active ? 'rgba(20, 42, 74, 0.85)' : 'rgba(18, 18, 18, 0.88)',
+                    padding: 12,
+                    display: 'grid',
+                    gap: 6,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
+                    <span style={{ color: '#f8fafc', fontSize: 13, fontWeight: 600 }}>
+                      {SAVED_VIEW_COPY[view].label}
+                    </span>
+                    <span
+                      style={{
+                        minWidth: 24,
+                        padding: '2px 7px',
+                        borderRadius: 999,
+                        background: active ? 'rgba(125, 211, 252, 0.2)' : 'rgba(63, 63, 70, 0.85)',
+                        color: active ? '#bfdbfe' : '#d4d4d8',
+                        fontSize: 11,
+                        textAlign: 'center',
+                      }}
+                    >
+                      {savedViewCounts[view]}
+                    </span>
+                  </div>
+                  <div style={{ color: '#94a3b8', fontSize: 12, lineHeight: 1.45 }}>
+                    {SAVED_VIEW_COPY[view].description}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
 
-          {filtered.map((request) => (
-            <button
-              key={request.id}
-              type="button"
-              onClick={() => setSelectedId(request.id)}
+          <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 0.9fr 0.9fr 0.9fr 1.7fr', gap: 8 }}>
+            <select style={inputStyle} value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+              <option value="all">All projects</option>
+              {projects.map((project) => (
+                <option key={project.id} value={project.id}>
+                  {project.name}
+                </option>
+              ))}
+            </select>
+            <select style={inputStyle} value={type} onChange={(e) => setType(e.target.value as 'all' | RequestType)}>
+              <option value="all">All types</option>
+              <option value="feature">Feature</option>
+              <option value="feedback">Feedback</option>
+              <option value="bug">Bug</option>
+            </select>
+            <select
+              style={inputStyle}
+              value={status}
+              onChange={(e) => setStatus(e.target.value as 'all' | RequestStatus)}
+            >
+              <option value="all">All status</option>
+              <option value="new">New</option>
+              <option value="triaged">Triaged</option>
+              <option value="planned">Planned</option>
+              <option value="in_progress">In Progress</option>
+              <option value="blocked">Blocked</option>
+              <option value="done">Done</option>
+              <option value="rejected">Rejected</option>
+            </select>
+            <select
+              style={inputStyle}
+              value={priority}
+              onChange={(e) => setPriority(e.target.value as 'all' | RequestPriority)}
+            >
+              <option value="all">All priority</option>
+              <option value="critical">Critical</option>
+              <option value="high">High</option>
+              <option value="medium">Medium</option>
+              <option value="low">Low</option>
+            </select>
+            <input
+              style={inputStyle}
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Search title, description, or reporter"
+            />
+          </div>
+        </div>
+
+        {layoutMode === 'list' ? (
+          <div style={{ ...panelStyle, overflow: 'hidden' }}>
+            <div
               style={{
-                width: '100%',
-                border: 'none',
-                borderBottom: '1px solid #2a2a2a',
-                background: selectedId === request.id ? '#232323' : 'transparent',
-                textAlign: 'left',
                 display: 'grid',
-                gridTemplateColumns: '1.6fr 1fr 0.7fr 0.7fr 0.9fr 1fr',
+                gridTemplateColumns: '1.6fr 1fr 0.7fr 0.8fr 0.9fr 1fr',
                 gap: 8,
                 padding: '10px 12px',
-                fontSize: 12,
-                alignItems: 'center',
-                color: '#e5e5e5',
-                cursor: 'pointer',
+                background: '#1b1b1b',
+                borderBottom: '1px solid #333',
+                fontSize: 11,
+                color: '#999',
+                textTransform: 'uppercase',
+                letterSpacing: 0.4,
               }}
             >
-              <div style={{ minWidth: 0 }}>
-                <div
-                  style={{
-                    color: '#f5f5f5',
-                    fontWeight: 600,
-                    whiteSpace: 'nowrap',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                  }}
-                >
-                  {request.title}
+              <div>Title</div>
+              <div>Project</div>
+              <div>Type</div>
+              <div>Status</div>
+              <div>Priority</div>
+              <div>Updated</div>
+            </div>
+
+            {filtered.length === 0 && (
+              <div style={{ padding: 16, color: '#888', fontSize: 13 }}>No requests match current filters.</div>
+            )}
+
+            {filtered.map((request) => (
+              <button
+                key={request.id}
+                type="button"
+                onClick={() => setSelectedId(request.id)}
+                style={{
+                  width: '100%',
+                  border: 'none',
+                  borderBottom: '1px solid #2a2a2a',
+                  background: selectedId === request.id ? '#232323' : 'transparent',
+                  textAlign: 'left',
+                  display: 'grid',
+                  gridTemplateColumns: '1.6fr 1fr 0.7fr 0.8fr 0.9fr 1fr',
+                  gap: 8,
+                  padding: '10px 12px',
+                  fontSize: 12,
+                  alignItems: 'center',
+                  color: '#e5e5e5',
+                  cursor: 'pointer',
+                }}
+              >
+                <div style={{ minWidth: 0 }}>
+                  <div
+                    style={{
+                      color: '#f5f5f5',
+                      fontWeight: 600,
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                    }}
+                  >
+                    {request.title}
+                  </div>
+                  <div
+                    style={{
+                      color: '#888',
+                      fontSize: 11,
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                    }}
+                  >
+                    {request.description || 'No description'}
+                  </div>
                 </div>
-                <div
-                  style={{
-                    color: '#888',
-                    fontSize: 11,
-                    whiteSpace: 'nowrap',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                  }}
-                >
-                  {request.description || 'No description'}
+                <div style={{ color: '#c5c5c5' }}>{projectMap.get(request.projectId)?.name ?? 'Unknown project'}</div>
+                <div style={{ color: '#ddd', textTransform: 'capitalize' }}>{request.type}</div>
+                <div>
+                  <span
+                    style={{
+                      fontSize: 11,
+                      color: '#fff',
+                      background: badgeColor(request.status),
+                      padding: '2px 7px',
+                      borderRadius: 999,
+                      textTransform: 'capitalize',
+                    }}
+                  >
+                    {request.status.replace('_', ' ')}
+                  </span>
                 </div>
+                <div style={{ color: priorityColor(request.priority), fontWeight: 600, textTransform: 'capitalize' }}>
+                  {request.priority}
+                </div>
+                <div style={{ color: '#999' }}>{new Date(request.updatedAt).toLocaleString()}</div>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div style={{ ...panelStyle, padding: 12, overflowX: 'auto' }}>
+            {boardColumns.length === 0 && (
+              <div style={{ padding: 16, color: '#888', fontSize: 13 }}>No requests match current filters.</div>
+            )}
+            {boardColumns.length > 0 && (
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: `repeat(${boardColumns.length}, minmax(220px, 1fr))`,
+                  gap: 12,
+                  alignItems: 'start',
+                }}
+              >
+                {boardColumns.map((column) => (
+                  <div
+                    key={column.status}
+                    aria-label={`${column.title} request column`}
+                    data-testid={`request-board-column-${column.status}`}
+                    style={{
+                      border: '1px solid #2f2f35',
+                      borderRadius: 14,
+                      background: 'rgba(14, 14, 14, 0.92)',
+                      minHeight: 180,
+                      display: 'grid',
+                      alignContent: 'start',
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        alignItems: 'center',
+                        padding: '12px 12px 10px',
+                        borderBottom: '1px solid #26262b',
+                      }}
+                    >
+                      <div style={{ color: '#f8fafc', fontSize: 13, fontWeight: 700 }}>{column.title}</div>
+                      <div
+                        style={{
+                          minWidth: 22,
+                          padding: '2px 7px',
+                          borderRadius: 999,
+                          background: badgeColor(column.status),
+                          color: '#fff',
+                          fontSize: 11,
+                          textAlign: 'center',
+                        }}
+                      >
+                        {column.requests.length}
+                      </div>
+                    </div>
+                    <div style={{ display: 'grid', gap: 8, padding: 10 }}>
+                      {column.requests.map((request) => (
+                        <button
+                          key={request.id}
+                          type="button"
+                          onClick={() => setSelectedId(request.id)}
+                          style={{
+                            textAlign: 'left',
+                            border: `1px solid ${selectedId === request.id ? '#2f5b87' : '#303038'}`,
+                            borderRadius: 12,
+                            background: selectedId === request.id ? 'rgba(17, 37, 64, 0.86)' : 'rgba(24, 24, 27, 0.92)',
+                            padding: 12,
+                            display: 'grid',
+                            gap: 8,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <div style={{ color: '#f8fafc', fontSize: 13, fontWeight: 600 }}>{request.title}</div>
+                          <div style={{ color: '#94a3b8', fontSize: 12, lineHeight: 1.5 }}>
+                            {request.description || 'No description'}
+                          </div>
+                          <div
+                            style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}
+                          >
+                            <span style={{ color: '#cbd5e1', fontSize: 11 }}>
+                              {projectMap.get(request.projectId)?.name ?? 'Unknown project'}
+                            </span>
+                            <span style={{ color: priorityColor(request.priority), fontSize: 11, fontWeight: 700 }}>
+                              {request.priority.toUpperCase()}
+                            </span>
+                          </div>
+                          <div style={{ color: '#71717a', fontSize: 11 }}>
+                            Updated {new Date(request.updatedAt).toLocaleString()}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
               </div>
-              <div style={{ color: '#c5c5c5' }}>{projectMap.get(request.projectId)?.name ?? 'Unknown project'}</div>
-              <div style={{ color: '#ddd', textTransform: 'capitalize' }}>{request.type}</div>
-              <div>
-                <span
-                  style={{
-                    fontSize: 11,
-                    color: '#fff',
-                    background: badgeColor(request.status),
-                    padding: '2px 7px',
-                    borderRadius: 999,
-                    textTransform: 'capitalize',
-                  }}
-                >
-                  {request.status.replace('_', ' ')}
-                </span>
-              </div>
-              <div style={{ color: priorityColor(request.priority), fontWeight: 600, textTransform: 'capitalize' }}>
-                {request.priority}
-              </div>
-              <div style={{ color: '#999' }}>{new Date(request.updatedAt).toLocaleString()}</div>
-            </button>
-          ))}
-        </div>
+            )}
+          </div>
+        )}
       </div>
 
-      <aside
-        style={{ border: '1px solid #333', borderRadius: 8, background: '#1a1a1a', padding: 12, overflow: 'auto' }}
-      >
+      <aside style={{ ...panelStyle, padding: 12, overflow: 'auto' }}>
         {!selected && <div style={{ color: '#888', fontSize: 13 }}>Select a request to view details.</div>}
 
         {selected && (

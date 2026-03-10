@@ -36,6 +36,19 @@ const requests: RequestInfo[] = [
     createdAt: '2026-03-08T02:00:00.000Z',
     updatedAt: '2026-03-08T02:00:00.000Z',
   },
+  {
+    id: 'r3',
+    projectId: 'p1',
+    type: 'feedback',
+    title: 'Shipped compact mode',
+    description: 'Reporter confirmed the fix is live',
+    status: 'done',
+    priority: 'low',
+    impactArea: 'ux',
+    reporter: 'user',
+    createdAt: '2026-03-08T04:00:00.000Z',
+    updatedAt: '2026-03-09T04:00:00.000Z',
+  },
 ];
 
 beforeEach(() => {
@@ -102,6 +115,7 @@ describe('RequestList', () => {
 
     await waitFor(() => expect(screen.getAllByText('Improve terminal split UX').length).toBeGreaterThan(0));
     expect(screen.getAllByText('Clipboard paste fails').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Shipped compact mode').length).toBeGreaterThan(0);
 
     const selects = container.querySelectorAll('select');
     fireEvent.change(selects[0]!, { target: { value: 'p1' } });
@@ -114,7 +128,9 @@ describe('RequestList', () => {
     const { container } = render(<RequestList projects={projects} requests={requests} />);
     await waitFor(() => expect(screen.getAllByText('Clipboard paste fails').length).toBeGreaterThan(0));
 
-    const input = container.querySelector('input[placeholder="Search title or description"]') as HTMLInputElement;
+    const input = container.querySelector(
+      'input[placeholder="Search title, description, or reporter"]',
+    ) as HTMLInputElement;
     fireEvent.change(input, { target: { value: 'clipboard' } });
 
     await waitFor(() => expect(screen.queryAllByText('Improve terminal split UX')).toHaveLength(0));
@@ -138,5 +154,32 @@ describe('RequestList', () => {
     await waitFor(() => expect(screen.getByText('Prompt is clipped at the bottom edge.')).toBeInTheDocument());
     expect(screen.getByText('Prompt overlaps border')).toBeInTheDocument();
     expect(screen.getByText('terminal.png')).toBeInTheDocument();
+  });
+
+  it('applies saved views for needs triage and recently shipped', async () => {
+    render(<RequestList projects={projects} requests={requests} />);
+
+    await waitFor(() => expect(screen.getAllByText('Improve terminal split UX').length).toBeGreaterThan(0));
+
+    fireEvent.click(screen.getByRole('button', { name: /Needs triage/i }));
+    await waitFor(() => expect(screen.queryAllByText('Clipboard paste fails')).toHaveLength(0));
+    expect(screen.getAllByText('Improve terminal split UX').length).toBeGreaterThan(0);
+    expect(screen.queryAllByText('Shipped compact mode')).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole('button', { name: /Recently shipped/i }));
+    await waitFor(() => expect(screen.getAllByText('Shipped compact mode').length).toBeGreaterThan(0));
+    expect(screen.queryAllByText('Improve terminal split UX')).toHaveLength(0);
+  });
+
+  it('renders board mode grouped by status', async () => {
+    render(<RequestList projects={projects} requests={requests} />);
+
+    await waitFor(() => expect(screen.getAllByText('Improve terminal split UX').length).toBeGreaterThan(0));
+    fireEvent.click(screen.getByRole('button', { name: 'View board' }));
+
+    expect(screen.getByTestId('request-board-column-new')).toBeInTheDocument();
+    expect(screen.getByTestId('request-board-column-triaged')).toBeInTheDocument();
+    expect(screen.getByTestId('request-board-column-done')).toBeInTheDocument();
+    expect(screen.getAllByText('Clipboard paste fails').length).toBeGreaterThan(0);
   });
 });
