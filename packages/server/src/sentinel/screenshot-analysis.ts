@@ -48,7 +48,6 @@ export async function analyzeScreenshotBuffer(
       ? `Current user-selected type: ${input.requestType}. Only change it if the screenshot strongly suggests another type.`
       : '',
     input.context?.trim() ? `User context: ${input.context.trim()}` : '',
-    `Filename: ${input.filename}`,
   ]
     .filter(Boolean)
     .join('\n');

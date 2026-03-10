@@ -14,7 +14,7 @@ import {
   type SentinelScreenshotAnalysis,
 } from '../sentinel/requests-store.js';
 import { analyzeScreenshotBuffer, type ScreenshotAnalysisInput } from '../sentinel/screenshot-analysis.js';
-import { ScreenshotAnalysisQueue } from '../sentinel/screenshot-analysis-queue.js';
+import { buildQueuedScreenshotInput, ScreenshotAnalysisQueue } from '../sentinel/screenshot-analysis-queue.js';
 
 type SentinelRole = 'viewer' | 'contributor' | 'triager' | 'admin';
 
@@ -450,9 +450,18 @@ export function registerSentinelApi(
       const shouldAnalyze = parseScreenshots && contentType.startsWith('image/');
       const providedMeta = attachmentMeta.get(fileIndex);
       const analysis = providedMeta?.analysis;
+      const queuedInput = shouldAnalyze
+        ? buildQueuedScreenshotInput({
+            buffer,
+            contentType,
+            filename,
+            requestType,
+            context,
+          })
+        : null;
       fileIndex += 1;
 
-      const attachment = requestStore.addAttachment(
+      let attachment = requestStore.addAttachment(
         req.params.id,
         {
           kind: contentType.startsWith('image/') ? 'screenshot' : 'attachment',
@@ -467,19 +476,18 @@ export function registerSentinelApi(
         ctx.actor,
       );
 
-      if (shouldAnalyze && !analysis) {
+      if (queuedInput && analysis) {
+        screenshotAnalysisQueue.remember(queuedInput, analysis);
+      }
+
+      if (queuedInput && !analysis) {
         screenshotAnalysisQueue.enqueue({
           requestId: req.params.id,
           attachmentId: attachment.id,
           actor: ctx.actor,
-          input: {
-            buffer,
-            contentType,
-            filename,
-            requestType,
-            context,
-          },
+          input: queuedInput,
         });
+        attachment = requestStore.getAttachment(req.params.id, attachment.id) ?? attachment;
       }
       saved.push({
         ...attachment,

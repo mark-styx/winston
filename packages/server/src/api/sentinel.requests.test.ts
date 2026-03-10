@@ -83,7 +83,7 @@ beforeAll(async () => {
         throw new Error('Vision model unavailable');
       }
       return {
-        summary: `${filename} shows a UI issue.`,
+        summary: 'Screenshot shows a UI issue.',
         suggestedTitle: 'Terminal rendering issue',
         suggestedType: requestType ?? 'feedback',
         suggestedImpactArea: 'terminal',
@@ -489,7 +489,7 @@ describe('Sentinel request tracking API', () => {
     );
     expect(listed).toHaveLength(1);
     expect(listed[0]?.id).toBe(attachments[0]?.id);
-    expect(listed[0]?.analysis?.summary).toContain('terminal.png');
+    expect(listed[0]?.analysis?.summary).toBe('Screenshot shows a UI issue.');
     expect(listed[0]?.analysis?.extractedText).toBe('npm run dev');
 
     const contentRes = await app.inject({
@@ -570,6 +570,86 @@ describe('Sentinel request tracking API', () => {
     expect(attachments[0]?.analysis?.summary).toBe('Prompt is clipped under the terminal border.');
     expect(attachments[0]?.analysis?.observations).toEqual(['Prompt overlaps border']);
     expect(analyzeCalls).toBe(0);
+  });
+
+  it('reuses cached screenshot analysis across requests with matching inputs', async () => {
+    analyzeCalls = 0;
+    const projectsRes = await app.inject({ method: 'GET', url: '/api/sentinel/projects' });
+    const projects = projectsRes.json() as Array<{ id: string }>;
+    const projectId = projects[0]!.id;
+
+    const createOneRes = await app.inject({
+      method: 'POST',
+      url: '/api/sentinel/requests',
+      headers: { 'x-sentinel-role': 'contributor', 'x-sentinel-actor': 'reporter-1' },
+      payload: { projectId, type: 'feedback', title: 'Cache warmup' },
+    });
+    const firstRequest = createOneRes.json() as { id: string };
+
+    const sharedFields = {
+      parseScreenshots: '1',
+      requestType: 'feedback',
+      context: 'cache-test-terminal-output-is-cut-off',
+    };
+    const sharedBody = Buffer.from('fake png body');
+
+    const firstUploadPayload = buildMultipartPayload(sharedFields, [
+      { fieldName: 'attachment', filename: 'terminal.png', contentType: 'image/png', body: sharedBody },
+    ]);
+
+    const firstUploadRes = await app.inject({
+      method: 'POST',
+      url: `/api/sentinel/requests/${firstRequest.id}/attachments`,
+      headers: {
+        'x-sentinel-role': 'contributor',
+        'x-sentinel-actor': 'reporter-1',
+        'content-type': firstUploadPayload.contentType,
+      },
+      payload: firstUploadPayload.body,
+    });
+    expect(firstUploadRes.statusCode).toBe(200);
+
+    await waitFor(
+      async () => {
+        const listRes = await app.inject({
+          method: 'GET',
+          url: `/api/sentinel/requests/${firstRequest.id}/attachments`,
+        });
+        return listRes.json() as Array<{ analysisStatus: string }>;
+      },
+      (entries) => entries[0]?.analysisStatus === 'complete',
+    );
+
+    const createTwoRes = await app.inject({
+      method: 'POST',
+      url: '/api/sentinel/requests',
+      headers: { 'x-sentinel-role': 'contributor', 'x-sentinel-actor': 'reporter-2' },
+      payload: { projectId, type: 'feedback', title: 'Cache hit' },
+    });
+    const secondRequest = createTwoRes.json() as { id: string };
+
+    const secondUploadPayload = buildMultipartPayload(sharedFields, [
+      { fieldName: 'attachment', filename: 'renamed-terminal.png', contentType: 'image/png', body: sharedBody },
+    ]);
+
+    const secondUploadRes = await app.inject({
+      method: 'POST',
+      url: `/api/sentinel/requests/${secondRequest.id}/attachments`,
+      headers: {
+        'x-sentinel-role': 'contributor',
+        'x-sentinel-actor': 'reporter-2',
+        'content-type': secondUploadPayload.contentType,
+      },
+      payload: secondUploadPayload.body,
+    });
+    expect(secondUploadRes.statusCode).toBe(200);
+    const secondAttachments = secondUploadRes.json() as Array<{
+      analysisStatus: string;
+      analysis?: { summary: string };
+    }>;
+    expect(secondAttachments[0]?.analysisStatus).toBe('complete');
+    expect(secondAttachments[0]?.analysis?.summary).toBe('Screenshot shows a UI issue.');
+    expect(analyzeCalls).toBe(1);
   });
 
   it('marks screenshot analysis as failed when background processing errors', async () => {

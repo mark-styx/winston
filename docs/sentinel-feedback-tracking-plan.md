@@ -319,7 +319,7 @@ Soak:
 - [x] Add drag/drop and clipboard-paste screenshot capture directly in the intake form.
 - [x] Add board view and reporter-friendly saved views (`Needs triage`, `Waiting on reply`, `Recently shipped`).
 - [x] Move screenshot analysis to a background job with attachment-level status so large uploads do not block request creation.
-- Add attachment-level caching so identical screenshots do not trigger repeated analysis work.
+- [x] Add attachment-level caching so identical screenshots do not trigger repeated analysis work.
 - Add richer multimodal prompting or OCR fallback for models that do not support vision natively.
 
 ## Non-Goals (v1)
