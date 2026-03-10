@@ -31,6 +31,22 @@ const requests: RequestInfo[] = [
     nextActionLabel: 'Need reporter reply',
     lastActivityActor: 'triager-1',
     lastActivitySummary: 'Waiting on reporter follow-up',
+    triage: {
+      suggestedPriority: 'critical',
+      suggestedImpactArea: 'terminal',
+      confidence: 'high',
+      summary: 'Awaiting first triage. 2 missing detail item(s). Themes: Terminal, Layout.',
+      rationale: ['A reporter marked this as blocking work.', '5 affected users suggests elevated impact.'],
+      missingInformation: [
+        'Add reproducibility details or clear steps to reproduce the bug.',
+        'Attach a screenshot so triage can see the failure mode quickly.',
+      ],
+      riskFlags: [
+        { code: 'awaiting_first_triage', label: 'Awaiting first triage', severity: 'danger' },
+        { code: 'waiting_on_reporter', label: 'Waiting on reporter reply', severity: 'warning' },
+      ],
+      themes: ['Terminal', 'Layout'],
+    },
     createdAt: '2026-03-08T01:00:00.000Z',
     updatedAt: '2026-03-08T01:00:00.000Z',
   },
@@ -49,6 +65,16 @@ const requests: RequestInfo[] = [
     nextActionLabel: 'Needs implementation review',
     lastActivityActor: 'triager-1',
     lastActivitySummary: 'triager-1 added a comment',
+    triage: {
+      suggestedPriority: 'critical',
+      suggestedImpactArea: 'ux',
+      confidence: 'medium',
+      summary: 'Triage aging without execution. Themes: Clipboard, User experience.',
+      rationale: ['Open bugs should be triaged at least as high priority.'],
+      missingInformation: [],
+      riskFlags: [{ code: 'triage_aging', label: 'Triage aging without execution', severity: 'warning' }],
+      themes: ['Clipboard'],
+    },
     createdAt: '2026-03-08T02:00:00.000Z',
     updatedAt: '2026-03-08T02:00:00.000Z',
   },
@@ -66,6 +92,16 @@ const requests: RequestInfo[] = [
     nextActionOwner: 'none',
     lastActivityActor: 'admin-1',
     lastActivitySummary: 'Changed status to done',
+    triage: {
+      suggestedPriority: 'low',
+      suggestedImpactArea: 'ux',
+      confidence: 'low',
+      summary: 'Awaiting closure confirmation.',
+      rationale: [],
+      missingInformation: [],
+      riskFlags: [{ code: 'awaiting_confirmation', label: 'Awaiting closure confirmation', severity: 'info' }],
+      themes: ['User experience'],
+    },
     createdAt: '2026-03-08T04:00:00.000Z',
     updatedAt: '2026-03-09T04:00:00.000Z',
   },
@@ -84,6 +120,16 @@ const requests: RequestInfo[] = [
     watchers: ['triager-1'],
     nextActionOwner: 'team',
     nextActionLabel: 'Needs implementation review',
+    triage: {
+      suggestedPriority: 'critical',
+      suggestedImpactArea: 'terminal',
+      confidence: 'high',
+      summary: 'Multiple blocking reports. Themes: Terminal, Layout.',
+      rationale: ['9 affected users suggests elevated impact.'],
+      missingInformation: ['Attach a screenshot so triage can see the failure mode quickly.'],
+      riskFlags: [{ code: 'multi_blocking_reports', label: 'Multiple blocking reports', severity: 'danger' }],
+      themes: ['Terminal', 'Layout'],
+    },
     createdAt: '2026-03-08T05:00:00.000Z',
     updatedAt: '2026-03-09T05:00:00.000Z',
   },
@@ -470,6 +516,28 @@ describe('RequestList', () => {
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining('requestsView=needs_triage'));
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining('requestsLayout=board'));
     expect(screen.getByText('Workspace link copied to clipboard.')).toBeInTheDocument();
+  });
+
+  it('renders triage signals and applies suggested priority from the triage assistant', async () => {
+    render(<RequestList projects={projects} requests={requests} />);
+
+    expect(screen.getByText('Triage signals')).toBeInTheDocument();
+    expect(screen.getByText('Terminal • 2')).toBeInTheDocument();
+    expect(screen.getAllByText('Awaiting first triage').length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getAllByText('Improve terminal split UX')[0]!);
+    expect(await screen.findByText('Triage assistant')).toBeInTheDocument();
+    expect(screen.getByText('Attach a screenshot so triage can see the failure mode quickly.')).toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Use suggestion' })[0]!);
+
+    await waitFor(() => {
+      const patchCall = vi
+        .mocked(fetch)
+        .mock.calls.find(([input, init]) => input === '/api/sentinel/requests/r1' && init?.method === 'PATCH');
+      expect(patchCall).toBeDefined();
+      expect(JSON.parse(String(patchCall?.[1]?.body ?? '{}'))).toMatchObject({ priority: 'critical' });
+    });
   });
 
   it('posts follow-up and watch actions from the detail view', async () => {

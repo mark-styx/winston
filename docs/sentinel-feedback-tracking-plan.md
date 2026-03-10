@@ -504,6 +504,14 @@ Dependencies:
 - Better impact metadata from R4
 - Stable workspace filters from R2
 
+Delivered so far:
+
+- Added deterministic triage analysis to request payloads so suggestions are testable and available in list/detail without extra fetches
+- Added advisory suggested priority and impact-area recommendations with explicit confidence, rationale, and one-click apply actions in request detail
+- Added missing-information detection for thin descriptions, missing repro context, weak impact signal, and missing screenshot evidence
+- Added risk flags for stale new requests, aging triage, blocked items, waiting-on-reporter gaps, multi-blocking reports, and closure confirmation lag
+- Added theme clustering across the current request workspace plus visible risk/detail badges in list and board cards
+
 ## Testing Strategy
 
 Unit tests:

@@ -311,9 +311,16 @@ describe('Sentinel request tracking API', () => {
       url: `/api/sentinel/requests/${canonical.id}`,
     });
     expect(canonicalViewRes.statusCode).toBe(200);
-    const canonicalView = canonicalViewRes.json() as { duplicateCount: number; aggregateAffectedUsers: number };
+    const canonicalView = canonicalViewRes.json() as {
+      duplicateCount: number;
+      aggregateAffectedUsers: number;
+      triage: { suggestedPriority: string; suggestedImpactArea: string; themes: string[] };
+    };
     expect(canonicalView.duplicateCount).toBe(1);
     expect(canonicalView.aggregateAffectedUsers).toBe(8);
+    expect(canonicalView.triage.suggestedPriority).toBe('high');
+    expect(canonicalView.triage.suggestedImpactArea).toBe('terminal');
+    expect(canonicalView.triage.themes).toContain('Terminal');
   });
 
   it('rejects request creation without projectId', async () => {

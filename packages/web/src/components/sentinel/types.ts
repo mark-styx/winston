@@ -244,6 +244,8 @@ export type RequestNextActionOwner = 'none' | 'reporter' | 'team';
 export type RequestCommentVisibility = 'internal' | 'public';
 export type RequestCommentKind = 'note' | 'status_update' | 'closure_feedback';
 export type RequestClosureFeedbackOutcome = 'solved' | 'partially_solved' | 'not_solved';
+export type RequestTriageConfidence = 'low' | 'medium' | 'high';
+export type RequestTriageRiskSeverity = 'info' | 'warning' | 'danger';
 
 export interface ProjectInfo {
   id: string;
@@ -288,8 +290,26 @@ export interface RequestInfo {
   lastReopenedBy?: string;
   lastReopenReason?: string;
   links?: RequestLinkInfo[];
+  triage?: RequestTriageInfo;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface RequestTriageRiskFlagInfo {
+  code: string;
+  label: string;
+  severity: RequestTriageRiskSeverity;
+}
+
+export interface RequestTriageInfo {
+  suggestedPriority: RequestPriority;
+  suggestedImpactArea: RequestImpactArea;
+  confidence: RequestTriageConfidence;
+  summary: string;
+  rationale: string[];
+  missingInformation: string[];
+  riskFlags: RequestTriageRiskFlagInfo[];
+  themes: string[];
 }
 
 export interface RequestScreenshotAnalysis {

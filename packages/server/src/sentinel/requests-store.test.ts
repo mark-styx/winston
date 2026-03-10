@@ -325,5 +325,8 @@ describe('SentinelRequestStore realtime events', () => {
     expect(canonicalView?.aggregateAffectedUsers).toBe(11);
     expect(canonicalView?.aggregateBlockingCount).toBe(1);
     expect(canonicalView?.duplicateRequestIds).toEqual([duplicate.id]);
+    expect(canonicalView?.triage.suggestedPriority).toBe('high');
+    expect(canonicalView?.triage.suggestedImpactArea).toBe('terminal');
+    expect(canonicalView?.triage.themes).toContain('Terminal');
   });
 });

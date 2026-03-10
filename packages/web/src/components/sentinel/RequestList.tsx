@@ -15,6 +15,7 @@ import type {
   RequestPriority,
   RequestScreenshotAnalysis,
   RequestStatus,
+  RequestTriageConfidence,
   RequestType,
 } from './types.js';
 import {
@@ -30,6 +31,7 @@ import {
   readRequestWorkspaceState,
   sanitizeRequestWorkspaceState,
 } from './requestWorkspaceState.js';
+import { buildRequestThemeClusters, getPrimaryRiskFlag, getRiskFlagStyle } from './requestTriage.js';
 import { useSentinel } from './SentinelProvider.js';
 
 interface RequestListProps {
@@ -207,6 +209,17 @@ function commentKindColor(comment: RequestCommentInfo): { background: string; co
     : { background: '#334155', color: '#e2e8f0' };
 }
 
+function triageConfidenceColor(confidence: RequestTriageConfidence): { background: string; color: string } {
+  switch (confidence) {
+    case 'high':
+      return { background: '#14532d', color: '#dcfce7' };
+    case 'medium':
+      return { background: '#1d4ed8', color: '#dbeafe' };
+    default:
+      return { background: '#334155', color: '#e2e8f0' };
+  }
+}
+
 function progressToneStyle(tone: RequestProgressTone): { background: string; color: string; border: string } {
   switch (tone) {
     case 'success':
@@ -312,6 +325,15 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
   }, [projectId, priority, q, requests, savedView, status, type]);
 
   const boardColumns = useMemo(() => buildBoardColumns(filtered), [filtered]);
+  const themeClusters = useMemo(() => buildRequestThemeClusters(filtered), [filtered]);
+  const atRiskCount = useMemo(
+    () => filtered.filter((request) => (request.triage?.riskFlags.length ?? 0) > 0).length,
+    [filtered],
+  );
+  const missingInfoCount = useMemo(
+    () => filtered.filter((request) => (request.triage?.missingInformation.length ?? 0) > 0).length,
+    [filtered],
+  );
   const unreadNotificationCount = useMemo(
     () => notifications.filter((notification) => !notification.readAt).length,
     [notifications],
@@ -752,6 +774,34 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
     }
   }, [affectedScopeDraft, affectedUsersDraft, blockingDraft, onRequestUpdated, refreshNotifications, selected]);
 
+  const handleApplyTriageSuggestion = useCallback(
+    async (field: 'priority' | 'impactArea') => {
+      if (!selected?.triage) return;
+      const value = field === 'priority' ? selected.triage.suggestedPriority : selected.triage.suggestedImpactArea;
+      setBusy(true);
+      setError(null);
+      try {
+        const res = await fetch(`/api/sentinel/requests/${selected.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ [field]: value }),
+        });
+        if (!res.ok) {
+          const body = (await res.json()) as { error?: string };
+          throw new Error(body.error ?? `HTTP ${res.status}`);
+        }
+        onRequestUpdated?.();
+        await refreshNotifications();
+        await refreshDetail();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : `Failed to apply suggested ${field}`);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [onRequestUpdated, refreshDetail, refreshNotifications, selected],
+  );
+
   const handleSetDuplicate = useCallback(async () => {
     if (!selected) return;
     setBusy(true);
@@ -1017,6 +1067,47 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
             style={{
               border: '1px solid #2f2f35',
               borderRadius: 14,
+              background: 'linear-gradient(135deg, rgba(18, 24, 39, 0.96) 0%, rgba(17, 24, 39, 0.78) 100%)',
+              padding: 12,
+              display: 'grid',
+              gap: 10,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
+              <div>
+                <div style={{ color: '#f8fafc', fontSize: 13, fontWeight: 700 }}>Triage signals</div>
+                <div style={{ color: '#94a3b8', fontSize: 12, marginTop: 3 }}>
+                  {atRiskCount} at-risk request{atRiskCount === 1 ? '' : 's'} • {missingInfoCount} missing context
+                </div>
+              </div>
+              <div style={{ color: '#93c5fd', fontSize: 11 }}>Advisory only. Operators still decide final triage.</div>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {themeClusters.length === 0 && (
+                <span style={{ color: '#94a3b8', fontSize: 12 }}>No theme clusters yet for the current view.</span>
+              )}
+              {themeClusters.map((cluster) => (
+                <span
+                  key={cluster.theme}
+                  style={{
+                    borderRadius: 999,
+                    border: '1px solid #1d4ed8',
+                    background: 'rgba(29, 78, 216, 0.16)',
+                    color: '#dbeafe',
+                    padding: '4px 9px',
+                    fontSize: 11,
+                  }}
+                >
+                  {cluster.theme} • {cluster.count}
+                </span>
+              ))}
+            </div>
+          </div>
+
+          <div
+            style={{
+              border: '1px solid #2f2f35',
+              borderRadius: 14,
               background: 'rgba(13, 18, 28, 0.88)',
               padding: 12,
               display: 'grid',
@@ -1193,6 +1284,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
               >
                 {(() => {
                   const progress = progressByRequestId.get(request.id);
+                  const primaryRisk = getPrimaryRiskFlag(request);
                   return (
                     <div style={{ minWidth: 0 }}>
                       <div
@@ -1261,6 +1353,33 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                             Watching
                           </span>
                         )}
+                        {primaryRisk && (
+                          <span
+                            style={{
+                              fontSize: 10,
+                              borderRadius: 999,
+                              padding: '2px 7px',
+                              border: `1px solid ${getRiskFlagStyle(primaryRisk.severity).border}`,
+                              background: getRiskFlagStyle(primaryRisk.severity).background,
+                              color: getRiskFlagStyle(primaryRisk.severity).color,
+                            }}
+                          >
+                            {primaryRisk.label}
+                          </span>
+                        )}
+                        {(request.triage?.missingInformation.length ?? 0) > 0 && (
+                          <span
+                            style={{
+                              fontSize: 10,
+                              borderRadius: 999,
+                              padding: '2px 7px',
+                              background: '#3f3f46',
+                              color: '#e5e7eb',
+                            }}
+                          >
+                            Needs detail
+                          </span>
+                        )}
                         {duplicateBadgeLabel(
                           request,
                           request.duplicateOfId ? (requestById.get(request.duplicateOfId) ?? null) : null,
@@ -1284,6 +1403,11 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                       {formatImpactSummary(request) && (
                         <div style={{ color: '#93c5fd', fontSize: 11, marginTop: 4 }}>
                           {formatImpactSummary(request)}
+                        </div>
+                      )}
+                      {(request.triage?.themes.length ?? 0) > 0 && (
+                        <div style={{ color: '#818cf8', fontSize: 11, marginTop: 4 }}>
+                          Themes: {request.triage?.themes.join(' • ')}
                         </div>
                       )}
                     </div>
@@ -1389,6 +1513,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                         >
                           {(() => {
                             const progress = progressByRequestId.get(request.id);
+                            const primaryRisk = getPrimaryRiskFlag(request);
                             return (
                               <>
                                 <div style={{ color: '#f8fafc', fontSize: 13, fontWeight: 600 }}>{request.title}</div>
@@ -1420,6 +1545,35 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                                     })}
                                   </div>
                                 )}
+                                {primaryRisk && (
+                                  <div
+                                    style={{
+                                      justifySelf: 'start',
+                                      fontSize: 10,
+                                      borderRadius: 999,
+                                      padding: '3px 8px',
+                                      border: `1px solid ${getRiskFlagStyle(primaryRisk.severity).border}`,
+                                      background: getRiskFlagStyle(primaryRisk.severity).background,
+                                      color: getRiskFlagStyle(primaryRisk.severity).color,
+                                    }}
+                                  >
+                                    {primaryRisk.label}
+                                  </div>
+                                )}
+                                {(request.triage?.missingInformation.length ?? 0) > 0 && (
+                                  <div
+                                    style={{
+                                      justifySelf: 'start',
+                                      fontSize: 10,
+                                      borderRadius: 999,
+                                      padding: '3px 8px',
+                                      background: '#3f3f46',
+                                      color: '#e5e7eb',
+                                    }}
+                                  >
+                                    Needs detail
+                                  </div>
+                                )}
                                 {duplicateBadgeLabel(
                                   request,
                                   request.duplicateOfId ? (requestById.get(request.duplicateOfId) ?? null) : null,
@@ -1433,6 +1587,11 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                                 )}
                                 {formatImpactSummary(request) && (
                                   <div style={{ color: '#93c5fd', fontSize: 11 }}>{formatImpactSummary(request)}</div>
+                                )}
+                                {(request.triage?.themes.length ?? 0) > 0 && (
+                                  <div style={{ color: '#818cf8', fontSize: 11 }}>
+                                    Themes: {request.triage?.themes.join(' • ')}
+                                  </div>
                                 )}
                               </>
                             );
@@ -1763,6 +1922,200 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                       </div>
                     </div>
                   ))}
+                </div>
+              </div>
+            )}
+            {selected.triage && (
+              <div
+                style={{
+                  border: '1px solid #2f2f35',
+                  borderRadius: 12,
+                  padding: 12,
+                  background: 'linear-gradient(135deg, rgba(15, 23, 42, 0.84) 0%, rgba(30, 41, 59, 0.5) 100%)',
+                  display: 'grid',
+                  gap: 12,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'flex-start' }}>
+                  <div style={{ display: 'grid', gap: 5 }}>
+                    <div style={{ color: '#f8fafc', fontSize: 13, fontWeight: 700 }}>Triage assistant</div>
+                    <div style={{ color: '#dbeafe', fontSize: 13 }}>{selected.triage.summary}</div>
+                    <div style={{ color: '#94a3b8', fontSize: 12, lineHeight: 1.5 }}>
+                      Suggestions are derived from current impact, duplicate rollups, and screenshot evidence.
+                    </div>
+                  </div>
+                  <span
+                    style={{
+                      borderRadius: 999,
+                      padding: '4px 9px',
+                      fontSize: 10,
+                      textTransform: 'uppercase',
+                      letterSpacing: 0.5,
+                      ...triageConfidenceColor(selected.triage.confidence),
+                    }}
+                  >
+                    {selected.triage.confidence} confidence
+                  </span>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                  <div
+                    style={{
+                      border: '1px solid #233047',
+                      borderRadius: 10,
+                      padding: '10px 12px',
+                      background: 'rgba(2, 6, 23, 0.52)',
+                      display: 'grid',
+                      gap: 8,
+                    }}
+                  >
+                    <div style={{ color: '#94a3b8', fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                      Suggested priority
+                    </div>
+                    <div
+                      style={{ color: priorityColor(selected.triage.suggestedPriority), fontSize: 14, fontWeight: 700 }}
+                    >
+                      {selected.triage.suggestedPriority}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy || selected.priority === selected.triage.suggestedPriority}
+                      onClick={() => void handleApplyTriageSuggestion('priority')}
+                      style={{
+                        padding: '7px 10px',
+                        borderRadius: 8,
+                        border: '1px solid #1d4ed8',
+                        background:
+                          selected.priority === selected.triage.suggestedPriority
+                            ? '#111827'
+                            : 'rgba(29, 78, 216, 0.16)',
+                        color: selected.priority === selected.triage.suggestedPriority ? '#6b7280' : '#bfdbfe',
+                        cursor:
+                          busy || selected.priority === selected.triage.suggestedPriority ? 'not-allowed' : 'pointer',
+                      }}
+                    >
+                      {selected.priority === selected.triage.suggestedPriority ? 'Priority aligned' : 'Use suggestion'}
+                    </button>
+                  </div>
+                  <div
+                    style={{
+                      border: '1px solid #233047',
+                      borderRadius: 10,
+                      padding: '10px 12px',
+                      background: 'rgba(2, 6, 23, 0.52)',
+                      display: 'grid',
+                      gap: 8,
+                    }}
+                  >
+                    <div style={{ color: '#94a3b8', fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                      Suggested area
+                    </div>
+                    <div style={{ color: '#7dd3fc', fontSize: 14, fontWeight: 700 }}>
+                      {selected.triage.suggestedImpactArea.replace('_', ' ')}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy || selected.impactArea === selected.triage.suggestedImpactArea}
+                      onClick={() => void handleApplyTriageSuggestion('impactArea')}
+                      style={{
+                        padding: '7px 10px',
+                        borderRadius: 8,
+                        border: '1px solid #1d4ed8',
+                        background:
+                          selected.impactArea === selected.triage.suggestedImpactArea
+                            ? '#111827'
+                            : 'rgba(29, 78, 216, 0.16)',
+                        color: selected.impactArea === selected.triage.suggestedImpactArea ? '#6b7280' : '#bfdbfe',
+                        cursor:
+                          busy || selected.impactArea === selected.triage.suggestedImpactArea
+                            ? 'not-allowed'
+                            : 'pointer',
+                      }}
+                    >
+                      {selected.impactArea === selected.triage.suggestedImpactArea ? 'Area aligned' : 'Use suggestion'}
+                    </button>
+                  </div>
+                </div>
+                {selected.triage.rationale.length > 0 && (
+                  <div style={{ display: 'grid', gap: 6 }}>
+                    <div style={{ color: '#9ca3af', fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                      Why
+                    </div>
+                    <div style={{ display: 'grid', gap: 6 }}>
+                      {selected.triage.rationale.map((reason) => (
+                        <div key={reason} style={{ color: '#cbd5e1', fontSize: 12 }}>
+                          {reason}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: 10 }}>
+                  <div style={{ display: 'grid', gap: 8 }}>
+                    <div style={{ color: '#9ca3af', fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                      Missing information
+                    </div>
+                    {selected.triage.missingInformation.length === 0 && (
+                      <div style={{ color: '#86efac', fontSize: 12 }}>No obvious context gaps detected.</div>
+                    )}
+                    {selected.triage.missingInformation.map((item) => (
+                      <div
+                        key={item}
+                        style={{
+                          border: '1px solid #3f3f46',
+                          borderRadius: 10,
+                          padding: '8px 10px',
+                          background: 'rgba(24, 24, 27, 0.84)',
+                          color: '#e5e7eb',
+                          fontSize: 12,
+                        }}
+                      >
+                        {item}
+                      </div>
+                    ))}
+                  </div>
+                  <div style={{ display: 'grid', gap: 8 }}>
+                    <div style={{ color: '#9ca3af', fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                      Risks and themes
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {selected.triage.riskFlags.map((risk) => (
+                        <span
+                          key={risk.code}
+                          style={{
+                            borderRadius: 999,
+                            padding: '4px 9px',
+                            fontSize: 10,
+                            ...getRiskFlagStyle(risk.severity),
+                          }}
+                        >
+                          {risk.label}
+                        </span>
+                      ))}
+                      {selected.triage.riskFlags.length === 0 && (
+                        <span style={{ color: '#86efac', fontSize: 12 }}>No active risk flags.</span>
+                      )}
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {selected.triage.themes.map((theme) => (
+                        <span
+                          key={theme}
+                          style={{
+                            borderRadius: 999,
+                            border: '1px solid #4338ca',
+                            background: 'rgba(67, 56, 202, 0.18)',
+                            color: '#c4b5fd',
+                            padding: '4px 9px',
+                            fontSize: 10,
+                          }}
+                        >
+                          {theme}
+                        </span>
+                      ))}
+                      {selected.triage.themes.length === 0 && (
+                        <span style={{ color: '#94a3b8', fontSize: 12 }}>No theme cluster detected yet.</span>
+                      )}
+                    </div>
+                  </div>
                 </div>
               </div>
             )}

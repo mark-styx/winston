@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { buildRequestTriageAnalysis } from './request-triage.js';
 
 export type SentinelRequestType = 'feature' | 'feedback' | 'bug';
 export type SentinelRequestStatus = 'new' | 'triaged' | 'planned' | 'in_progress' | 'blocked' | 'done' | 'rejected';
@@ -8,6 +9,8 @@ export type SentinelRequestNextActionOwner = 'none' | 'reporter' | 'team';
 export type SentinelRequestCommentVisibility = 'internal' | 'public';
 export type SentinelRequestCommentKind = 'note' | 'status_update' | 'closure_feedback';
 export type SentinelClosureFeedbackOutcome = 'solved' | 'partially_solved' | 'not_solved';
+export type SentinelTriageConfidence = 'low' | 'medium' | 'high';
+export type SentinelTriageRiskSeverity = 'info' | 'warning' | 'danger';
 
 export interface SentinelProject {
   id: string;
@@ -95,6 +98,23 @@ export interface SentinelScreenshotAnalysis {
   unavailableReason?: string;
 }
 
+export interface SentinelRequestTriageRiskFlag {
+  code: string;
+  label: string;
+  severity: SentinelTriageRiskSeverity;
+}
+
+export interface SentinelRequestTriageAnalysis {
+  suggestedPriority: SentinelRequestPriority;
+  suggestedImpactArea: SentinelImpactArea;
+  confidence: SentinelTriageConfidence;
+  summary: string;
+  rationale: string[];
+  missingInformation: string[];
+  riskFlags: SentinelRequestTriageRiskFlag[];
+  themes: string[];
+}
+
 export type SentinelAttachmentAnalysisStatus = 'not_requested' | 'pending' | 'processing' | 'complete' | 'failed';
 
 export interface SentinelRequestAttachment {
@@ -124,6 +144,7 @@ export interface SentinelRequestWithDerivedFields extends SentinelRequest {
   duplicateRequestIds: string[];
   aggregateAffectedUsers: number;
   aggregateBlockingCount: number;
+  triage: SentinelRequestTriageAnalysis;
 }
 
 export interface SentinelRequestAuditEntry {
@@ -1219,13 +1240,21 @@ export class SentinelRequestStore {
       (total, entry) => total + (entry.isBlocking ? 1 : 0),
       0,
     );
-    return {
+    const derived = {
       ...request,
       links: this.listLinks(request.id),
       duplicateCount: duplicateRequests.length,
       duplicateRequestIds: duplicateRequests.map((entry) => entry.id),
       aggregateAffectedUsers,
       aggregateBlockingCount,
+    };
+    const attachments = this.listAttachments(request.id);
+    return {
+      ...derived,
+      triage: buildRequestTriageAnalysis({
+        request: derived,
+        attachments,
+      }),
     };
   }
 
