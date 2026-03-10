@@ -27,9 +27,11 @@ What already exists:
 Current gaps:
 
 - Intake still needs to feel safe and obvious for non-technical users.
-- Screenshot evidence was not first-class in the request model.
 - Screenshot parsing still degrades on non-macOS hosts without a local OCR path.
-- Deeper lifecycle metadata such as milestones, due dates, and per-request notifications are still missing.
+- Request workspace state is not URL-addressable yet, so filtered boards cannot be shared cleanly.
+- Watchers exist, but there is no durable in-app notification feed or digest loop yet.
+- Request-to-work linkage is present, but not promoted as a plain-language progress model for reporters.
+- Duplicate detection, impact aggregation, and public-facing status updates are still missing.
 
 ## Product Scope (v1)
 
@@ -280,6 +282,177 @@ Realtime:
 - performance pass for large request sets
 - export/reporting and reliability tests
 
+## Next Priority Roadmap
+
+This is the recommended order for the next set of improvements. The sequence is chosen to maximize usefulness for non-technical reporters first, then triage efficiency, then planning signal.
+
+### R1. Reporter Visibility
+
+Problem:
+
+- Reporters can submit requests and technically watch them, but they still need to open the workspace to understand what changed.
+
+Deliver:
+
+- In-app notification feed for:
+  - status changes
+  - new comments
+  - next-action flips
+  - linked shipped work
+- Lightweight digest model:
+  - per-project daily summary
+  - unread count in the requests workspace
+- Plain-language activity copy:
+  - "Needs your reply"
+  - "Planned for work"
+  - "Shipped in linked campaign"
+
+Acceptance criteria:
+
+- A watcher can identify all changed requests since last visit in one view.
+- Terminal states and reporter-reply-needed states create a visible notification event.
+- Notification copy avoids internal Sentinel jargon.
+
+Dependencies:
+
+- Existing watcher and latest-activity metadata
+- Request event stream already in place
+
+### R2. Shareable Triage Views
+
+Problem:
+
+- Operators can filter and board-sort requests, but those views are ephemeral and cannot be linked to another person.
+
+Deliver:
+
+- URL-restorable request workspace state for:
+  - project
+  - saved view
+  - layout (`list` or `board`)
+  - search query
+  - filters
+  - selected request
+- Stable load behavior when opening a shared link directly
+- Copy-link action from the request workspace
+
+Acceptance criteria:
+
+- A copied URL restores the same workspace state after reload.
+- Shared links open to the same selected project and request when data exists.
+- Invalid URL state degrades safely to a default workspace instead of breaking the UI.
+
+Dependencies:
+
+- Current request view helper and saved view model
+
+### R3. Request-to-Work Tracking
+
+Problem:
+
+- Requests can already link to Sentinel objects, but the system still reads like a raw backlog instead of a progress tracker.
+
+Deliver:
+
+- Plain-language progress rail in request detail:
+  - received
+  - triaged
+  - planned
+  - in execution
+  - shipped
+- Summary badges in list and board cards:
+  - `Campaign running`
+  - `PR open`
+  - `Shipped`
+- Request timeline entries for linked execution milestones
+- Optional "Create campaign from request" shortcut where it makes sense
+
+Acceptance criteria:
+
+- A non-technical user can answer "did this turn into work?" without parsing internal IDs.
+- Linked execution artifacts update visible request progress in near real time.
+
+Dependencies:
+
+- Existing request link model
+- Existing Sentinel campaign/session/proposal event wiring
+
+### R4. Duplicate + Impact Signals
+
+Problem:
+
+- As request volume grows, the board will degrade into repeated asks with weak prioritization signal.
+
+Deliver:
+
+- Similar-request suggestions during intake
+- Merge or link-as-duplicate flow
+- Impact fields:
+  - affected users/customers
+  - blocking vs non-blocking
+  - account or team affected
+- Aggregate duplicate count on canonical request
+
+Acceptance criteria:
+
+- Intake warns when a similar open request already exists.
+- Operators can preserve duplicate demand without keeping duplicate execution records.
+- Canonical requests expose aggregate impact clearly enough for prioritization.
+
+Dependencies:
+
+- Stable request search and request IDs
+- Better request detail and board presentation from R2 and R3
+
+### R5. Public-Facing Updates
+
+Problem:
+
+- Internal comments and operator workflow are improving, but reporter communication is still too implicit.
+
+Deliver:
+
+- Distinguish internal notes from reporter-visible updates
+- Add plain-language status updates from triagers
+- Add a closure confirmation prompt:
+  - solved
+  - partially solved
+  - not solved
+- Reopen path that preserves prior closure context
+
+Acceptance criteria:
+
+- Reporters can follow progress without reading internal operator notes.
+- A request can be reopened without losing the prior shipped/closed record.
+
+Dependencies:
+
+- R1 notification surface
+- Existing comment and reopen model
+
+### R6. Triage Intelligence
+
+Problem:
+
+- Better workflow alone will not keep operator cost low once request volume rises.
+
+Deliver:
+
+- AI-assisted severity and area suggestion
+- Missing-information detection
+- Theme clustering across requests
+- Aging and SLA risk surfacing in list and board views
+
+Acceptance criteria:
+
+- Triage assistant suggestions are advisory, not automatic.
+- Operators can identify stale or risky requests without manual sorting.
+
+Dependencies:
+
+- Better impact metadata from R4
+- Stable workspace filters from R2
+
 ## Testing Strategy
 
 Unit tests:
@@ -329,7 +502,11 @@ Soak:
 - [x] Add board view and reporter-friendly saved views (`Needs triage`, `Waiting on reply`, `Recently shipped`).
 - [x] Move screenshot analysis to a background job with attachment-level status so large uploads do not block request creation.
 - [x] Add attachment-level caching so identical screenshots do not trigger repeated analysis work.
-- Add richer multimodal prompting or OCR fallback for models that do not support vision natively.
+- [x] Add OCR fallback for models that do not support vision natively.
+- Add in-app notification feed and unread state for watchers.
+- Add URL-restorable request workspace views and copy-link support.
+- Promote request-to-work progress in list/detail views with plain-language execution states.
+- Add duplicate detection and impact aggregation during intake and triage.
 
 ## Non-Goals (v1)
 
