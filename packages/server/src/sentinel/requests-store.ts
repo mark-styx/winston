@@ -106,6 +106,22 @@ export interface SentinelRequestAuditEntry {
   createdAt: string;
 }
 
+export type SentinelRequestNotificationKind = 'status_changed' | 'comment_added' | 'next_action' | 'linked_work';
+
+export interface SentinelRequestNotification {
+  id: string;
+  actor: string;
+  requestId: string;
+  projectId: string;
+  requestTitle: string;
+  kind: SentinelRequestNotificationKind;
+  title: string;
+  message: string;
+  eventType: SentinelRequestRealtimeEventType;
+  createdAt: string;
+  readAt?: string;
+}
+
 export type SentinelRequestRealtimeEventType =
   | 'request.created'
   | 'request.updated'
@@ -169,6 +185,11 @@ export interface RequestQuery {
   q?: string;
 }
 
+export interface NotificationQuery {
+  projectId?: string;
+  unreadOnly?: boolean;
+}
+
 function nowIso(): string {
   return new Date().toISOString();
 }
@@ -184,6 +205,7 @@ export class SentinelRequestStore {
   private readonly comments = new Map<string, SentinelRequestComment[]>();
   private readonly links = new Map<string, SentinelRequestLink[]>();
   private readonly attachments = new Map<string, SentinelRequestAttachment[]>();
+  private readonly notifications = new Map<string, SentinelRequestNotification[]>();
   private readonly auditEntries: SentinelRequestAuditEntry[] = [];
   private readonly listeners = new Set<SentinelRequestRealtimeListener>();
 
@@ -304,6 +326,40 @@ export class SentinelRequestStore {
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 
+  listNotifications(actor: string, query: NotificationQuery = {}): SentinelRequestNotification[] {
+    const notifications = this.notifications.get(actor.trim() || 'local-user') ?? [];
+    return notifications
+      .filter((notification) => {
+        if (query.projectId && notification.projectId !== query.projectId) return false;
+        if (query.unreadOnly && notification.readAt) return false;
+        return true;
+      })
+      .slice()
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  markNotificationsRead(
+    actor: string,
+    input: { ids?: string[]; requestId?: string; projectId?: string; all?: boolean } = {},
+  ): SentinelRequestNotification[] {
+    const normalizedActor = actor.trim() || 'local-user';
+    const existing = this.notifications.get(normalizedActor) ?? [];
+    if (existing.length === 0) return [];
+    const ids = new Set((input.ids ?? []).map((id) => id.trim()).filter(Boolean));
+    const readAt = nowIso();
+    const updated = existing.map((notification) => {
+      const matchesId = ids.size > 0 && ids.has(notification.id);
+      const matchesRequest = input.requestId ? notification.requestId === input.requestId : false;
+      const matchesProject = input.projectId ? notification.projectId === input.projectId : false;
+      const shouldMark =
+        !notification.readAt &&
+        (matchesId || matchesRequest || (input.all === true && (!input.projectId || matchesProject)));
+      return shouldMark ? { ...notification, readAt } : notification;
+    });
+    this.notifications.set(normalizedActor, updated);
+    return this.listNotifications(normalizedActor, input.projectId ? { projectId: input.projectId } : {});
+  }
+
   updateRequest(id: string, input: UpdateRequestInput, actor = 'local-user'): SentinelRequest | undefined {
     const existing = this.requests.get(id);
     if (!existing) return undefined;
@@ -375,6 +431,14 @@ export class SentinelRequestStore {
       actor,
       payload,
     });
+    if (eventType === 'request.transitioned') {
+      this.notifyWatchers(updated, actor, {
+        kind: 'status_changed',
+        eventType,
+        title: this.buildStatusNotificationTitle(updated.status, updated.title),
+        message: `${actor} changed status to ${updated.status.replaceAll('_', ' ')}.`,
+      });
+    }
 
     return updated;
   }
@@ -461,6 +525,18 @@ export class SentinelRequestStore {
       actor,
       payload: { nextActionOwner: owner, nextActionLabel: label, request: updated },
     });
+    this.notifyWatchers(updated, actor, {
+      kind: 'next_action',
+      eventType: 'request.updated',
+      title:
+        owner === 'none'
+          ? `Follow-up cleared on ${updated.title}`
+          : `${this.nextActionSummary(owner, label)} on ${updated.title}`,
+      message:
+        owner === 'none'
+          ? `${actor} cleared the follow-up owner.`
+          : `${actor} set next action to ${this.nextActionSummary(owner, label).toLowerCase()}.`,
+    });
     return updated;
   }
 
@@ -520,6 +596,15 @@ export class SentinelRequestStore {
         actor: created.author,
         payload: { comment: created, request: updated },
       });
+      this.notifyWatchers(updated, created.author, {
+        kind: 'comment_added',
+        eventType: 'request.comment_added',
+        title:
+          created.author === request.reporter
+            ? `Reporter replied on ${updated.title}`
+            : `New team reply on ${updated.title}`,
+        message: created.body.slice(0, 180),
+      });
     }
     return created;
   }
@@ -567,6 +652,12 @@ export class SentinelRequestStore {
         at: updated.updatedAt,
         actor: 'system',
         payload: { link: created, request: updated },
+      });
+      this.notifyWatchers(updated, 'system', {
+        kind: 'linked_work',
+        eventType: 'request.linked',
+        title: `Linked ${linkType} on ${updated.title}`,
+        message: `${linkType.toUpperCase()} ${created.externalId} is now attached to this request.`,
       });
     }
     return created;
@@ -785,6 +876,53 @@ export class SentinelRequestStore {
     };
     this.auditEntries.push(created);
     return created;
+  }
+
+  private nextActionSummary(owner: SentinelRequestNextActionOwner, label?: string): string {
+    if (label?.trim()) return label.trim();
+    if (owner === 'reporter') return 'Need reporter reply';
+    if (owner === 'team') return 'Needs team follow-up';
+    return 'Follow-up cleared';
+  }
+
+  private buildStatusNotificationTitle(status: SentinelRequestStatus, requestTitle: string): string {
+    if (status === 'done') return `Request shipped: ${requestTitle}`;
+    if (status === 'blocked') return `Request blocked: ${requestTitle}`;
+    if (status === 'rejected') return `Request closed: ${requestTitle}`;
+    return `Request updated: ${requestTitle}`;
+  }
+
+  private notifyWatchers(
+    request: SentinelRequest,
+    actor: string,
+    input: {
+      kind: SentinelRequestNotificationKind;
+      eventType: SentinelRequestRealtimeEventType;
+      title: string;
+      message: string;
+    },
+  ): void {
+    const recipients = [...new Set(request.watchers.map((watcher) => watcher.trim()).filter(Boolean))].filter(
+      (watcher) => watcher !== actor,
+    );
+    if (recipients.length === 0) return;
+    const createdAt = nowIso();
+    for (const watcher of recipients) {
+      const notification: SentinelRequestNotification = {
+        id: randomUUID(),
+        actor: watcher,
+        requestId: request.id,
+        projectId: request.projectId,
+        requestTitle: request.title,
+        kind: input.kind,
+        title: input.title,
+        message: input.message,
+        eventType: input.eventType,
+        createdAt,
+      };
+      const existing = this.notifications.get(watcher) ?? [];
+      this.notifications.set(watcher, [notification, ...existing].slice(0, 200));
+    }
   }
 
   private emit(event: SentinelRequestRealtimeEvent): void {

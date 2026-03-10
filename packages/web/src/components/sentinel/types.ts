@@ -331,6 +331,22 @@ export interface RequestRealtimeEvent {
   payload?: Record<string, unknown>;
 }
 
+export type RequestNotificationKind = 'status_changed' | 'comment_added' | 'next_action' | 'linked_work';
+
+export interface RequestNotificationInfo {
+  id: string;
+  actor: string;
+  requestId: string;
+  projectId: string;
+  requestTitle: string;
+  kind: RequestNotificationKind;
+  title: string;
+  message: string;
+  eventType: RequestRealtimeEventType;
+  createdAt: string;
+  readAt?: string;
+}
+
 export interface RequestCommentInfo {
   id: string;
   requestId: string;

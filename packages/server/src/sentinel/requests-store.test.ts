@@ -180,4 +180,45 @@ describe('SentinelRequestStore realtime events', () => {
       true,
     );
   });
+
+  it('creates persistent watcher notifications and tracks read state', () => {
+    const store = new SentinelRequestStore('/tmp/winston');
+    const projectId = store.listProjects()[0]!.id;
+    const request = store.createRequest({
+      projectId,
+      type: 'feedback',
+      title: 'Need reporter notifications',
+      reporter: 'reporter-1',
+    });
+
+    store.setWatching(request.id, 'triager-1', true, 'triager-1');
+    store.setNextAction(request.id, { owner: 'reporter', label: 'Need logs' }, 'triager-1');
+    store.addComment(request.id, 'Please attach logs from the failure.', 'triager-1');
+    store.updateRequest(request.id, { status: 'blocked' }, 'triager-1');
+    store.addLink(request.id, 'campaign', 'camp-42');
+
+    const reporterNotifications = store.listNotifications('reporter-1');
+    expect(reporterNotifications).toHaveLength(4);
+    expect(reporterNotifications.map((entry) => entry.kind)).toEqual([
+      'linked_work',
+      'status_changed',
+      'comment_added',
+      'next_action',
+    ]);
+    expect(reporterNotifications.every((entry) => !entry.readAt)).toBe(true);
+    expect(reporterNotifications[0]?.title).toContain('Linked campaign');
+    expect(reporterNotifications[1]?.title).toContain('Request blocked');
+
+    const triagerNotifications = store.listNotifications('triager-1');
+    expect(triagerNotifications).toHaveLength(1);
+    expect(triagerNotifications[0]?.kind).toBe('linked_work');
+
+    const markedOne = store.markNotificationsRead('reporter-1', { ids: [reporterNotifications[0]!.id] });
+    expect(markedOne.find((entry) => entry.id === reporterNotifications[0]!.id)?.readAt).toBeTruthy();
+    expect(markedOne.filter((entry) => !entry.readAt)).toHaveLength(3);
+
+    const markedAll = store.markNotificationsRead('reporter-1', { all: true, projectId });
+    expect(markedAll.every((entry) => entry.readAt)).toBe(true);
+    expect(store.listNotifications('reporter-1', { unreadOnly: true })).toHaveLength(0);
+  });
 });

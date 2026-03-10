@@ -180,6 +180,28 @@ export function registerSentinelApi(
     });
   });
 
+  app.get<{
+    Querystring: { projectId?: string; unreadOnly?: string };
+  }>('/api/sentinel/notifications', async (req) => {
+    const ctx = getActorContext(req.headers);
+    return requestStore.listNotifications(ctx.actor, {
+      projectId: req.query.projectId?.trim() || undefined,
+      unreadOnly: req.query.unreadOnly === '1' || req.query.unreadOnly === 'true',
+    });
+  });
+
+  app.post<{
+    Body: { ids?: string[]; requestId?: string; projectId?: string; all?: boolean };
+  }>('/api/sentinel/notifications/read', async (req) => {
+    const ctx = getActorContext(req.headers);
+    return requestStore.markNotificationsRead(ctx.actor, {
+      ids: Array.isArray(req.body.ids) ? req.body.ids : undefined,
+      requestId: req.body.requestId?.trim() || undefined,
+      projectId: req.body.projectId?.trim() || undefined,
+      all: req.body.all === true,
+    });
+  });
+
   app.post<{
     Body: {
       projectId?: string;

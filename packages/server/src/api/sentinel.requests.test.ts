@@ -467,6 +467,80 @@ describe('Sentinel request tracking API', () => {
     expect(request.watchers).toContain('triager-1');
   });
 
+  it('lists and marks watcher notifications as read', async () => {
+    const reporter = 'reporter-notify-1';
+    const triager = 'triager-notify-1';
+    const projectsRes = await app.inject({ method: 'GET', url: '/api/sentinel/projects' });
+    const projects = projectsRes.json() as Array<{ id: string }>;
+    const projectId = projects[0]!.id;
+
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/sentinel/requests',
+      headers: { 'x-sentinel-role': 'contributor', 'x-sentinel-actor': reporter },
+      payload: { projectId, type: 'feedback', title: 'Need notification feed' },
+    });
+    expect(createRes.statusCode).toBe(200);
+    const created = createRes.json() as { id: string };
+
+    await app.inject({
+      method: 'POST',
+      url: `/api/sentinel/requests/${created.id}/watch`,
+      headers: { 'x-sentinel-role': 'triager', 'x-sentinel-actor': triager },
+      payload: { watching: true },
+    });
+
+    await app.inject({
+      method: 'POST',
+      url: `/api/sentinel/requests/${created.id}/next-action`,
+      headers: { 'x-sentinel-role': 'triager', 'x-sentinel-actor': triager },
+      payload: { owner: 'reporter', label: 'Need exact steps' },
+    });
+
+    await app.inject({
+      method: 'POST',
+      url: `/api/sentinel/requests/${created.id}/comments`,
+      headers: { 'x-sentinel-role': 'triager', 'x-sentinel-actor': triager },
+      payload: { body: 'Please share the exact steps.' },
+    });
+
+    const reporterNotificationsRes = await app.inject({
+      method: 'GET',
+      url: `/api/sentinel/notifications?projectId=${projectId}`,
+      headers: { 'x-sentinel-role': 'contributor', 'x-sentinel-actor': reporter },
+    });
+    expect(reporterNotificationsRes.statusCode).toBe(200);
+    const reporterNotifications = reporterNotificationsRes.json() as Array<{
+      id: string;
+      kind: string;
+      title: string;
+      readAt?: string;
+    }>;
+    expect(reporterNotifications).toHaveLength(2);
+    expect(reporterNotifications.map((entry) => entry.kind)).toEqual(['comment_added', 'next_action']);
+    expect(reporterNotifications[0]?.title).toContain('New team reply');
+    expect(reporterNotifications.every((entry) => !entry.readAt)).toBe(true);
+
+    const markReadRes = await app.inject({
+      method: 'POST',
+      url: '/api/sentinel/notifications/read',
+      headers: { 'x-sentinel-role': 'contributor', 'x-sentinel-actor': reporter },
+      payload: { ids: [reporterNotifications[0]!.id] },
+    });
+    expect(markReadRes.statusCode).toBe(200);
+    const marked = markReadRes.json() as Array<{ id: string; readAt?: string }>;
+    expect(marked.find((entry) => entry.id === reporterNotifications[0]!.id)?.readAt).toBeTruthy();
+
+    const unreadRes = await app.inject({
+      method: 'GET',
+      url: '/api/sentinel/notifications?unreadOnly=1',
+      headers: { 'x-sentinel-role': 'contributor', 'x-sentinel-actor': reporter },
+    });
+    expect(unreadRes.statusCode).toBe(200);
+    const unread = unreadRes.json() as Array<{ id: string }>;
+    expect(unread).toHaveLength(1);
+  });
+
   it('analyzes screenshots and stores request attachments', async () => {
     analyzeCalls = 0;
     const projectsRes = await app.inject({ method: 'GET', url: '/api/sentinel/projects' });

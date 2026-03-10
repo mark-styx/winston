@@ -2,7 +2,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import RequestList from './RequestList';
-import type { ProjectInfo, RequestInfo } from './types';
+import type { ProjectInfo, RequestInfo, RequestNotificationInfo } from './types';
 
 const projects: ProjectInfo[] = [
   { id: 'p1', name: 'Winston', path: '/Users/mark/sentinel/winston', createdAt: '2026-03-08T00:00:00.000Z' },
@@ -65,10 +65,47 @@ const requests: RequestInfo[] = [
   },
 ];
 
+const notifications: RequestNotificationInfo[] = [
+  {
+    id: 'n1',
+    actor: 'local-user',
+    requestId: 'r1',
+    projectId: 'p1',
+    requestTitle: 'Improve terminal split UX',
+    kind: 'next_action',
+    title: 'Need reporter reply on Improve terminal split UX',
+    message: 'triager-1 set next action to need reporter reply.',
+    eventType: 'request.updated',
+    createdAt: '2026-03-09T06:00:00.000Z',
+  },
+  {
+    id: 'n2',
+    actor: 'local-user',
+    requestId: 'r3',
+    projectId: 'p1',
+    requestTitle: 'Shipped compact mode',
+    kind: 'status_changed',
+    title: 'Request shipped: Shipped compact mode',
+    message: 'admin-1 changed status to done.',
+    eventType: 'request.transitioned',
+    createdAt: '2026-03-09T08:00:00.000Z',
+    readAt: '2026-03-09T09:00:00.000Z',
+  },
+];
+
 beforeEach(() => {
   vi.stubGlobal(
     'fetch',
     vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (url.includes('/notifications/read')) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve(notifications.map((entry) => ({ ...entry, readAt: new Date().toISOString() }))),
+        });
+      }
+      if (url.includes('/notifications')) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(notifications) });
+      }
       if (url.includes('/watch')) {
         return Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true }) });
       }
@@ -145,6 +182,8 @@ describe('RequestList', () => {
     expect(screen.getAllByText('Shipped compact mode').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Need reporter reply').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Watching').length).toBeGreaterThan(0);
+    expect(screen.getByText('Reporter visibility')).toBeInTheDocument();
+    expect(screen.getByText('Need reporter reply on Improve terminal split UX')).toBeInTheDocument();
 
     const selects = container.querySelectorAll('select');
     fireEvent.change(selects[0]!, { target: { value: 'p1' } });
@@ -312,5 +351,28 @@ describe('RequestList', () => {
           ),
       ).toBe(true),
     );
+  });
+
+  it('marks notifications read and selects the linked request', async () => {
+    render(<RequestList projects={projects} requests={requests} />);
+
+    await waitFor(() =>
+      expect(screen.getByText('Need reporter reply on Improve terminal split UX')).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByText('Need reporter reply on Improve terminal split UX'));
+
+    await waitFor(() =>
+      expect(
+        vi
+          .mocked(fetch)
+          .mock.calls.some(
+            ([input, init]) =>
+              input === '/api/sentinel/notifications/read' &&
+              (init as RequestInit | undefined)?.method === 'POST' &&
+              (init as RequestInit | undefined)?.body === JSON.stringify({ ids: ['n1'] }),
+          ),
+      ).toBe(true),
+    );
+    expect(screen.getAllByText('Improve terminal split UX').length).toBeGreaterThan(0);
   });
 });

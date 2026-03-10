@@ -6,6 +6,7 @@ import type {
   RequestCommentInfo,
   RequestEventInfo,
   RequestNextActionOwner,
+  RequestNotificationInfo,
   RequestInfo,
   RequestLinkInfo,
   RequestLinkType,
@@ -158,6 +159,21 @@ function isWatching(request: RequestInfo): boolean {
   return (request.watchers ?? []).includes(CURRENT_ACTOR);
 }
 
+function notificationColor(kind: RequestNotificationInfo['kind']): string {
+  switch (kind) {
+    case 'status_changed':
+      return '#1d4ed8';
+    case 'comment_added':
+      return '#065f46';
+    case 'next_action':
+      return '#7c2d12';
+    case 'linked_work':
+      return '#4c1d95';
+    default:
+      return '#334155';
+  }
+}
+
 const SAVED_VIEW_COPY: Record<RequestSavedView, { label: string; description: string }> = {
   all: { label: 'All requests', description: 'See the full intake stream.' },
   needs_triage: { label: 'Needs triage', description: 'Fresh requests that still need review.' },
@@ -186,6 +202,9 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
   const [linkUrl, setLinkUrl] = useState('');
   const [nextActionOwner, setNextActionOwner] = useState<'unchanged' | RequestNextActionOwner>('unchanged');
   const [nextActionLabelDraft, setNextActionLabelDraft] = useState('');
+  const [notifications, setNotifications] = useState<RequestNotificationInfo[]>([]);
+  const [notificationFilter, setNotificationFilter] = useState<'unread' | 'all'>('unread');
+  const [notificationsBusy, setNotificationsBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -203,6 +222,18 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
   }, [projectId, priority, q, requests, savedView, status, type]);
 
   const boardColumns = useMemo(() => buildBoardColumns(filtered), [filtered]);
+  const unreadNotificationCount = useMemo(
+    () => notifications.filter((notification) => !notification.readAt).length,
+    [notifications],
+  );
+  const visibleNotifications = useMemo(
+    () =>
+      (notificationFilter === 'unread'
+        ? notifications.filter((notification) => !notification.readAt)
+        : notifications
+      ).slice(0, 6),
+    [notificationFilter, notifications],
+  );
   const savedViewCounts = useMemo(
     () =>
       (Object.keys(SAVED_VIEW_COPY) as RequestSavedView[]).reduce<Record<RequestSavedView, number>>(
@@ -289,6 +320,21 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
     setNextActionLabelDraft('');
   }, [selectedId]);
 
+  const refreshNotifications = useCallback(async () => {
+    setNotificationsBusy(true);
+    try {
+      const params = new URLSearchParams();
+      if (projectId !== 'all') params.set('projectId', projectId);
+      const res = await fetch(`/api/sentinel/notifications${params.toString() ? `?${params.toString()}` : ''}`);
+      if (!res.ok) throw new Error('Failed to load notifications');
+      setNotifications((await res.json()) as RequestNotificationInfo[]);
+    } catch (err) {
+      setError((current) => current ?? (err instanceof Error ? err.message : 'Failed to load notifications'));
+    } finally {
+      setNotificationsBusy(false);
+    }
+  }, [projectId]);
+
   const handleTransition = useCallback(
     async (toStatus: RequestStatus, requestedReopenReason?: string) => {
       if (!selected) return;
@@ -310,6 +356,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
         }
         if (isReopen) setReopenReason('');
         onRequestUpdated?.();
+        await refreshNotifications();
         await refreshDetail();
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Transition failed');
@@ -317,7 +364,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
         setBusy(false);
       }
     },
-    [onRequestUpdated, refreshDetail, selected],
+    [onRequestUpdated, refreshDetail, refreshNotifications, selected],
   );
 
   const handleAddComment = useCallback(async () => {
@@ -346,13 +393,22 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
       setNextActionOwner('unchanged');
       setNextActionLabelDraft('');
       onRequestUpdated?.();
+      await refreshNotifications();
       await refreshDetail();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to add comment');
     } finally {
       setBusy(false);
     }
-  }, [commentBody, nextActionLabelDraft, nextActionOwner, onRequestUpdated, refreshDetail, selected]);
+  }, [
+    commentBody,
+    nextActionLabelDraft,
+    nextActionOwner,
+    onRequestUpdated,
+    refreshDetail,
+    refreshNotifications,
+    selected,
+  ]);
 
   const handleToggleWatching = useCallback(async () => {
     if (!selected) return;
@@ -369,12 +425,13 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
         throw new Error(body.error ?? `HTTP ${res.status}`);
       }
       onRequestUpdated?.();
+      await refreshNotifications();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update watch state');
     } finally {
       setBusy(false);
     }
-  }, [onRequestUpdated, selected]);
+  }, [onRequestUpdated, refreshNotifications, selected]);
 
   const handleSetNextAction = useCallback(
     async (owner: RequestNextActionOwner, label?: string) => {
@@ -392,13 +449,14 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
           throw new Error(body.error ?? `HTTP ${res.status}`);
         }
         onRequestUpdated?.();
+        await refreshNotifications();
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to update next action');
       } finally {
         setBusy(false);
       }
     },
-    [onRequestUpdated, selected],
+    [onRequestUpdated, refreshNotifications, selected],
   );
 
   const handleAddLink = useCallback(async () => {
@@ -418,13 +476,40 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
       setLinkExternalId('');
       setLinkUrl('');
       onRequestUpdated?.();
+      await refreshNotifications();
       await refreshDetail();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to add link');
     } finally {
       setBusy(false);
     }
-  }, [linkExternalId, linkType, linkUrl, onRequestUpdated, refreshDetail, selected]);
+  }, [linkExternalId, linkType, linkUrl, onRequestUpdated, refreshDetail, refreshNotifications, selected]);
+
+  const handleNotificationRead = useCallback(
+    async (input: { ids?: string[]; requestId?: string; projectId?: string; all?: boolean }) => {
+      await fetch('/api/sentinel/notifications/read', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+      await refreshNotifications();
+    },
+    [refreshNotifications],
+  );
+
+  const handleSelectNotification = useCallback(
+    async (notification: RequestNotificationInfo) => {
+      setSelectedId(notification.requestId);
+      if (!notification.readAt) {
+        await handleNotificationRead({ ids: [notification.id] });
+      }
+    },
+    [handleNotificationRead],
+  );
+
+  useEffect(() => {
+    void refreshNotifications();
+  }, [refreshNotifications, requests]);
 
   const inputStyle: React.CSSProperties = {
     width: '100%',
@@ -575,6 +660,134 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
               onChange={(e) => setQ(e.target.value)}
               placeholder="Search title, description, or reporter"
             />
+          </div>
+
+          <div
+            style={{
+              border: '1px solid #2f2f35',
+              borderRadius: 14,
+              background: 'rgba(13, 18, 28, 0.88)',
+              padding: 12,
+              display: 'grid',
+              gap: 10,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
+              <div>
+                <div style={{ color: '#f8fafc', fontSize: 13, fontWeight: 700 }}>Reporter visibility</div>
+                <div style={{ color: '#94a3b8', fontSize: 12, marginTop: 3 }}>
+                  {unreadNotificationCount} unread update{unreadNotificationCount === 1 ? '' : 's'}
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                {(['unread', 'all'] as const).map((mode) => {
+                  const active = notificationFilter === mode;
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => setNotificationFilter(mode)}
+                      style={{
+                        padding: '6px 10px',
+                        borderRadius: 999,
+                        border: `1px solid ${active ? '#2f5b87' : '#3f3f46'}`,
+                        background: active ? 'rgba(37, 99, 235, 0.16)' : 'transparent',
+                        color: active ? '#dbeafe' : '#cbd5e1',
+                        cursor: 'pointer',
+                        fontSize: 11,
+                        textTransform: 'capitalize',
+                      }}
+                    >
+                      {mode}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  disabled={notificationsBusy || unreadNotificationCount === 0}
+                  onClick={() =>
+                    void handleNotificationRead({ all: true, projectId: projectId === 'all' ? undefined : projectId })
+                  }
+                  style={{
+                    padding: '6px 10px',
+                    borderRadius: 999,
+                    border: '1px solid #3f3f46',
+                    background: unreadNotificationCount === 0 ? '#18181b' : '#111827',
+                    color: unreadNotificationCount === 0 ? '#71717a' : '#e5e7eb',
+                    cursor: notificationsBusy || unreadNotificationCount === 0 ? 'not-allowed' : 'pointer',
+                    fontSize: 11,
+                  }}
+                >
+                  Mark all read
+                </button>
+              </div>
+            </div>
+            <div style={{ display: 'grid', gap: 8 }}>
+              {visibleNotifications.length === 0 && (
+                <div style={{ color: '#94a3b8', fontSize: 12 }}>
+                  {notificationFilter === 'unread'
+                    ? 'No unread reporter-facing updates.'
+                    : 'No notifications for the current workspace.'}
+                </div>
+              )}
+              {visibleNotifications.map((notification) => (
+                <button
+                  key={notification.id}
+                  type="button"
+                  onClick={() => void handleSelectNotification(notification)}
+                  style={{
+                    textAlign: 'left',
+                    border: `1px solid ${notification.readAt ? '#2f2f35' : '#2f5b87'}`,
+                    borderRadius: 12,
+                    background: notification.readAt ? 'rgba(18, 18, 18, 0.78)' : 'rgba(17, 37, 64, 0.62)',
+                    padding: 10,
+                    display: 'grid',
+                    gap: 6,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', minWidth: 0 }}>
+                      <span
+                        style={{
+                          fontSize: 10,
+                          textTransform: 'uppercase',
+                          letterSpacing: 0.5,
+                          color: '#f8fafc',
+                          background: notificationColor(notification.kind),
+                          borderRadius: 999,
+                          padding: '3px 7px',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {notification.kind.replace('_', ' ')}
+                      </span>
+                      <span
+                        style={{
+                          color: '#f8fafc',
+                          fontSize: 12,
+                          fontWeight: notification.readAt ? 500 : 700,
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                      >
+                        {notification.title}
+                      </span>
+                    </div>
+                    {!notification.readAt && (
+                      <span style={{ color: '#7dd3fc', fontSize: 10, textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                        Unread
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ color: '#cbd5e1', fontSize: 12, lineHeight: 1.45 }}>{notification.message}</div>
+                  <div style={{ color: '#71717a', fontSize: 11 }}>
+                    {new Date(notification.createdAt).toLocaleString()} • {notification.requestTitle}
+                  </div>
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 

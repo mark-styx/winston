@@ -29,7 +29,7 @@ Current gaps:
 - Intake still needs to feel safe and obvious for non-technical users.
 - Screenshot parsing still degrades on non-macOS hosts without a local OCR path.
 - Request workspace state is not URL-addressable yet, so filtered boards cannot be shared cleanly.
-- Watchers exist, but there is no durable in-app notification feed or digest loop yet.
+- Watchers now have an in-app notification feed, but digest delivery and global notification surfacing are still missing.
 - Request-to-work linkage is present, but not promoted as a plain-language progress model for reporters.
 - Duplicate detection, impact aggregation, and public-facing status updates are still missing.
 
@@ -171,6 +171,16 @@ Acceptance criteria:
 
 - Reporters are notified on every terminal state transition (`done`/`rejected`/`blocked`).
 - Reopened items preserve prior closure history.
+
+Delivered in Winston:
+
+- Actor-scoped request notifications are now persisted for watcher-relevant updates:
+  - status changes
+  - comments
+  - next-action flips
+  - linked work
+- The Requests workspace now includes an in-app notification feed with unread counts, unread/all filtering, and mark-read actions
+- Notification copy is now plain-language enough for reporter use instead of raw Sentinel event names
 
 ### P6. Permissions + Audit
 
@@ -503,7 +513,7 @@ Soak:
 - [x] Move screenshot analysis to a background job with attachment-level status so large uploads do not block request creation.
 - [x] Add attachment-level caching so identical screenshots do not trigger repeated analysis work.
 - [x] Add OCR fallback for models that do not support vision natively.
-- Add in-app notification feed and unread state for watchers.
+- [x] Add in-app notification feed and unread state for watchers.
 - Add URL-restorable request workspace views and copy-link support.
 - Promote request-to-work progress in list/detail views with plain-language execution states.
 - Add duplicate detection and impact aggregation during intake and triage.
