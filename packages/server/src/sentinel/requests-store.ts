@@ -68,6 +68,8 @@ export interface SentinelScreenshotAnalysis {
   unavailableReason?: string;
 }
 
+export type SentinelAttachmentAnalysisStatus = 'not_requested' | 'pending' | 'processing' | 'complete' | 'failed';
+
 export interface SentinelRequestAttachment {
   id: string;
   requestId: string;
@@ -77,6 +79,9 @@ export interface SentinelRequestAttachment {
   sizeBytes: number;
   createdAt: string;
   storedPath: string;
+  analysisStatus: SentinelAttachmentAnalysisStatus;
+  analysisUpdatedAt?: string;
+  analysisError?: string;
   analysis?: SentinelScreenshotAnalysis;
 }
 
@@ -96,7 +101,8 @@ export type SentinelRequestRealtimeEventType =
   | 'request.transitioned'
   | 'request.comment_added'
   | 'request.linked'
-  | 'request.attachment_added';
+  | 'request.attachment_added'
+  | 'request.attachment_analysis_updated';
 
 export interface SentinelRequestRealtimeEvent {
   type: SentinelRequestRealtimeEventType;
@@ -450,6 +456,7 @@ export class SentinelRequestStore {
           kind: created.kind,
           contentType: created.contentType,
           hasAnalysis: Boolean(created.analysis),
+          analysisStatus: created.analysisStatus,
         },
       },
     });
@@ -468,6 +475,7 @@ export class SentinelRequestStore {
           kind: created.kind,
           contentType: created.contentType,
           hasAnalysis: Boolean(created.analysis),
+          analysisStatus: created.analysisStatus,
         },
       });
       this.emit({
@@ -480,6 +488,77 @@ export class SentinelRequestStore {
       });
     }
     return created;
+  }
+
+  updateAttachmentAnalysis(
+    requestId: string,
+    attachmentId: string,
+    input: {
+      analysisStatus: SentinelAttachmentAnalysisStatus;
+      analysis?: SentinelScreenshotAnalysis;
+      analysisError?: string;
+    },
+    actor = 'system',
+  ): SentinelRequestAttachment | undefined {
+    const existing = this.attachments.get(requestId) ?? [];
+    const index = existing.findIndex((attachment) => attachment.id === attachmentId);
+    if (index === -1) return undefined;
+
+    const updatedAttachment: SentinelRequestAttachment = {
+      ...existing[index]!,
+      analysisStatus: input.analysisStatus,
+      analysisUpdatedAt: nowIso(),
+      analysisError: input.analysisError?.trim() || undefined,
+      analysis: input.analysis,
+    };
+    const next = existing.slice();
+    next[index] = updatedAttachment;
+    this.attachments.set(requestId, next);
+
+    this.appendEvent(requestId, {
+      actor,
+      eventType: 'updated',
+      payload: {
+        attachment: {
+          id: updatedAttachment.id,
+          filename: updatedAttachment.filename,
+          kind: updatedAttachment.kind,
+          contentType: updatedAttachment.contentType,
+          hasAnalysis: Boolean(updatedAttachment.analysis),
+          analysisStatus: updatedAttachment.analysisStatus,
+          analysisError: updatedAttachment.analysisError,
+        },
+      },
+    });
+
+    const request = this.requests.get(requestId);
+    if (request) {
+      const updatedRequest = { ...request, updatedAt: nowIso() };
+      this.requests.set(requestId, updatedRequest);
+      this.appendAudit({
+        requestId,
+        projectId: updatedRequest.projectId,
+        actor,
+        action: 'request.attachment_analysis_updated',
+        details: {
+          attachmentId: updatedAttachment.id,
+          filename: updatedAttachment.filename,
+          analysisStatus: updatedAttachment.analysisStatus,
+          analysisError: updatedAttachment.analysisError,
+          hasAnalysis: Boolean(updatedAttachment.analysis),
+        },
+      });
+      this.emit({
+        type: 'request.attachment_analysis_updated',
+        requestId,
+        projectId: updatedRequest.projectId,
+        at: updatedRequest.updatedAt,
+        actor,
+        payload: { attachment: updatedAttachment, request: updatedRequest },
+      });
+    }
+
+    return updatedAttachment;
   }
 
   private appendEvent(

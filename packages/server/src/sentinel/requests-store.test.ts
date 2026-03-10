@@ -78,6 +78,8 @@ describe('SentinelRequestStore realtime events', () => {
         contentType: 'image/png',
         sizeBytes: 2048,
         storedPath: '/tmp/winston/.winston/sentinel-attachments/example.png',
+        analysisStatus: 'complete',
+        analysisUpdatedAt: '2026-03-10T00:00:00.000Z',
         analysis: {
           summary: 'Terminal prompt is visually clipped.',
           observations: ['Prompt overlaps the bottom border'],
@@ -91,5 +93,54 @@ describe('SentinelRequestStore realtime events', () => {
     expect(store.getAttachment(request.id, attachment.id)?.analysis?.summary).toContain('clipped');
     expect(events).toContain('request.attachment_added');
     expect(store.listAuditEntries(request.id).some((entry) => entry.action === 'request.attachment_added')).toBe(true);
+  });
+
+  it('updates attachment analysis state asynchronously', () => {
+    const store = new SentinelRequestStore('/tmp/winston');
+    const projectId = store.listProjects()[0]!.id;
+    const events: string[] = [];
+    store.subscribe((event) => {
+      events.push(event.type);
+    });
+
+    const request = store.createRequest({
+      projectId,
+      type: 'feedback',
+      title: 'Deferred screenshot analysis',
+      reporter: 'user-1',
+    });
+
+    const attachment = store.addAttachment(
+      request.id,
+      {
+        kind: 'screenshot',
+        filename: 'queued-terminal.png',
+        contentType: 'image/png',
+        sizeBytes: 1024,
+        storedPath: '/tmp/winston/.winston/sentinel-attachments/queued-terminal.png',
+        analysisStatus: 'pending',
+      },
+      'user-1',
+    );
+
+    const updated = store.updateAttachmentAnalysis(
+      request.id,
+      attachment.id,
+      {
+        analysisStatus: 'complete',
+        analysis: {
+          summary: 'The command prompt is clipped.',
+          observations: ['Prompt overlaps border'],
+        },
+      },
+      'system',
+    );
+
+    expect(updated?.analysisStatus).toBe('complete');
+    expect(updated?.analysis?.summary).toContain('clipped');
+    expect(events).toContain('request.attachment_analysis_updated');
+    expect(
+      store.listAuditEntries(request.id).some((entry) => entry.action === 'request.attachment_analysis_updated'),
+    ).toBe(true);
   });
 });

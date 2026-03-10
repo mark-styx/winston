@@ -276,6 +276,8 @@ export interface RequestScreenshotAnalysis {
   unavailableReason?: string;
 }
 
+export type RequestAttachmentAnalysisStatus = 'not_requested' | 'pending' | 'processing' | 'complete' | 'failed';
+
 export interface RequestAttachmentInfo {
   id: string;
   requestId: string;
@@ -284,6 +286,9 @@ export interface RequestAttachmentInfo {
   contentType: string;
   sizeBytes: number;
   createdAt: string;
+  analysisStatus: RequestAttachmentAnalysisStatus;
+  analysisUpdatedAt?: string;
+  analysisError?: string;
   analysis?: RequestScreenshotAnalysis;
   url: string;
 }
@@ -303,7 +308,8 @@ export type RequestRealtimeEventType =
   | 'request.transitioned'
   | 'request.comment_added'
   | 'request.linked'
-  | 'request.attachment_added';
+  | 'request.attachment_added'
+  | 'request.attachment_analysis_updated';
 
 export interface RequestRealtimeEvent {
   type: RequestRealtimeEventType;

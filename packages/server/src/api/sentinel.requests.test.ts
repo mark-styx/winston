@@ -58,6 +58,19 @@ let app: ReturnType<typeof Fastify>;
 let testProjectDir = '';
 let analyzeCalls = 0;
 
+async function waitFor<T>(getValue: () => Promise<T>, predicate: (value: T) => boolean, timeoutMs = 1000): Promise<T> {
+  const startedAt = Date.now();
+  let value = await getValue();
+  while (!predicate(value)) {
+    if (Date.now() - startedAt > timeoutMs) {
+      throw new Error('Timed out waiting for condition');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    value = await getValue();
+  }
+  return value;
+}
+
 beforeAll(async () => {
   testProjectDir = await fs.mkdtemp(path.join(os.tmpdir(), 'winston-sentinel-'));
   testConfig.project.directory = testProjectDir;
@@ -66,6 +79,9 @@ beforeAll(async () => {
   registerSentinelApi(app, testConfig, undefined, {
     analyzeScreenshot: async ({ filename, requestType }) => {
       analyzeCalls += 1;
+      if (filename.includes('broken')) {
+        throw new Error('Vision model unavailable');
+      }
       return {
         summary: `${filename} shows a UI issue.`,
         suggestedTitle: 'Terminal rendering issue',
@@ -446,22 +462,35 @@ describe('Sentinel request tracking API', () => {
     expect(uploadRes.statusCode).toBe(200);
     const attachments = uploadRes.json() as Array<{
       id: string;
+      analysisStatus: string;
       analysis?: { summary: string; extractedText?: string };
       url: string;
     }>;
     expect(attachments).toHaveLength(1);
-    expect(attachments[0]?.analysis?.summary).toContain('terminal.png');
-    expect(attachments[0]?.analysis?.extractedText).toBe('npm run dev');
+    expect(attachments[0]?.analysisStatus).toBe('pending');
+    expect(attachments[0]?.analysis).toBeUndefined();
     expect(attachments[0]?.url).toContain(`/api/sentinel/requests/${request.id}/attachments/`);
 
-    const listRes = await app.inject({
-      method: 'GET',
-      url: `/api/sentinel/requests/${request.id}/attachments`,
-    });
-    expect(listRes.statusCode).toBe(200);
-    const listed = listRes.json() as Array<{ id: string; url: string }>;
+    const listed = await waitFor(
+      async () => {
+        const listRes = await app.inject({
+          method: 'GET',
+          url: `/api/sentinel/requests/${request.id}/attachments`,
+        });
+        expect(listRes.statusCode).toBe(200);
+        return listRes.json() as Array<{
+          id: string;
+          url: string;
+          analysisStatus: string;
+          analysis?: { summary: string; extractedText?: string };
+        }>;
+      },
+      (entries) => entries[0]?.analysisStatus === 'complete',
+    );
     expect(listed).toHaveLength(1);
     expect(listed[0]?.id).toBe(attachments[0]?.id);
+    expect(listed[0]?.analysis?.summary).toContain('terminal.png');
+    expect(listed[0]?.analysis?.extractedText).toBe('npm run dev');
 
     const contentRes = await app.inject({
       method: 'GET',
@@ -533,9 +562,73 @@ describe('Sentinel request tracking API', () => {
       payload: uploadPayload.body,
     });
     expect(uploadRes.statusCode).toBe(200);
-    const attachments = uploadRes.json() as Array<{ analysis?: { summary: string; observations: string[] } }>;
+    const attachments = uploadRes.json() as Array<{
+      analysisStatus: string;
+      analysis?: { summary: string; observations: string[] };
+    }>;
+    expect(attachments[0]?.analysisStatus).toBe('complete');
     expect(attachments[0]?.analysis?.summary).toBe('Prompt is clipped under the terminal border.');
     expect(attachments[0]?.analysis?.observations).toEqual(['Prompt overlaps border']);
     expect(analyzeCalls).toBe(0);
+  });
+
+  it('marks screenshot analysis as failed when background processing errors', async () => {
+    analyzeCalls = 0;
+    const projectsRes = await app.inject({ method: 'GET', url: '/api/sentinel/projects' });
+    const projects = projectsRes.json() as Array<{ id: string }>;
+    const projectId = projects[0]!.id;
+
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/sentinel/requests',
+      headers: { 'x-sentinel-role': 'contributor', 'x-sentinel-actor': 'reporter-1' },
+      payload: { projectId, type: 'bug', title: 'Broken screenshot analyzer' },
+    });
+    expect(createRes.statusCode).toBe(200);
+    const request = createRes.json() as { id: string };
+
+    const uploadPayload = buildMultipartPayload(
+      {
+        parseScreenshots: '1',
+        requestType: 'bug',
+        context: 'The analyzer should fail for this file',
+      },
+      [
+        {
+          fieldName: 'attachment',
+          filename: 'broken-terminal.png',
+          contentType: 'image/png',
+          body: Buffer.from('fake png body'),
+        },
+      ],
+    );
+
+    const uploadRes = await app.inject({
+      method: 'POST',
+      url: `/api/sentinel/requests/${request.id}/attachments`,
+      headers: {
+        'x-sentinel-role': 'contributor',
+        'x-sentinel-actor': 'reporter-1',
+        'content-type': uploadPayload.contentType,
+      },
+      payload: uploadPayload.body,
+    });
+    expect(uploadRes.statusCode).toBe(200);
+
+    const listed = await waitFor(
+      async () => {
+        const listRes = await app.inject({
+          method: 'GET',
+          url: `/api/sentinel/requests/${request.id}/attachments`,
+        });
+        expect(listRes.statusCode).toBe(200);
+        return listRes.json() as Array<{ analysisStatus: string; analysisError?: string; analysis?: unknown }>;
+      },
+      (entries) => entries[0]?.analysisStatus === 'failed',
+    );
+
+    expect(listed[0]?.analysis).toBeUndefined();
+    expect(listed[0]?.analysisError).toBe('Vision model unavailable');
+    expect(analyzeCalls).toBe(1);
   });
 });

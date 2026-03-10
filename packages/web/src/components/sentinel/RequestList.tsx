@@ -1,6 +1,7 @@
 import { useMemo, useState, useEffect, useCallback } from 'react';
 import type {
   RequestAttachmentInfo,
+  RequestAttachmentAnalysisStatus,
   ProjectInfo,
   RequestCommentInfo,
   RequestEventInfo,
@@ -60,6 +61,36 @@ function formatAttachmentSize(sizeBytes: number): string {
   if (sizeBytes >= 1024 * 1024) return `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB`;
   if (sizeBytes >= 1024) return `${Math.round(sizeBytes / 1024)} KB`;
   return `${sizeBytes} B`;
+}
+
+function attachmentAnalysisLabel(status: RequestAttachmentAnalysisStatus): string | null {
+  switch (status) {
+    case 'pending':
+      return 'Queued for analysis';
+    case 'processing':
+      return 'Analyzing screenshot';
+    case 'failed':
+      return 'Analysis failed';
+    case 'complete':
+      return 'Analysis ready';
+    default:
+      return null;
+  }
+}
+
+function attachmentAnalysisColor(status: RequestAttachmentAnalysisStatus): string {
+  switch (status) {
+    case 'pending':
+      return '#92400e';
+    case 'processing':
+      return '#1d4ed8';
+    case 'failed':
+      return '#991b1b';
+    case 'complete':
+      return '#14532d';
+    default:
+      return '#334155';
+  }
 }
 
 const STATUS_FLOW: RequestStatus[] = ['new', 'triaged', 'planned', 'in_progress', 'blocked', 'done', 'rejected'];
@@ -147,6 +178,13 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
   }, [filtered, selectedId]);
 
   const selected = filtered.find((request) => request.id === selectedId) ?? null;
+  const hasPendingAttachmentAnalysis = useMemo(
+    () =>
+      attachments.some(
+        (attachment) => attachment.analysisStatus === 'pending' || attachment.analysisStatus === 'processing',
+      ),
+    [attachments],
+  );
 
   const refreshDetail = useCallback(async () => {
     if (!selectedId) return;
@@ -182,6 +220,14 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
     if (!selected) return;
     void refreshDetail();
   }, [selected?.updatedAt, selected, refreshDetail]);
+
+  useEffect(() => {
+    if (!selectedId || !hasPendingAttachmentAnalysis) return;
+    const timer = window.setTimeout(() => {
+      void refreshDetail();
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [hasPendingAttachmentAnalysis, refreshDetail, selectedId]);
 
   const handleTransition = useCallback(
     async (toStatus: RequestStatus, requestedReopenReason?: string) => {
@@ -721,6 +767,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                 {attachments.map((attachment) => (
                   <div
                     key={attachment.id}
+                    data-testid={`request-attachment-${attachment.analysisStatus}`}
                     style={{
                       border: '1px solid #333',
                       borderRadius: 10,
@@ -761,11 +808,43 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                         </div>
                       )}
                       <div style={{ minWidth: 0, flex: 1 }}>
-                        <div style={{ color: '#f8fafc', fontSize: 13, fontWeight: 600 }}>{attachment.filename}</div>
+                        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                          <div style={{ color: '#f8fafc', fontSize: 13, fontWeight: 600 }}>{attachment.filename}</div>
+                          {attachmentAnalysisLabel(attachment.analysisStatus) && (
+                            <span
+                              style={{
+                                fontSize: 10,
+                                textTransform: 'uppercase',
+                                letterSpacing: 0.6,
+                                color: '#f8fafc',
+                                background: attachmentAnalysisColor(attachment.analysisStatus),
+                                borderRadius: 999,
+                                padding: '3px 7px',
+                              }}
+                            >
+                              {attachmentAnalysisLabel(attachment.analysisStatus)}
+                            </span>
+                          )}
+                        </div>
                         <div style={{ color: '#94a3b8', fontSize: 11, marginTop: 3 }}>
                           {attachment.kind} • {formatAttachmentSize(attachment.sizeBytes)} •{' '}
                           {new Date(attachment.createdAt).toLocaleString()}
                         </div>
+                        {attachment.analysisStatus === 'pending' && (
+                          <div style={{ color: '#fbbf24', fontSize: 12, marginTop: 8 }}>
+                            Screenshot analysis will run in the background after upload.
+                          </div>
+                        )}
+                        {attachment.analysisStatus === 'processing' && (
+                          <div style={{ color: '#93c5fd', fontSize: 12, marginTop: 8 }}>
+                            Winston is parsing the screenshot now. This pane refreshes automatically.
+                          </div>
+                        )}
+                        {attachment.analysisStatus === 'failed' && (
+                          <div style={{ color: '#fca5a5', fontSize: 12, marginTop: 8 }}>
+                            {attachment.analysisError || 'Screenshot analysis failed.'}
+                          </div>
+                        )}
                         {attachment.analysis?.summary && (
                           <div style={{ color: '#dbeafe', fontSize: 12, marginTop: 8 }}>
                             {attachment.analysis.summary}

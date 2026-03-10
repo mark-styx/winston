@@ -90,6 +90,8 @@ beforeEach(() => {
                 contentType: 'image/png',
                 sizeBytes: 2048,
                 createdAt: new Date().toISOString(),
+                analysisStatus: 'complete',
+                analysisUpdatedAt: new Date().toISOString(),
                 url: '/api/sentinel/requests/r1/attachments/a1/content',
                 analysis: {
                   summary: 'Prompt is clipped at the bottom edge.',
@@ -154,6 +156,43 @@ describe('RequestList', () => {
     await waitFor(() => expect(screen.getByText('Prompt is clipped at the bottom edge.')).toBeInTheDocument());
     expect(screen.getByText('Prompt overlaps border')).toBeInTheDocument();
     expect(screen.getByText('terminal.png')).toBeInTheDocument();
+    expect(screen.getByText('Analysis ready')).toBeInTheDocument();
+  });
+
+  it('shows pending screenshot analysis state in request detail', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((url: string) => {
+        if (url.includes('/events') || url.includes('/comments') || url.includes('/links')) {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
+        }
+        if (url.includes('/attachments')) {
+          return Promise.resolve({
+            ok: true,
+            json: () =>
+              Promise.resolve([
+                {
+                  id: 'a-pending',
+                  requestId: 'r1',
+                  kind: 'screenshot',
+                  filename: 'queued-terminal.png',
+                  contentType: 'image/png',
+                  sizeBytes: 1024,
+                  createdAt: new Date().toISOString(),
+                  analysisStatus: 'pending',
+                  url: '/api/sentinel/requests/r1/attachments/a-pending/content',
+                },
+              ]),
+          });
+        }
+        return Promise.resolve({ ok: false, json: () => Promise.resolve({ error: 'not found' }) });
+      }),
+    );
+
+    render(<RequestList projects={projects} requests={requests} />);
+
+    await waitFor(() => expect(screen.getByText('Queued for analysis')).toBeInTheDocument());
+    expect(screen.getByText('Screenshot analysis will run in the background after upload.')).toBeInTheDocument();
   });
 
   it('applies saved views for needs triage and recently shipped', async () => {

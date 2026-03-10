@@ -14,6 +14,7 @@ import {
   type SentinelScreenshotAnalysis,
 } from '../sentinel/requests-store.js';
 import { analyzeScreenshotBuffer, type ScreenshotAnalysisInput } from '../sentinel/screenshot-analysis.js';
+import { ScreenshotAnalysisQueue } from '../sentinel/screenshot-analysis-queue.js';
 
 type SentinelRole = 'viewer' | 'contributor' | 'triager' | 'admin';
 
@@ -114,6 +115,9 @@ export function registerSentinelApi(
         observations: [],
         unavailableReason: errorMessage(err, 'Screenshot analysis unavailable'),
       })));
+  const screenshotAnalysisQueue = new ScreenshotAnalysisQueue(requestStore, {
+    analyzeScreenshot: screenshotAnalyzer,
+  });
 
   app.get('/api/sentinel/projects', async () => {
     return requestStore.listProjects();
@@ -445,17 +449,7 @@ export function registerSentinelApi(
 
       const shouldAnalyze = parseScreenshots && contentType.startsWith('image/');
       const providedMeta = attachmentMeta.get(fileIndex);
-      const analysis =
-        providedMeta?.analysis ??
-        (shouldAnalyze
-          ? await screenshotAnalyzer({
-              buffer,
-              contentType,
-              filename,
-              requestType,
-              context,
-            })
-          : undefined);
+      const analysis = providedMeta?.analysis;
       fileIndex += 1;
 
       const attachment = requestStore.addAttachment(
@@ -466,10 +460,27 @@ export function registerSentinelApi(
           contentType,
           sizeBytes: buffer.length,
           storedPath: targetPath,
+          analysisStatus: analysis ? 'complete' : shouldAnalyze ? 'pending' : 'not_requested',
+          analysisUpdatedAt: analysis ? new Date().toISOString() : undefined,
           analysis,
         },
         ctx.actor,
       );
+
+      if (shouldAnalyze && !analysis) {
+        screenshotAnalysisQueue.enqueue({
+          requestId: req.params.id,
+          attachmentId: attachment.id,
+          actor: ctx.actor,
+          input: {
+            buffer,
+            contentType,
+            filename,
+            requestType,
+            context,
+          },
+        });
+      }
       saved.push({
         ...attachment,
         url: `/api/sentinel/requests/${req.params.id}/attachments/${attachment.id}/content`,
