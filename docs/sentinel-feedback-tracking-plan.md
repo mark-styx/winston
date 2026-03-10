@@ -28,7 +28,7 @@ Current gaps:
 
 - Intake still needs to feel safe and obvious for non-technical users.
 - Screenshot evidence was not first-class in the request model.
-- Vision parsing depends on the configured LLM supporting image input.
+- Screenshot parsing still degrades on non-macOS hosts without a local OCR path.
 - Board view, watchers, and deeper lifecycle metadata are still missing.
 
 ## Product Scope (v1)
@@ -67,6 +67,7 @@ Delivered in Winston:
 - Intake-first modal copy aimed at non-technical users
 - Screenshot/file upload with preview before submission
 - Best-effort screenshot analysis endpoint that can suggest title/type/impact area and extract visible text
+- OCR fallback on macOS when the configured LLM cannot accept image input, with text-only summarization when possible
 - Request attachment persistence so uploaded evidence survives after submission
 
 ### P2. Request Lifecycle + Ownership
