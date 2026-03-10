@@ -1,3 +1,5 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import type { WinstonConfig } from '../config.js';
 import { SentinelClient } from '../sentinel/client.js';
@@ -8,7 +10,10 @@ import {
   SENTINEL_REQUEST_STATUSES,
   SENTINEL_REQUEST_TYPES,
   SentinelRequestStore,
+  type SentinelRequestType,
+  type SentinelScreenshotAnalysis,
 } from '../sentinel/requests-store.js';
+import { analyzeScreenshotBuffer, type ScreenshotAnalysisInput } from '../sentinel/screenshot-analysis.js';
 
 type SentinelRole = 'viewer' | 'contributor' | 'triager' | 'admin';
 
@@ -58,15 +63,38 @@ const VALID_TRANSITIONS: Record<string, string[]> = {
   rejected: ['triaged'],
 };
 
+const SENTINEL_ATTACHMENT_DIR = '.winston/sentinel-attachments';
+
+export interface SentinelApiOptions {
+  analyzeScreenshot?: (input: ScreenshotAnalysisInput) => Promise<SentinelScreenshotAnalysis>;
+}
+
+function sanitizeFilename(filename: string): string {
+  return path.basename(filename).replace(/[^\w.-]+/g, '_') || 'attachment.bin';
+}
+
+function attachmentDir(config: WinstonConfig, requestId: string): string {
+  return path.join(config.project.directory, SENTINEL_ATTACHMENT_DIR, requestId);
+}
+
 export function registerSentinelApi(
   app: FastifyInstance,
   config: WinstonConfig,
   providedRequestStore?: SentinelRequestStore,
+  options: SentinelApiOptions = {},
 ) {
   if (!config.sentinel.enabled) return;
 
   const client = new SentinelClient(config.sentinel.chesterGatewayUrl);
   const requestStore = providedRequestStore ?? new SentinelRequestStore(config.project.directory);
+  const screenshotAnalyzer =
+    options.analyzeScreenshot ??
+    ((input: ScreenshotAnalysisInput) =>
+      analyzeScreenshotBuffer(config, input).catch((err) => ({
+        summary: 'Screenshot analysis unavailable.',
+        observations: [],
+        unavailableReason: errorMessage(err, 'Screenshot analysis unavailable'),
+      })));
 
   app.get('/api/sentinel/projects', async () => {
     return requestStore.listProjects();
@@ -162,6 +190,55 @@ export function registerSentinelApi(
       reporter: reporter || ctx.actor,
       assignee,
     });
+  });
+
+  app.post('/api/sentinel/requests/analyze-screenshot', async (req, reply) => {
+    const ctx = getActorContext(req.headers);
+    if (!hasRole(ctx, 'contributor', 'triager', 'admin')) {
+      return reply.status(403).send({ error: 'insufficient role for screenshot analysis' });
+    }
+
+    const parts = req.parts();
+    let fileBuffer: Buffer | null = null;
+    let filename = 'screenshot.png';
+    let contentType = 'image/png';
+    let context = '';
+    let requestType: SentinelRequestType | undefined;
+
+    for await (const part of parts) {
+      if (part.type === 'field') {
+        if (part.fieldname === 'context') context = String(part.value);
+        if (part.fieldname === 'requestType' && isOneOf(SENTINEL_REQUEST_TYPES, part.value)) {
+          requestType = part.value;
+        }
+        continue;
+      }
+      if (part.type === 'file') {
+        filename = sanitizeFilename(part.filename || filename);
+        contentType = part.mimetype || contentType;
+        const chunks: Buffer[] = [];
+        for await (const chunk of part.file) {
+          chunks.push(chunk);
+        }
+        fileBuffer = Buffer.concat(chunks);
+      }
+    }
+
+    if (!fileBuffer || fileBuffer.length === 0) {
+      return reply.status(400).send({ error: 'screenshot file is required' });
+    }
+    if (!contentType.startsWith('image/')) {
+      return reply.status(400).send({ error: 'screenshot must be an image' });
+    }
+
+    const analysis = await screenshotAnalyzer({
+      buffer: fileBuffer,
+      contentType,
+      filename,
+      requestType,
+      context,
+    });
+    return { analysis };
   });
 
   app.get<{ Params: { id: string } }>('/api/sentinel/requests/:id', async (req, reply) => {
@@ -280,6 +357,100 @@ export function registerSentinelApi(
     const request = requestStore.getRequest(req.params.id);
     if (!request) return reply.status(404).send({ error: 'request not found' });
     return requestStore.listLinks(req.params.id);
+  });
+
+  app.get<{ Params: { id: string } }>('/api/sentinel/requests/:id/attachments', async (req, reply) => {
+    const request = requestStore.getRequest(req.params.id);
+    if (!request) return reply.status(404).send({ error: 'request not found' });
+    return requestStore.listAttachments(req.params.id).map((attachment) => ({
+      ...attachment,
+      url: `/api/sentinel/requests/${req.params.id}/attachments/${attachment.id}/content`,
+    }));
+  });
+
+  app.get<{ Params: { id: string; attachmentId: string } }>(
+    '/api/sentinel/requests/:id/attachments/:attachmentId/content',
+    async (req, reply) => {
+      const request = requestStore.getRequest(req.params.id);
+      if (!request) return reply.status(404).send({ error: 'request not found' });
+      const attachment = requestStore.getAttachment(req.params.id, req.params.attachmentId);
+      if (!attachment) return reply.status(404).send({ error: 'attachment not found' });
+      const file = await fs.readFile(attachment.storedPath);
+      reply.header('Content-Type', attachment.contentType);
+      reply.header('Cache-Control', 'private, max-age=3600');
+      return reply.send(file);
+    },
+  );
+
+  app.post<{ Params: { id: string } }>('/api/sentinel/requests/:id/attachments', async (req, reply) => {
+    const ctx = getActorContext(req.headers);
+    if (!hasRole(ctx, 'contributor', 'triager', 'admin')) {
+      return reply.status(403).send({ error: 'insufficient role for attachments' });
+    }
+    const request = requestStore.getRequest(req.params.id);
+    if (!request) return reply.status(404).send({ error: 'request not found' });
+
+    const parts = req.parts();
+    const saved: Array<ReturnType<typeof requestStore.listAttachments>[number] & { url: string }> = [];
+    let parseScreenshots = false;
+    let context = '';
+    let requestType: SentinelRequestType | undefined;
+
+    for await (const part of parts) {
+      if (part.type === 'field') {
+        if (part.fieldname === 'parseScreenshots') parseScreenshots = String(part.value) === '1';
+        if (part.fieldname === 'context') context = String(part.value);
+        if (part.fieldname === 'requestType' && isOneOf(SENTINEL_REQUEST_TYPES, part.value)) {
+          requestType = part.value;
+        }
+        continue;
+      }
+      if (part.type !== 'file' || !part.filename) continue;
+      const filename = sanitizeFilename(part.filename);
+      const contentType = part.mimetype || 'application/octet-stream';
+      const chunks: Buffer[] = [];
+      for await (const chunk of part.file) {
+        chunks.push(chunk);
+      }
+      const buffer = Buffer.concat(chunks);
+      const targetDir = attachmentDir(config, req.params.id);
+      await fs.mkdir(targetDir, { recursive: true });
+      const targetPath = path.join(targetDir, `${Date.now()}-${filename}`);
+      await fs.writeFile(targetPath, buffer);
+
+      const shouldAnalyze = parseScreenshots && contentType.startsWith('image/');
+      const analysis = shouldAnalyze
+        ? await screenshotAnalyzer({
+            buffer,
+            contentType,
+            filename,
+            requestType,
+            context,
+          })
+        : undefined;
+
+      const attachment = requestStore.addAttachment(
+        req.params.id,
+        {
+          kind: contentType.startsWith('image/') ? 'screenshot' : 'attachment',
+          filename,
+          contentType,
+          sizeBytes: buffer.length,
+          storedPath: targetPath,
+          analysis,
+        },
+        ctx.actor,
+      );
+      saved.push({
+        ...attachment,
+        url: `/api/sentinel/requests/${req.params.id}/attachments/${attachment.id}/content`,
+      });
+    }
+
+    if (saved.length === 0) {
+      return reply.status(400).send({ error: 'at least one attachment is required' });
+    }
+    return saved;
   });
 
   app.post<{

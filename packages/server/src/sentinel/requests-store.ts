@@ -57,6 +57,29 @@ export interface SentinelRequestLink {
   createdAt: string;
 }
 
+export interface SentinelScreenshotAnalysis {
+  summary: string;
+  suggestedTitle?: string;
+  suggestedType?: SentinelRequestType;
+  suggestedImpactArea?: SentinelImpactArea;
+  extractedText?: string;
+  observations: string[];
+  rawResponse?: string;
+  unavailableReason?: string;
+}
+
+export interface SentinelRequestAttachment {
+  id: string;
+  requestId: string;
+  kind: 'screenshot' | 'attachment';
+  filename: string;
+  contentType: string;
+  sizeBytes: number;
+  createdAt: string;
+  storedPath: string;
+  analysis?: SentinelScreenshotAnalysis;
+}
+
 export interface SentinelRequestAuditEntry {
   id: string;
   requestId: string;
@@ -72,7 +95,8 @@ export type SentinelRequestRealtimeEventType =
   | 'request.updated'
   | 'request.transitioned'
   | 'request.comment_added'
-  | 'request.linked';
+  | 'request.linked'
+  | 'request.attachment_added';
 
 export interface SentinelRequestRealtimeEvent {
   type: SentinelRequestRealtimeEventType;
@@ -137,6 +161,7 @@ export class SentinelRequestStore {
   private readonly events = new Map<string, SentinelRequestEvent[]>();
   private readonly comments = new Map<string, SentinelRequestComment[]>();
   private readonly links = new Map<string, SentinelRequestLink[]>();
+  private readonly attachments = new Map<string, SentinelRequestAttachment[]>();
   private readonly auditEntries: SentinelRequestAuditEntry[] = [];
   private readonly listeners = new Set<SentinelRequestRealtimeListener>();
 
@@ -389,6 +414,69 @@ export class SentinelRequestStore {
         at: updated.updatedAt,
         actor: 'system',
         payload: { link: created, request: updated },
+      });
+    }
+    return created;
+  }
+
+  listAttachments(requestId: string): SentinelRequestAttachment[] {
+    return (this.attachments.get(requestId) ?? []).slice().sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+
+  getAttachment(requestId: string, attachmentId: string): SentinelRequestAttachment | undefined {
+    return this.listAttachments(requestId).find((attachment) => attachment.id === attachmentId);
+  }
+
+  addAttachment(
+    requestId: string,
+    input: Omit<SentinelRequestAttachment, 'id' | 'requestId' | 'createdAt'>,
+    actor = 'local-user',
+  ): SentinelRequestAttachment {
+    const created: SentinelRequestAttachment = {
+      id: randomUUID(),
+      requestId,
+      createdAt: nowIso(),
+      ...input,
+    };
+    const existing = this.attachments.get(requestId) ?? [];
+    this.attachments.set(requestId, [...existing, created]);
+    this.appendEvent(requestId, {
+      actor,
+      eventType: 'updated',
+      payload: {
+        attachment: {
+          id: created.id,
+          filename: created.filename,
+          kind: created.kind,
+          contentType: created.contentType,
+          hasAnalysis: Boolean(created.analysis),
+        },
+      },
+    });
+    const request = this.requests.get(requestId);
+    if (request) {
+      const updated = { ...request, updatedAt: nowIso() };
+      this.requests.set(requestId, updated);
+      this.appendAudit({
+        requestId,
+        projectId: updated.projectId,
+        actor,
+        action: 'request.attachment_added',
+        details: {
+          attachmentId: created.id,
+          filename: created.filename,
+          kind: created.kind,
+          contentType: created.contentType,
+          hasAnalysis: Boolean(created.analysis),
+        },
+      });
+      this.emit({
+        type: 'request.attachment_added',
+        requestId,
+        projectId: updated.projectId,
+        at: updated.updatedAt,
+        actor,
+        payload: { attachment: created, request: updated },
       });
     }
     return created;

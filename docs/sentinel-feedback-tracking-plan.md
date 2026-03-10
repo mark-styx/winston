@@ -1,8 +1,8 @@
 # Sentinel Project Feedback + Feature Tracking Plan
 
-Date: 2026-03-08
+Date: 2026-03-09
 Owner: Codex
-Status: Planned
+Status: In Progress
 
 ## Goal
 
@@ -26,12 +26,10 @@ What already exists:
 
 Current gaps:
 
-- No explicit project picker in intake flow
-- No unified request object for both `feedback` and `feature`
-- No status pipeline visible to users (triage/in progress/done)
-- No assignee, priority SLA, or due date ownership model
-- No user-facing timeline/comments/history
-- No list/board view to track requests per project
+- Intake still needs to feel safe and obvious for non-technical users.
+- Screenshot evidence was not first-class in the request model.
+- Vision parsing depends on the configured LLM supporting image input.
+- Board view, watchers, and deeper lifecycle metadata are still missing.
 
 ## Product Scope (v1)
 
@@ -61,6 +59,15 @@ Acceptance criteria:
 - New request cannot be submitted without project selection.
 - Form supports keyboard-only completion.
 - AI refinement still works and pre-fills structured fields.
+
+Delivered in Winston:
+
+- Searchable project picker with inline project creation
+- Plain-language request type cards for `feedback`, `bug`, and `feature`
+- Intake-first modal copy aimed at non-technical users
+- Screenshot/file upload with preview before submission
+- Best-effort screenshot analysis endpoint that can suggest title/type/impact area and extract visible text
+- Request attachment persistence so uploaded evidence survives after submission
 
 ### P2. Request Lifecycle + Ownership
 
@@ -115,6 +122,11 @@ Acceptance criteria:
 - Users can find a request in <= 3 interactions.
 - Request detail loads with timeline in < 1 second on normal local dataset.
 - Filters are URL-addressable so views can be shared.
+
+Delivered in Winston:
+
+- Request detail now shows screenshot/file evidence separately from linked artifacts
+- Screenshot analysis summaries and extracted text render inline in the detail view
 
 ### P4. Sentinel Integration Hooks
 
@@ -291,12 +303,22 @@ Soak:
 - [x] Add server endpoints for projects/requests/events
 - [x] Extend sentinel websocket payloads for request events
 - [x] Build `New Request` modal with required project picker
+- [x] Redesign intake for non-technical users with guided request type selection
+- [x] Add request attachments for screenshots/files
+- [x] Add best-effort screenshot parsing and evidence rendering in request detail
 - [x] Add `Requests` tab with list view + core filters
 - [x] Implement state transition UI + timeline + comments
 - [x] Integrate request links with sessions/proposals/campaigns
 - [x] Add notifications and reopen workflow
 - [x] Implement role-based permissions and audit exports
 - [x] Add full test matrix (unit/component/e2e/soak)
+
+## Current Follow-Ups
+
+- Make screenshot analysis asynchronous and cached per attachment so intake analysis is not repeated on upload.
+- Add drag/drop paste from clipboard screenshots directly into the intake form.
+- Add board view and reporter-friendly saved views (`Needs triage`, `Waiting on reply`, `Recently shipped`).
+- Add richer multimodal prompting or OCR fallback for models that do not support vision natively.
 
 ## Non-Goals (v1)
 

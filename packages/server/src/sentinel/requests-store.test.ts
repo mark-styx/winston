@@ -54,4 +54,42 @@ describe('SentinelRequestStore realtime events', () => {
     expect(csv).toContain('request.created');
     expect(csv).toContain('request.comment_added');
   });
+
+  it('stores attachments and emits attachment events', () => {
+    const store = new SentinelRequestStore('/tmp/winston');
+    const projectId = store.listProjects()[0]!.id;
+    const events: string[] = [];
+    store.subscribe((event) => {
+      events.push(event.type);
+    });
+
+    const request = store.createRequest({
+      projectId,
+      type: 'feedback',
+      title: 'Screenshot evidence',
+      reporter: 'user-1',
+    });
+
+    const attachment = store.addAttachment(
+      request.id,
+      {
+        kind: 'screenshot',
+        filename: 'terminal-glitch.png',
+        contentType: 'image/png',
+        sizeBytes: 2048,
+        storedPath: '/tmp/winston/.winston/sentinel-attachments/example.png',
+        analysis: {
+          summary: 'Terminal prompt is visually clipped.',
+          observations: ['Prompt overlaps the bottom border'],
+          extractedText: 'npm run dev',
+        },
+      },
+      'user-1',
+    );
+
+    expect(store.listAttachments(request.id)).toHaveLength(1);
+    expect(store.getAttachment(request.id, attachment.id)?.analysis?.summary).toContain('clipped');
+    expect(events).toContain('request.attachment_added');
+    expect(store.listAuditEntries(request.id).some((entry) => entry.action === 'request.attachment_added')).toBe(true);
+  });
 });

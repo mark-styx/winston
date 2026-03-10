@@ -1,5 +1,9 @@
+import os from 'node:os';
+import path from 'node:path';
+import fs from 'node:fs/promises';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import Fastify from 'fastify';
+import fastifyMultipart from '@fastify/multipart';
 import { registerSentinelApi } from './sentinel.js';
 import type { WinstonConfig } from '../config.js';
 
@@ -22,16 +26,60 @@ const testConfig: WinstonConfig = {
   quickCommands: [],
 };
 
+function buildMultipartPayload(
+  fields: Record<string, string>,
+  files: Array<{ fieldName: string; filename: string; contentType: string; body: Buffer }>,
+): { body: Buffer; contentType: string } {
+  const boundary = `----winston-test-${Date.now()}`;
+  const chunks: Buffer[] = [];
+
+  for (const [name, value] of Object.entries(fields)) {
+    chunks.push(
+      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name=\"${name}\"\r\n\r\n${value}\r\n`, 'utf8'),
+    );
+  }
+
+  for (const file of files) {
+    chunks.push(
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name=\"${file.fieldName}\"; filename=\"${file.filename}\"\r\nContent-Type: ${file.contentType}\r\n\r\n`,
+        'utf8',
+      ),
+    );
+    chunks.push(file.body);
+    chunks.push(Buffer.from('\r\n', 'utf8'));
+  }
+
+  chunks.push(Buffer.from(`--${boundary}--\r\n`, 'utf8'));
+  return { body: Buffer.concat(chunks), contentType: `multipart/form-data; boundary=${boundary}` };
+}
+
 let app: ReturnType<typeof Fastify>;
+let testProjectDir = '';
 
 beforeAll(async () => {
+  testProjectDir = await fs.mkdtemp(path.join(os.tmpdir(), 'winston-sentinel-'));
+  testConfig.project.directory = testProjectDir;
   app = Fastify({ logger: false });
-  registerSentinelApi(app, testConfig);
+  await app.register(fastifyMultipart, { limits: { fileSize: 5 * 1024 * 1024 } });
+  registerSentinelApi(app, testConfig, undefined, {
+    analyzeScreenshot: async ({ filename, requestType }) => ({
+      summary: `${filename} shows a UI issue.`,
+      suggestedTitle: 'Terminal rendering issue',
+      suggestedType: requestType ?? 'feedback',
+      suggestedImpactArea: 'terminal',
+      extractedText: 'npm run dev',
+      observations: ['Prompt overlaps with border', 'Cursor appears clipped'],
+    }),
+  });
   await app.ready();
 });
 
 afterAll(async () => {
   await app.close();
+  if (testProjectDir) {
+    await fs.rm(testProjectDir, { recursive: true, force: true });
+  }
 });
 
 describe('Sentinel request tracking API', () => {
@@ -41,7 +89,7 @@ describe('Sentinel request tracking API', () => {
     const projects = res.json() as Array<{ id: string; path: string }>;
     expect(projects.length).toBeGreaterThan(0);
     expect(projects[0]).toBeDefined();
-    expect(projects[0]!.path).toBe('/tmp/winston-project');
+    expect(projects[0]!.path).toBe(testProjectDir);
   });
 
   it('creates a project and request, then updates and lists events/comments', async () => {
@@ -334,5 +382,94 @@ describe('Sentinel request tracking API', () => {
     expect(csvRes.headers['content-type']).toContain('text/csv');
     expect(csvRes.body).toContain('request.created');
     expect(csvRes.body).toContain('request.comment_added');
+  });
+
+  it('analyzes screenshots and stores request attachments', async () => {
+    const projectsRes = await app.inject({ method: 'GET', url: '/api/sentinel/projects' });
+    const projects = projectsRes.json() as Array<{ id: string }>;
+    const projectId = projects[0]!.id;
+
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/sentinel/requests',
+      headers: { 'x-sentinel-role': 'contributor', 'x-sentinel-actor': 'reporter-1' },
+      payload: { projectId, type: 'feedback', title: 'Need screenshot support' },
+    });
+    expect(createRes.statusCode).toBe(200);
+    const request = createRes.json() as { id: string };
+
+    const screenshotBody = Buffer.from('fake png body');
+
+    const analysisPayload = buildMultipartPayload(
+      {
+        requestType: 'feedback',
+        context: 'The terminal output is cut off',
+      },
+      [{ fieldName: 'file', filename: 'terminal.png', contentType: 'image/png', body: screenshotBody }],
+    );
+
+    const analysisRes = await app.inject({
+      method: 'POST',
+      url: '/api/sentinel/requests/analyze-screenshot',
+      headers: { 'x-sentinel-role': 'contributor', 'content-type': analysisPayload.contentType },
+      payload: analysisPayload.body,
+    });
+    expect(analysisRes.statusCode).toBe(200);
+    const analysisResult = analysisRes.json() as { analysis: { suggestedImpactArea: string; observations: string[] } };
+    expect(analysisResult.analysis.suggestedImpactArea).toBe('terminal');
+    expect(analysisResult.analysis.observations).toHaveLength(2);
+
+    const uploadPayload = buildMultipartPayload(
+      {
+        parseScreenshots: '1',
+        requestType: 'feedback',
+        context: 'The terminal output is cut off',
+      },
+      [{ fieldName: 'attachment', filename: 'terminal.png', contentType: 'image/png', body: screenshotBody }],
+    );
+
+    const uploadRes = await app.inject({
+      method: 'POST',
+      url: `/api/sentinel/requests/${request.id}/attachments`,
+      headers: {
+        'x-sentinel-role': 'contributor',
+        'x-sentinel-actor': 'reporter-1',
+        'content-type': uploadPayload.contentType,
+      },
+      payload: uploadPayload.body,
+    });
+    expect(uploadRes.statusCode).toBe(200);
+    const attachments = uploadRes.json() as Array<{
+      id: string;
+      analysis?: { summary: string; extractedText?: string };
+      url: string;
+    }>;
+    expect(attachments).toHaveLength(1);
+    expect(attachments[0]?.analysis?.summary).toContain('terminal.png');
+    expect(attachments[0]?.analysis?.extractedText).toBe('npm run dev');
+    expect(attachments[0]?.url).toContain(`/api/sentinel/requests/${request.id}/attachments/`);
+
+    const listRes = await app.inject({
+      method: 'GET',
+      url: `/api/sentinel/requests/${request.id}/attachments`,
+    });
+    expect(listRes.statusCode).toBe(200);
+    const listed = listRes.json() as Array<{ id: string; url: string }>;
+    expect(listed).toHaveLength(1);
+    expect(listed[0]?.id).toBe(attachments[0]?.id);
+
+    const contentRes = await app.inject({
+      method: 'GET',
+      url: attachments[0]!.url,
+    });
+    expect(contentRes.statusCode).toBe(200);
+    expect(contentRes.headers['content-type']).toContain('image/png');
+
+    const eventsRes = await app.inject({
+      method: 'GET',
+      url: `/api/sentinel/requests/${request.id}/events`,
+    });
+    const events = eventsRes.json() as Array<{ payload?: { attachment?: { filename?: string } } }>;
+    expect(events.some((event) => event.payload?.attachment?.filename === 'terminal.png')).toBe(true);
   });
 });

@@ -265,6 +265,29 @@ export interface RequestInfo {
   updatedAt: string;
 }
 
+export interface RequestScreenshotAnalysis {
+  summary: string;
+  suggestedTitle?: string;
+  suggestedType?: RequestType;
+  suggestedImpactArea?: RequestImpactArea;
+  extractedText?: string;
+  observations: string[];
+  rawResponse?: string;
+  unavailableReason?: string;
+}
+
+export interface RequestAttachmentInfo {
+  id: string;
+  requestId: string;
+  kind: 'screenshot' | 'attachment';
+  filename: string;
+  contentType: string;
+  sizeBytes: number;
+  createdAt: string;
+  analysis?: RequestScreenshotAnalysis;
+  url: string;
+}
+
 export interface RequestEventInfo {
   id: string;
   requestId: string;
@@ -279,7 +302,8 @@ export type RequestRealtimeEventType =
   | 'request.updated'
   | 'request.transitioned'
   | 'request.comment_added'
-  | 'request.linked';
+  | 'request.linked'
+  | 'request.attachment_added';
 
 export interface RequestRealtimeEvent {
   type: RequestRealtimeEventType;

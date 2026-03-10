@@ -64,6 +64,29 @@ beforeEach(() => {
       if (url.includes('/links')) {
         return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
       }
+      if (url.includes('/attachments')) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve([
+              {
+                id: 'a1',
+                requestId: 'r1',
+                kind: 'screenshot',
+                filename: 'terminal.png',
+                contentType: 'image/png',
+                sizeBytes: 2048,
+                createdAt: new Date().toISOString(),
+                url: '/api/sentinel/requests/r1/attachments/a1/content',
+                analysis: {
+                  summary: 'Prompt is clipped at the bottom edge.',
+                  observations: ['Prompt overlaps border'],
+                  extractedText: 'npm run dev',
+                },
+              },
+            ]),
+        });
+      }
       return Promise.resolve({ ok: false, json: () => Promise.resolve({ error: 'not found' }) });
     }),
   );
@@ -107,5 +130,13 @@ describe('RequestList', () => {
     await waitFor(() => expect(screen.getAllByText('Improve terminal split UX').length).toBeGreaterThan(0));
     expect(screen.getByPlaceholderText('Reason for reopening')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Reopen' })).toBeDisabled();
+  });
+
+  it('renders screenshot evidence in request detail', async () => {
+    render(<RequestList projects={projects} requests={requests} />);
+
+    await waitFor(() => expect(screen.getByText('Prompt is clipped at the bottom edge.')).toBeInTheDocument());
+    expect(screen.getByText('Prompt overlaps border')).toBeInTheDocument();
+    expect(screen.getByText('terminal.png')).toBeInTheDocument();
   });
 });

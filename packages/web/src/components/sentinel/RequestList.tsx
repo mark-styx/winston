@@ -1,5 +1,6 @@
 import { useMemo, useState, useEffect, useCallback } from 'react';
 import type {
+  RequestAttachmentInfo,
   ProjectInfo,
   RequestCommentInfo,
   RequestEventInfo,
@@ -49,6 +50,12 @@ function priorityColor(priority: RequestPriority): string {
   }
 }
 
+function formatAttachmentSize(sizeBytes: number): string {
+  if (sizeBytes >= 1024 * 1024) return `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (sizeBytes >= 1024) return `${Math.round(sizeBytes / 1024)} KB`;
+  return `${sizeBytes} B`;
+}
+
 const STATUS_FLOW: RequestStatus[] = ['new', 'triaged', 'planned', 'in_progress', 'blocked', 'done', 'rejected'];
 const VALID_TRANSITIONS: Record<RequestStatus, RequestStatus[]> = {
   new: ['triaged', 'planned', 'rejected'],
@@ -72,6 +79,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
   const [timeline, setTimeline] = useState<RequestEventInfo[]>([]);
   const [comments, setComments] = useState<RequestCommentInfo[]>([]);
   const [links, setLinks] = useState<RequestLinkInfo[]>([]);
+  const [attachments, setAttachments] = useState<RequestAttachmentInfo[]>([]);
   const [commentBody, setCommentBody] = useState('');
   const [reopenReason, setReopenReason] = useState('');
   const [linkType, setLinkType] = useState<RequestLinkType>('session');
@@ -113,20 +121,25 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
     if (!selectedId) return;
     setError(null);
     try {
-      const [eventsRes, commentsRes, linksRes] = await Promise.all([
+      const [eventsRes, commentsRes, linksRes, attachmentsRes] = await Promise.all([
         fetch(`/api/sentinel/requests/${selectedId}/events`),
         fetch(`/api/sentinel/requests/${selectedId}/comments`),
         fetch(`/api/sentinel/requests/${selectedId}/links`),
+        fetch(`/api/sentinel/requests/${selectedId}/attachments`),
       ]);
-      if (!eventsRes.ok || !commentsRes.ok || !linksRes.ok) throw new Error('Failed to load request detail');
+      if (!eventsRes.ok || !commentsRes.ok || !linksRes.ok || !attachmentsRes.ok) {
+        throw new Error('Failed to load request detail');
+      }
       setTimeline((await eventsRes.json()) as RequestEventInfo[]);
       setComments((await commentsRes.json()) as RequestCommentInfo[]);
       setLinks((await linksRes.json()) as RequestLinkInfo[]);
+      setAttachments((await attachmentsRes.json()) as RequestAttachmentInfo[]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load request detail');
       setTimeline([]);
       setComments([]);
       setLinks([]);
+      setAttachments([]);
     }
   }, [selectedId]);
 
@@ -476,6 +489,95 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                     <pre style={{ margin: '4px 0 0', color: '#d1d5db', whiteSpace: 'pre-wrap', fontSize: 11 }}>
                       {JSON.stringify(event.payload, null, 2)}
                     </pre>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <h4 style={{ margin: '0 0 6px', fontSize: 12, color: '#9ca3af', textTransform: 'uppercase' }}>
+                Evidence
+              </h4>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {attachments.length === 0 && (
+                  <div style={{ color: '#777', fontSize: 12 }}>No screenshots or files yet.</div>
+                )}
+                {attachments.map((attachment) => (
+                  <div
+                    key={attachment.id}
+                    style={{
+                      border: '1px solid #333',
+                      borderRadius: 10,
+                      padding: 10,
+                      background: 'rgba(15, 23, 42, 0.34)',
+                      display: 'grid',
+                      gap: 8,
+                    }}
+                  >
+                    <div style={{ display: 'flex', gap: 10 }}>
+                      {attachment.kind === 'screenshot' ? (
+                        <img
+                          src={attachment.url}
+                          alt={attachment.filename}
+                          style={{
+                            width: 92,
+                            height: 72,
+                            objectFit: 'cover',
+                            borderRadius: 8,
+                            border: '1px solid #334155',
+                            background: '#020617',
+                          }}
+                        />
+                      ) : (
+                        <div
+                          style={{
+                            width: 92,
+                            height: 72,
+                            borderRadius: 8,
+                            border: '1px solid #334155',
+                            display: 'grid',
+                            placeItems: 'center',
+                            color: '#94a3b8',
+                            fontSize: 12,
+                          }}
+                        >
+                          File
+                        </div>
+                      )}
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ color: '#f8fafc', fontSize: 13, fontWeight: 600 }}>{attachment.filename}</div>
+                        <div style={{ color: '#94a3b8', fontSize: 11, marginTop: 3 }}>
+                          {attachment.kind} • {formatAttachmentSize(attachment.sizeBytes)} •{' '}
+                          {new Date(attachment.createdAt).toLocaleString()}
+                        </div>
+                        {attachment.analysis?.summary && (
+                          <div style={{ color: '#dbeafe', fontSize: 12, marginTop: 8 }}>
+                            {attachment.analysis.summary}
+                          </div>
+                        )}
+                        {attachment.analysis?.observations && attachment.analysis.observations.length > 0 && (
+                          <div style={{ color: '#93c5fd', fontSize: 11, marginTop: 6 }}>
+                            {attachment.analysis.observations.join(' • ')}
+                          </div>
+                        )}
+                        {attachment.analysis?.extractedText && (
+                          <pre
+                            style={{
+                              margin: '8px 0 0',
+                              fontSize: 11,
+                              color: '#cbd5e1',
+                              whiteSpace: 'pre-wrap',
+                              background: '#0f172a',
+                              border: '1px solid #233047',
+                              borderRadius: 8,
+                              padding: 8,
+                            }}
+                          >
+                            {attachment.analysis.extractedText}
+                          </pre>
+                        )}
+                      </div>
+                    </div>
                   </div>
                 ))}
               </div>
