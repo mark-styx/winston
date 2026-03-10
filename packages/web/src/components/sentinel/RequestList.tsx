@@ -2,8 +2,10 @@ import { useMemo, useState, useEffect, useCallback, useRef } from 'react';
 import type {
   RequestAttachmentInfo,
   RequestAttachmentAnalysisStatus,
+  RequestClosureFeedbackOutcome,
   ProjectInfo,
   RequestCommentInfo,
+  RequestCommentVisibility,
   RequestEventInfo,
   RequestNextActionOwner,
   RequestNotificationInfo,
@@ -185,6 +187,26 @@ function duplicateBadgeLabel(request: RequestInfo, canonical?: RequestInfo | nul
   return canonical ? `Duplicate of ${canonical.title}` : 'Duplicate request';
 }
 
+function commentKindLabel(comment: RequestCommentInfo): string {
+  if (comment.kind === 'closure_feedback') {
+    if (comment.outcome === 'solved') return 'Solved';
+    if (comment.outcome === 'partially_solved') return 'Partially solved';
+    return 'Not solved';
+  }
+  return comment.visibility === 'public' ? 'Reporter update' : 'Internal note';
+}
+
+function commentKindColor(comment: RequestCommentInfo): { background: string; color: string } {
+  if (comment.kind === 'closure_feedback') {
+    if (comment.outcome === 'solved') return { background: '#14532d', color: '#dcfce7' };
+    if (comment.outcome === 'partially_solved') return { background: '#9a3412', color: '#ffedd5' };
+    return { background: '#991b1b', color: '#fee2e2' };
+  }
+  return comment.visibility === 'public'
+    ? { background: '#1d4ed8', color: '#dbeafe' }
+    : { background: '#334155', color: '#e2e8f0' };
+}
+
 function progressToneStyle(tone: RequestProgressTone): { background: string; color: string; border: string } {
   switch (tone) {
     case 'success':
@@ -256,6 +278,8 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
   const [links, setLinks] = useState<RequestLinkInfo[]>([]);
   const [attachments, setAttachments] = useState<RequestAttachmentInfo[]>([]);
   const [commentBody, setCommentBody] = useState('');
+  const [commentVisibility, setCommentVisibility] = useState<RequestCommentVisibility>('internal');
+  const [closureFeedbackBody, setClosureFeedbackBody] = useState('');
   const [reopenReason, setReopenReason] = useState('');
   const [linkType, setLinkType] = useState<RequestLinkType>('session');
   const [linkExternalId, setLinkExternalId] = useState('');
@@ -399,6 +423,8 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
         return Date.parse(right.updatedAt) - Date.parse(left.updatedAt);
       });
   }, [requests, selected]);
+  const publicComments = useMemo(() => comments.filter((comment) => comment.visibility === 'public'), [comments]);
+  const internalComments = useMemo(() => comments.filter((comment) => comment.visibility === 'internal'), [comments]);
   const selectedProgress = useMemo(
     () =>
       selected
@@ -480,6 +506,8 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
   useEffect(() => {
     setNextActionOwner('unchanged');
     setNextActionLabelDraft('');
+    setCommentVisibility('internal');
+    setClosureFeedbackBody('');
   }, [selectedId]);
 
   useEffect(() => {
@@ -544,9 +572,15 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
     try {
       const payload =
         nextActionOwner === 'unchanged'
-          ? { body: commentBody.trim() }
+          ? {
+              body: commentBody.trim(),
+              visibility: commentVisibility,
+              kind: commentVisibility === 'public' ? 'status_update' : 'note',
+            }
           : {
               body: commentBody.trim(),
+              visibility: commentVisibility,
+              kind: commentVisibility === 'public' ? 'status_update' : 'note',
               nextActionOwner,
               nextActionLabel: nextActionOwner === 'none' ? undefined : nextActionLabelDraft.trim() || undefined,
             };
@@ -560,6 +594,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
         throw new Error(body.error ?? `HTTP ${res.status}`);
       }
       setCommentBody('');
+      setCommentVisibility('internal');
       setNextActionOwner('unchanged');
       setNextActionLabelDraft('');
       onRequestUpdated?.();
@@ -572,6 +607,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
     }
   }, [
     commentBody,
+    commentVisibility,
     nextActionLabelDraft,
     nextActionOwner,
     onRequestUpdated,
@@ -579,6 +615,37 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
     refreshNotifications,
     selected,
   ]);
+
+  const handleClosureFeedback = useCallback(
+    async (outcome: RequestClosureFeedbackOutcome) => {
+      if (!selected) return;
+      setBusy(true);
+      setError(null);
+      try {
+        const res = await fetch(`/api/sentinel/requests/${selected.id}/closure-feedback`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            outcome,
+            body: closureFeedbackBody.trim() || undefined,
+          }),
+        });
+        if (!res.ok) {
+          const body = (await res.json()) as { error?: string };
+          throw new Error(body.error ?? `HTTP ${res.status}`);
+        }
+        setClosureFeedbackBody('');
+        onRequestUpdated?.();
+        await refreshNotifications();
+        await refreshDetail();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to record closure feedback');
+      } finally {
+        setBusy(false);
+      }
+    },
+    [closureFeedbackBody, onRequestUpdated, refreshDetail, refreshNotifications, selected],
+  );
 
   const handleToggleWatching = useCallback(async () => {
     if (!selected) return;
@@ -1471,6 +1538,36 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
             </div>
 
             <p style={{ margin: 0, color: '#d4d4d4', fontSize: 13 }}>{selected.description || 'No description.'}</p>
+            {(selected.lastClosedAt || selected.lastReopenedAt) && (
+              <div
+                style={{
+                  border: '1px solid #334155',
+                  borderRadius: 10,
+                  padding: 10,
+                  background: 'rgba(15, 23, 42, 0.38)',
+                  display: 'grid',
+                  gap: 6,
+                }}
+              >
+                <div style={{ fontSize: 11, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                  Closure context
+                </div>
+                {selected.lastClosedAt && (
+                  <div style={{ color: '#e2e8f0', fontSize: 12 }}>
+                    Closed as {selected.lastClosedStatus?.replace('_', ' ') || 'done'} on{' '}
+                    {new Date(selected.lastClosedAt).toLocaleString()}
+                    {selected.lastClosedBy ? ` by ${selected.lastClosedBy}` : ''}.
+                  </div>
+                )}
+                {selected.lastReopenedAt && (
+                  <div style={{ color: '#cbd5e1', fontSize: 12 }}>
+                    Reopened on {new Date(selected.lastReopenedAt).toLocaleString()}
+                    {selected.lastReopenedBy ? ` by ${selected.lastReopenedBy}` : ''}
+                    {selected.lastReopenReason ? `: ${selected.lastReopenReason}` : '.'}
+                  </div>
+                )}
+              </div>
+            )}
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <button
                 type="button"
@@ -2116,23 +2213,189 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
               </div>
             </div>
 
-            <div>
-              <h4 style={{ margin: '0 0 6px', fontSize: 12, color: '#9ca3af', textTransform: 'uppercase' }}>
-                Comments
+            <div style={{ display: 'grid', gap: 10 }}>
+              <h4 style={{ margin: 0, fontSize: 12, color: '#9ca3af', textTransform: 'uppercase' }}>
+                Updates and notes
               </h4>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {comments.length === 0 && <div style={{ color: '#777', fontSize: 12 }}>No comments yet.</div>}
-                {comments.map((comment) => (
-                  <div key={comment.id} style={{ border: '1px solid #333', borderRadius: 6, padding: '7px 9px' }}>
-                    <div style={{ fontSize: 11, color: '#a3a3a3' }}>
-                      {comment.author} • {new Date(comment.createdAt).toLocaleString()}
+
+              <div
+                style={{
+                  border: '1px solid #1e3a8a',
+                  borderRadius: 10,
+                  padding: 10,
+                  background: 'rgba(30, 58, 138, 0.12)',
+                  display: 'grid',
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
+                  <div>
+                    <div style={{ color: '#dbeafe', fontSize: 12, fontWeight: 600 }}>Reporter updates</div>
+                    <div style={{ color: '#93c5fd', fontSize: 11 }}>
+                      Reporter-visible progress, replies, and closure confirmations.
                     </div>
-                    <div style={{ fontSize: 12, color: '#ddd', marginTop: 4 }}>{comment.body}</div>
                   </div>
-                ))}
+                  <div style={{ color: '#93c5fd', fontSize: 11 }}>{publicComments.length} item(s)</div>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {publicComments.length === 0 && (
+                    <div style={{ color: '#93c5fd', fontSize: 12 }}>No reporter-visible updates yet.</div>
+                  )}
+                  {publicComments.map((comment) => (
+                    <div key={comment.id} style={{ border: '1px solid #1d4ed8', borderRadius: 8, padding: '8px 10px' }}>
+                      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                        <div style={{ fontSize: 11, color: '#bfdbfe' }}>
+                          {comment.author} • {new Date(comment.createdAt).toLocaleString()}
+                        </div>
+                        <span
+                          style={{
+                            fontSize: 10,
+                            textTransform: 'uppercase',
+                            letterSpacing: 0.5,
+                            borderRadius: 999,
+                            padding: '3px 7px',
+                            ...commentKindColor(comment),
+                          }}
+                        >
+                          {commentKindLabel(comment)}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 12, color: '#eff6ff', marginTop: 5 }}>{comment.body}</div>
+                    </div>
+                  ))}
+                </div>
               </div>
-              <div style={{ marginTop: 8, display: 'grid', gap: 6 }}>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+
+              <div
+                style={{
+                  border: '1px solid #333',
+                  borderRadius: 10,
+                  padding: 10,
+                  background: 'rgba(15, 23, 42, 0.28)',
+                  display: 'grid',
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
+                  <div>
+                    <div style={{ color: '#e5e7eb', fontSize: 12, fontWeight: 600 }}>Internal notes</div>
+                    <div style={{ color: '#94a3b8', fontSize: 11 }}>
+                      Operator-only context that should not be used as reporter-facing status.
+                    </div>
+                  </div>
+                  <div style={{ color: '#94a3b8', fontSize: 11 }}>{internalComments.length} item(s)</div>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {internalComments.length === 0 && (
+                    <div style={{ color: '#94a3b8', fontSize: 12 }}>No internal notes yet.</div>
+                  )}
+                  {internalComments.map((comment) => (
+                    <div key={comment.id} style={{ border: '1px solid #333', borderRadius: 8, padding: '8px 10px' }}>
+                      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                        <div style={{ fontSize: 11, color: '#a3a3a3' }}>
+                          {comment.author} • {new Date(comment.createdAt).toLocaleString()}
+                        </div>
+                        <span
+                          style={{
+                            fontSize: 10,
+                            textTransform: 'uppercase',
+                            letterSpacing: 0.5,
+                            borderRadius: 999,
+                            padding: '3px 7px',
+                            ...commentKindColor(comment),
+                          }}
+                        >
+                          {commentKindLabel(comment)}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 12, color: '#ddd', marginTop: 5 }}>{comment.body}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {(selected.status === 'done' || selected.status === 'rejected') && (
+                <div
+                  style={{
+                    border: '1px solid #14532d',
+                    borderRadius: 10,
+                    padding: 10,
+                    background: 'rgba(20, 83, 45, 0.16)',
+                    display: 'grid',
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ color: '#dcfce7', fontSize: 12, fontWeight: 600 }}>Closure check</div>
+                  <div style={{ color: '#bbf7d0', fontSize: 11 }}>
+                    Capture whether the reporter considers this resolved. Partial and failed confirmations reopen the
+                    request for triage without losing the prior closure record.
+                  </div>
+                  <input
+                    style={inputStyle}
+                    value={closureFeedbackBody}
+                    onChange={(e) => setClosureFeedbackBody(e.target.value)}
+                    placeholder="Optional reporter-visible closure note"
+                  />
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleClosureFeedback('solved')}
+                      style={{
+                        padding: '7px 10px',
+                        borderRadius: 999,
+                        border: '1px solid #14532d',
+                        background: '#14532d',
+                        color: '#dcfce7',
+                        cursor: busy ? 'not-allowed' : 'pointer',
+                      }}
+                    >
+                      Solved
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleClosureFeedback('partially_solved')}
+                      style={{
+                        padding: '7px 10px',
+                        borderRadius: 999,
+                        border: '1px solid #9a3412',
+                        background: 'rgba(154, 52, 18, 0.2)',
+                        color: '#fdba74',
+                        cursor: busy ? 'not-allowed' : 'pointer',
+                      }}
+                    >
+                      Partially solved
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleClosureFeedback('not_solved')}
+                      style={{
+                        padding: '7px 10px',
+                        borderRadius: 999,
+                        border: '1px solid #991b1b',
+                        background: 'rgba(153, 27, 27, 0.22)',
+                        color: '#fecaca',
+                        cursor: busy ? 'not-allowed' : 'pointer',
+                      }}
+                    >
+                      Not solved
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div style={{ marginTop: 2, display: 'grid', gap: 6 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6 }}>
+                  <select
+                    style={inputStyle}
+                    value={commentVisibility}
+                    onChange={(e) => setCommentVisibility(e.target.value as RequestCommentVisibility)}
+                  >
+                    <option value="internal">Internal note</option>
+                    <option value="public">Reporter update</option>
+                  </select>
                   <select
                     style={inputStyle}
                     value={nextActionOwner}
@@ -2156,7 +2419,9 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                     style={inputStyle}
                     value={commentBody}
                     onChange={(e) => setCommentBody(e.target.value)}
-                    placeholder="Add a comment"
+                    placeholder={
+                      commentVisibility === 'public' ? 'Add a reporter-visible status update' : 'Add an internal note'
+                    }
                   />
                   <button
                     type="button"
@@ -2166,14 +2431,14 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                       padding: '7px 10px',
                       borderRadius: 4,
                       border: '1px solid #444',
-                      background: '#2563eb',
+                      background: commentVisibility === 'public' ? '#1d4ed8' : '#475569',
                       color: '#fff',
                       fontSize: 12,
                       cursor: busy || !commentBody.trim() ? 'not-allowed' : 'pointer',
                       opacity: busy || !commentBody.trim() ? 0.5 : 1,
                     }}
                   >
-                    Comment
+                    {commentVisibility === 'public' ? 'Post update' : 'Add note'}
                   </button>
                 </div>
               </div>

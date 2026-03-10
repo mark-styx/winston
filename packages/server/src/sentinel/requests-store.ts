@@ -5,6 +5,9 @@ export type SentinelRequestStatus = 'new' | 'triaged' | 'planned' | 'in_progress
 export type SentinelRequestPriority = 'low' | 'medium' | 'high' | 'critical';
 export type SentinelImpactArea = 'ux' | 'terminal' | 'editor' | 'agent' | 'infra' | 'other';
 export type SentinelRequestNextActionOwner = 'none' | 'reporter' | 'team';
+export type SentinelRequestCommentVisibility = 'internal' | 'public';
+export type SentinelRequestCommentKind = 'note' | 'status_update' | 'closure_feedback';
+export type SentinelClosureFeedbackOutcome = 'solved' | 'partially_solved' | 'not_solved';
 
 export interface SentinelProject {
   id: string;
@@ -38,6 +41,12 @@ export interface SentinelRequest {
   lastActivitySummary?: string;
   lastCommentAt?: string;
   lastCommentAuthor?: string;
+  lastClosedAt?: string;
+  lastClosedBy?: string;
+  lastClosedStatus?: Extract<SentinelRequestStatus, 'done' | 'rejected'>;
+  lastReopenedAt?: string;
+  lastReopenedBy?: string;
+  lastReopenReason?: string;
   links?: SentinelRequestLink[];
   createdAt: string;
   updatedAt: string;
@@ -57,6 +66,9 @@ export interface SentinelRequestComment {
   requestId: string;
   author: string;
   body: string;
+  visibility: SentinelRequestCommentVisibility;
+  kind: SentinelRequestCommentKind;
+  outcome?: SentinelClosureFeedbackOutcome;
   createdAt: string;
 }
 
@@ -193,6 +205,14 @@ export interface UpdateRequestInput {
   assignee?: string;
   reproducibility?: string;
   reopenReason?: string;
+}
+
+export interface AddRequestCommentInput {
+  body?: string;
+  author?: string;
+  visibility?: SentinelRequestCommentVisibility;
+  kind?: SentinelRequestCommentKind;
+  outcome?: SentinelClosureFeedbackOutcome;
 }
 
 export interface SetRequestNextActionInput {
@@ -483,11 +503,19 @@ export class SentinelRequestStore {
   updateRequest(id: string, input: UpdateRequestInput, actor = 'local-user'): SentinelRequest | undefined {
     const existing = this.requests.get(id);
     if (!existing) return undefined;
+    const nextStatus = input.status ?? existing.status;
+    const isStatusChange = nextStatus !== existing.status;
+    const isClosed = nextStatus === 'done' || nextStatus === 'rejected';
+    const isReopen =
+      existing.status !== 'triaged' &&
+      nextStatus === 'triaged' &&
+      (existing.lastClosedStatus !== undefined || existing.status === 'done' || existing.status === 'rejected');
+    const updatedAt = nowIso();
 
     const nextAction =
-      input.status === 'done' || input.status === 'rejected'
+      nextStatus === 'done' || nextStatus === 'rejected'
         ? { owner: 'none' as const, label: undefined }
-        : input.status === 'triaged' && existing.status !== 'triaged'
+        : nextStatus === 'triaged' && existing.status !== 'triaged'
           ? { owner: 'team' as const, label: 'Triaged and ready for planning' }
           : null;
     const summary =
@@ -516,10 +544,17 @@ export class SentinelRequestStore {
         input.reproducibility === undefined ? existing.reproducibility : input.reproducibility.trim() || undefined,
       nextActionOwner: nextAction?.owner ?? existing.nextActionOwner,
       nextActionLabel: nextAction?.owner === 'none' ? undefined : (nextAction?.label ?? existing.nextActionLabel),
-      nextActionUpdatedAt: nextAction ? nowIso() : existing.nextActionUpdatedAt,
+      nextActionUpdatedAt: nextAction ? updatedAt : existing.nextActionUpdatedAt,
       lastActivityActor: actor,
       lastActivitySummary: summary,
-      updatedAt: nowIso(),
+      lastClosedAt: isStatusChange && isClosed ? updatedAt : existing.lastClosedAt,
+      lastClosedBy: isStatusChange && isClosed ? actor : existing.lastClosedBy,
+      lastClosedStatus: isStatusChange && isClosed ? nextStatus : existing.lastClosedStatus,
+      lastReopenedAt: isStatusChange && isReopen ? updatedAt : existing.lastReopenedAt,
+      lastReopenedBy: isStatusChange && isReopen ? actor : existing.lastReopenedBy,
+      lastReopenReason:
+        isStatusChange && isReopen ? input.reopenReason?.trim() || undefined : existing.lastReopenReason,
+      updatedAt,
     };
 
     this.requests.set(id, updated);
@@ -531,8 +566,7 @@ export class SentinelRequestStore {
         reopenReason: input.reopenReason?.trim() || undefined,
       } as Record<string, unknown>,
     });
-    const eventType =
-      input.status !== undefined && input.status !== existing.status ? 'request.transitioned' : 'request.updated';
+    const eventType = isStatusChange ? 'request.transitioned' : 'request.updated';
     const payload: Record<string, unknown> = { request: updated };
     if (eventType === 'request.transitioned') {
       payload.fromStatus = existing.status;
@@ -735,8 +769,7 @@ export class SentinelRequestStore {
       nextActionLabel: label,
       nextActionUpdatedAt: updatedAt,
       lastActivityActor: actor,
-      lastActivitySummary:
-        owner === 'none' ? 'Cleared next action' : `Waiting on ${owner === 'reporter' ? 'reporter' : 'team'} follow-up`,
+      lastActivitySummary: owner === 'none' ? 'Cleared next action' : this.nextActionSummary(owner, label),
       updatedAt,
     };
     this.requests.set(id, updated);
@@ -783,12 +816,27 @@ export class SentinelRequestStore {
     return (this.comments.get(requestId) ?? []).slice().sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
-  addComment(requestId: string, body: string, author = 'local-user'): SentinelRequestComment {
+  addComment(requestId: string, input: string | AddRequestCommentInput, author = 'local-user'): SentinelRequestComment {
+    const request = this.requests.get(requestId);
+    const normalizedInput = typeof input === 'string' ? { body: input, author } : input;
+    const normalizedAuthor = normalizedInput.author?.trim() || author.trim() || 'local-user';
+    const visibility = normalizedInput.visibility ?? 'internal';
+    const kind = normalizedInput.kind ?? (visibility === 'public' ? 'status_update' : 'note');
+    const outcome = kind === 'closure_feedback' ? normalizedInput.outcome : undefined;
+    const body =
+      normalizedInput.body?.trim() ||
+      (kind === 'closure_feedback' && outcome ? this.closureFeedbackLabel(outcome) : '');
+    if (!body) {
+      throw new Error('comment body is required');
+    }
     const created: SentinelRequestComment = {
       id: randomUUID(),
       requestId,
-      author: author.trim() || 'local-user',
-      body: body.trim(),
+      author: normalizedAuthor,
+      body,
+      visibility,
+      kind,
+      outcome,
       createdAt: nowIso(),
     };
     const existing = this.comments.get(requestId) ?? [];
@@ -796,13 +844,22 @@ export class SentinelRequestStore {
     this.appendEvent(requestId, {
       actor: created.author,
       eventType: 'updated',
-      payload: { commentId: created.id, comment: created.body },
+      payload: {
+        commentId: created.id,
+        comment: created.body,
+        visibility: created.visibility,
+        kind: created.kind,
+        outcome: created.outcome,
+      },
     });
-    const request = this.requests.get(requestId);
     if (request) {
       const updatedAt = nowIso();
-      const reporterReplied = request.nextActionOwner === 'reporter' && created.author === request.reporter;
-      const teamReplied = request.nextActionOwner === 'team' && created.author !== request.reporter;
+      const reporterReplied =
+        request.nextActionOwner === 'reporter' &&
+        created.author === request.reporter &&
+        created.visibility === 'public';
+      const teamReplied =
+        request.nextActionOwner === 'team' && created.author !== request.reporter && created.visibility === 'public';
       const updated = {
         ...request,
         nextActionOwner: reporterReplied ? 'team' : teamReplied ? 'none' : request.nextActionOwner,
@@ -811,8 +868,7 @@ export class SentinelRequestStore {
         lastCommentAt: created.createdAt,
         lastCommentAuthor: created.author,
         lastActivityActor: created.author,
-        lastActivitySummary:
-          created.author === request.reporter ? 'Reporter replied' : `${created.author} added a comment`,
+        lastActivitySummary: this.commentActivitySummary(request, created),
         updatedAt,
       };
       this.requests.set(requestId, updated);
@@ -820,8 +876,14 @@ export class SentinelRequestStore {
         requestId,
         projectId: updated.projectId,
         actor: created.author,
-        action: 'request.comment_added',
-        details: { commentId: created.id, body: created.body },
+        action: created.visibility === 'public' ? 'request.public_update_added' : 'request.comment_added',
+        details: {
+          commentId: created.id,
+          body: created.body,
+          visibility: created.visibility,
+          kind: created.kind,
+          outcome: created.outcome,
+        },
       });
       this.emit({
         type: 'request.comment_added',
@@ -834,14 +896,58 @@ export class SentinelRequestStore {
       this.notifyWatchers(updated, created.author, {
         kind: 'comment_added',
         eventType: 'request.comment_added',
-        title:
-          created.author === request.reporter
-            ? `Reporter replied on ${updated.title}`
-            : `New team reply on ${updated.title}`,
+        title: this.commentNotificationTitle(updated, created),
         message: created.body.slice(0, 180),
+        audience: created.visibility,
       });
     }
     return created;
+  }
+
+  recordClosureFeedback(
+    requestId: string,
+    input: { outcome: SentinelClosureFeedbackOutcome; body?: string; actor?: string },
+  ): { request: SentinelRequestWithDerivedFields; comment: SentinelRequestComment; reopened: boolean } {
+    const existing = this.requests.get(requestId);
+    if (!existing) {
+      throw new Error('request not found');
+    }
+    const actor = input.actor?.trim() || existing.reporter || 'local-user';
+    const body = input.body?.trim();
+    const defaultBody =
+      input.outcome === 'solved'
+        ? 'Reporter confirmed this is solved.'
+        : input.outcome === 'partially_solved'
+          ? 'Reporter confirmed this is partially solved and still needs follow-up.'
+          : 'Reporter confirmed this is not solved.';
+    const comment = this.addComment(
+      requestId,
+      {
+        body: body || defaultBody,
+        author: actor,
+        visibility: 'public',
+        kind: 'closure_feedback',
+        outcome: input.outcome,
+      },
+      actor,
+    );
+    let reopened = false;
+    if (input.outcome !== 'solved' && (existing.status === 'done' || existing.status === 'rejected')) {
+      const reopenReason = body || this.closureFeedbackLabel(input.outcome);
+      this.updateRequest(requestId, { status: 'triaged', reopenReason }, actor);
+      this.setNextAction(
+        requestId,
+        {
+          owner: 'team',
+          label: input.outcome === 'partially_solved' ? 'Needs follow-up for remaining gaps' : 'Needs follow-up',
+        },
+        actor,
+      );
+      reopened = true;
+    }
+    const request = this.getRequestView(requestId);
+    if (!request) throw new Error('request not found');
+    return { request, comment, reopened };
   }
 
   listLinks(requestId: string): SentinelRequestLink[] {
@@ -1140,6 +1246,37 @@ export class SentinelRequestStore {
     return 'Follow-up cleared';
   }
 
+  private closureFeedbackLabel(outcome: SentinelClosureFeedbackOutcome): string {
+    if (outcome === 'solved') return 'Solved';
+    if (outcome === 'partially_solved') return 'Partially solved';
+    return 'Not solved';
+  }
+
+  private commentActivitySummary(request: SentinelRequest, comment: SentinelRequestComment): string {
+    if (comment.kind === 'closure_feedback' && comment.outcome) {
+      return `Reporter marked this as ${this.closureFeedbackLabel(comment.outcome).toLowerCase()}`;
+    }
+    if (comment.author === request.reporter && comment.visibility === 'public') {
+      return 'Reporter replied';
+    }
+    if (comment.visibility === 'public') {
+      return `${comment.author} posted a reporter update`;
+    }
+    return `${comment.author} added an internal note`;
+  }
+
+  private commentNotificationTitle(request: SentinelRequest, comment: SentinelRequestComment): string {
+    if (comment.kind === 'closure_feedback' && comment.outcome) {
+      return `Reporter marked ${request.title} as ${this.closureFeedbackLabel(comment.outcome).toLowerCase()}`;
+    }
+    if (comment.author === request.reporter) {
+      return `Reporter replied on ${request.title}`;
+    }
+    return comment.visibility === 'public'
+      ? `New reporter update on ${request.title}`
+      : `New internal note on ${request.title}`;
+  }
+
   private buildStatusNotificationTitle(status: SentinelRequestStatus, requestTitle: string): string {
     if (status === 'done') return `Request shipped: ${requestTitle}`;
     if (status === 'blocked') return `Request blocked: ${requestTitle}`;
@@ -1155,10 +1292,11 @@ export class SentinelRequestStore {
       eventType: SentinelRequestRealtimeEventType;
       title: string;
       message: string;
+      audience?: SentinelRequestCommentVisibility | 'all';
     },
   ): void {
     const recipients = [...new Set(request.watchers.map((watcher) => watcher.trim()).filter(Boolean))].filter(
-      (watcher) => watcher !== actor,
+      (watcher) => watcher !== actor && (input.audience !== 'internal' || watcher !== request.reporter),
     );
     if (recipients.length === 0) return;
     const createdAt = nowIso();
@@ -1203,4 +1341,7 @@ export const SENTINEL_REQUEST_STATUSES = [
 ] as const;
 export const SENTINEL_REQUEST_PRIORITIES = ['low', 'medium', 'high', 'critical'] as const;
 export const SENTINEL_IMPACT_AREAS = ['ux', 'terminal', 'editor', 'agent', 'infra', 'other'] as const;
+export const SENTINEL_REQUEST_COMMENT_VISIBILITIES = ['internal', 'public'] as const;
+export const SENTINEL_REQUEST_COMMENT_KINDS = ['note', 'status_update', 'closure_feedback'] as const;
+export const SENTINEL_CLOSURE_FEEDBACK_OUTCOMES = ['solved', 'partially_solved', 'not_solved'] as const;
 export const SENTINEL_LINK_TYPES = ['session', 'proposal', 'campaign', 'pr', 'commit', 'doc'] as const;

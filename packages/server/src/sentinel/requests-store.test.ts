@@ -167,7 +167,16 @@ describe('SentinelRequestStore realtime events', () => {
       { owner: 'reporter', label: 'Need steps to reproduce' },
       'triager-1',
     );
-    const replied = store.addComment(request.id, 'Here are the steps to reproduce.', 'reporter-1');
+    const replied = store.addComment(
+      request.id,
+      {
+        body: 'Here are the steps to reproduce.',
+        author: 'reporter-1',
+        visibility: 'public',
+        kind: 'status_update',
+      },
+      'reporter-1',
+    );
 
     expect(watched?.watchers).toContain('triager-1');
     expect(nextAction?.nextActionOwner).toBe('reporter');
@@ -179,6 +188,51 @@ describe('SentinelRequestStore realtime events', () => {
     expect(store.listAuditEntries(request.id).some((entry) => entry.action === 'request.next_action_updated')).toBe(
       true,
     );
+  });
+
+  it('separates internal notes from reporter updates and preserves closure context on reopen', () => {
+    const store = new SentinelRequestStore('/tmp/winston');
+    const projectId = store.listProjects()[0]!.id;
+    const request = store.createRequest({
+      projectId,
+      type: 'feedback',
+      title: 'Need public updates',
+      reporter: 'reporter-1',
+    });
+
+    store.setWatching(request.id, 'triager-1', true, 'triager-1');
+    store.addComment(
+      request.id,
+      { body: 'Investigating root cause.', author: 'triager-1', visibility: 'internal', kind: 'note' },
+      'triager-1',
+    );
+    store.addComment(
+      request.id,
+      { body: 'A fix is in review.', author: 'triager-1', visibility: 'public', kind: 'status_update' },
+      'triager-1',
+    );
+    store.updateRequest(request.id, { status: 'done' }, 'admin-1');
+
+    const closure = store.recordClosureFeedback(request.id, {
+      outcome: 'not_solved',
+      body: 'Still failing in my workspace.',
+      actor: 'reporter-1',
+    });
+
+    const comments = store.listComments(request.id);
+    expect(comments.filter((entry) => entry.visibility === 'public')).toHaveLength(2);
+    expect(comments.filter((entry) => entry.visibility === 'internal')).toHaveLength(1);
+    expect(comments.find((entry) => entry.kind === 'closure_feedback')?.outcome).toBe('not_solved');
+    expect(closure.reopened).toBe(true);
+    expect(closure.request.status).toBe('triaged');
+    expect(closure.request.lastClosedStatus).toBe('done');
+    expect(closure.request.lastClosedBy).toBe('admin-1');
+    expect(closure.request.lastReopenedBy).toBe('reporter-1');
+    expect(closure.request.lastReopenReason).toBe('Still failing in my workspace.');
+
+    const reporterNotifications = store.listNotifications('reporter-1');
+    expect(reporterNotifications.some((entry) => entry.title.includes('internal note'))).toBe(false);
+    expect(reporterNotifications.some((entry) => entry.title.includes('reporter update'))).toBe(true);
   });
 
   it('creates persistent watcher notifications and tracks read state', () => {
@@ -193,7 +247,16 @@ describe('SentinelRequestStore realtime events', () => {
 
     store.setWatching(request.id, 'triager-1', true, 'triager-1');
     store.setNextAction(request.id, { owner: 'reporter', label: 'Need logs' }, 'triager-1');
-    store.addComment(request.id, 'Please attach logs from the failure.', 'triager-1');
+    store.addComment(
+      request.id,
+      {
+        body: 'Please attach logs from the failure.',
+        author: 'triager-1',
+        visibility: 'public',
+        kind: 'status_update',
+      },
+      'triager-1',
+    );
     store.updateRequest(request.id, { status: 'blocked' }, 'triager-1');
     store.addLink(request.id, 'campaign', 'camp-42');
 

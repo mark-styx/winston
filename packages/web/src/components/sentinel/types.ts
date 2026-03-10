@@ -241,6 +241,9 @@ export type RequestStatus = 'new' | 'triaged' | 'planned' | 'in_progress' | 'blo
 export type RequestPriority = 'low' | 'medium' | 'high' | 'critical';
 export type RequestImpactArea = 'ux' | 'terminal' | 'editor' | 'agent' | 'infra' | 'other';
 export type RequestNextActionOwner = 'none' | 'reporter' | 'team';
+export type RequestCommentVisibility = 'internal' | 'public';
+export type RequestCommentKind = 'note' | 'status_update' | 'closure_feedback';
+export type RequestClosureFeedbackOutcome = 'solved' | 'partially_solved' | 'not_solved';
 
 export interface ProjectInfo {
   id: string;
@@ -278,6 +281,12 @@ export interface RequestInfo {
   lastActivitySummary?: string;
   lastCommentAt?: string;
   lastCommentAuthor?: string;
+  lastClosedAt?: string;
+  lastClosedBy?: string;
+  lastClosedStatus?: Extract<RequestStatus, 'done' | 'rejected'>;
+  lastReopenedAt?: string;
+  lastReopenedBy?: string;
+  lastReopenReason?: string;
   links?: RequestLinkInfo[];
   createdAt: string;
   updatedAt: string;
@@ -361,6 +370,9 @@ export interface RequestCommentInfo {
   requestId: string;
   author: string;
   body: string;
+  visibility: RequestCommentVisibility;
+  kind: RequestCommentKind;
+  outcome?: RequestClosureFeedbackOutcome;
   createdAt: string;
 }
 

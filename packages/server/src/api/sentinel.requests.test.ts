@@ -187,7 +187,12 @@ describe('Sentinel request tracking API', () => {
     const commentRes = await app.inject({
       method: 'POST',
       url: `/api/sentinel/requests/${request.id}/comments`,
-      payload: { body: 'Looks good. Scheduling this for next sprint.', author: 'pm-user' },
+      payload: {
+        body: 'Looks good. Scheduling this for next sprint.',
+        author: 'pm-user',
+        visibility: 'public',
+        kind: 'status_update',
+      },
     });
     expect(commentRes.statusCode).toBe(200);
 
@@ -196,10 +201,17 @@ describe('Sentinel request tracking API', () => {
       url: `/api/sentinel/requests/${request.id}/comments`,
     });
     expect(commentsRes.statusCode).toBe(200);
-    const comments = commentsRes.json() as Array<{ body: string; author: string }>;
+    const comments = commentsRes.json() as Array<{
+      body: string;
+      author: string;
+      visibility: string;
+      kind: string;
+    }>;
     expect(comments.length).toBe(1);
     expect(comments[0]).toBeDefined();
     expect(comments[0]!.author).toBe('pm-user');
+    expect(comments[0]!.visibility).toBe('public');
+    expect(comments[0]!.kind).toBe('status_update');
 
     const linkRes = await app.inject({
       method: 'POST',
@@ -530,7 +542,13 @@ describe('Sentinel request tracking API', () => {
       method: 'POST',
       url: `/api/sentinel/requests/${created.id}/comments`,
       headers: { 'x-sentinel-role': 'contributor', 'x-sentinel-actor': 'reporter-1' },
-      payload: { body: 'Here are the exact steps.', nextActionOwner: 'team', nextActionLabel: 'Reporter replied' },
+      payload: {
+        body: 'Here are the exact steps.',
+        visibility: 'public',
+        kind: 'status_update',
+        nextActionOwner: 'team',
+        nextActionLabel: 'Reporter replied',
+      },
     });
     expect(commentRes.statusCode).toBe(200);
 
@@ -549,6 +567,84 @@ describe('Sentinel request tracking API', () => {
     expect(request.nextActionLabel).toBe('Reporter replied');
     expect(request.lastActivitySummary).toBe('Reporter replied');
     expect(request.watchers).toContain('triager-1');
+  });
+
+  it('supports public updates and closure feedback reopening', async () => {
+    const projectsRes = await app.inject({ method: 'GET', url: '/api/sentinel/projects' });
+    const projectId = (projectsRes.json() as Array<{ id: string }>)[0]!.id;
+
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/sentinel/requests',
+      headers: { 'x-sentinel-role': 'contributor', 'x-sentinel-actor': 'reporter-1' },
+      payload: { projectId, type: 'bug', title: 'Need closure feedback' },
+    });
+    expect(createRes.statusCode).toBe(200);
+    const created = createRes.json() as { id: string };
+
+    const publicUpdateRes = await app.inject({
+      method: 'POST',
+      url: `/api/sentinel/requests/${created.id}/comments`,
+      headers: { 'x-sentinel-role': 'triager', 'x-sentinel-actor': 'triager-1' },
+      payload: {
+        body: 'A fix is staged for verification.',
+        visibility: 'public',
+        kind: 'status_update',
+      },
+    });
+    expect(publicUpdateRes.statusCode).toBe(200);
+
+    const triagedRes = await app.inject({
+      method: 'POST',
+      url: `/api/sentinel/requests/${created.id}/transition`,
+      headers: { 'x-sentinel-role': 'triager', 'x-sentinel-actor': 'triager-1' },
+      payload: { toStatus: 'triaged' },
+    });
+    expect(triagedRes.statusCode).toBe(200);
+
+    const progressRes = await app.inject({
+      method: 'POST',
+      url: `/api/sentinel/requests/${created.id}/transition`,
+      headers: { 'x-sentinel-role': 'triager', 'x-sentinel-actor': 'triager-1' },
+      payload: { toStatus: 'in_progress' },
+    });
+    expect(progressRes.statusCode).toBe(200);
+
+    const closeRes = await app.inject({
+      method: 'POST',
+      url: `/api/sentinel/requests/${created.id}/transition`,
+      headers: { 'x-sentinel-role': 'admin', 'x-sentinel-actor': 'admin-1' },
+      payload: { toStatus: 'done' },
+    });
+    expect(closeRes.statusCode).toBe(200);
+
+    const closureFeedbackRes = await app.inject({
+      method: 'POST',
+      url: `/api/sentinel/requests/${created.id}/closure-feedback`,
+      headers: { 'x-sentinel-role': 'contributor', 'x-sentinel-actor': 'reporter-1' },
+      payload: { outcome: 'partially_solved', body: 'The main issue is fixed, but copy still breaks.' },
+    });
+    expect(closureFeedbackRes.statusCode).toBe(200);
+    const closureFeedback = closureFeedbackRes.json() as {
+      reopened: boolean;
+      comment: { visibility: string; kind: string; outcome?: string };
+      request: { status: string; lastClosedStatus?: string; lastReopenReason?: string };
+    };
+    expect(closureFeedback.reopened).toBe(true);
+    expect(closureFeedback.comment.visibility).toBe('public');
+    expect(closureFeedback.comment.kind).toBe('closure_feedback');
+    expect(closureFeedback.comment.outcome).toBe('partially_solved');
+    expect(closureFeedback.request.status).toBe('triaged');
+    expect(closureFeedback.request.lastClosedStatus).toBe('done');
+    expect(closureFeedback.request.lastReopenReason).toBe('The main issue is fixed, but copy still breaks.');
+
+    const commentsRes = await app.inject({
+      method: 'GET',
+      url: `/api/sentinel/requests/${created.id}/comments`,
+    });
+    const comments = commentsRes.json() as Array<{ visibility: string; kind: string; outcome?: string }>;
+    expect(comments.map((entry) => entry.kind)).toEqual(['status_update', 'closure_feedback']);
+    expect(comments.every((entry) => entry.visibility === 'public')).toBe(true);
   });
 
   it('lists and marks watcher notifications as read', async () => {
@@ -585,7 +681,7 @@ describe('Sentinel request tracking API', () => {
       method: 'POST',
       url: `/api/sentinel/requests/${created.id}/comments`,
       headers: { 'x-sentinel-role': 'triager', 'x-sentinel-actor': triager },
-      payload: { body: 'Please share the exact steps.' },
+      payload: { body: 'Please share the exact steps.', visibility: 'public', kind: 'status_update' },
     });
 
     const reporterNotificationsRes = await app.inject({
@@ -602,7 +698,7 @@ describe('Sentinel request tracking API', () => {
     }>;
     expect(reporterNotifications).toHaveLength(2);
     expect(reporterNotifications.map((entry) => entry.kind)).toEqual(['comment_added', 'next_action']);
-    expect(reporterNotifications[0]?.title).toContain('New team reply');
+    expect(reporterNotifications[0]?.title).toContain('New reporter update');
     expect(reporterNotifications.every((entry) => !entry.readAt)).toBe(true);
 
     const markReadRes = await app.inject({

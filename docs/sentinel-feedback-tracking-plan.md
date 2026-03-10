@@ -466,6 +466,21 @@ Dependencies:
 - R1 notification surface
 - Existing comment and reopen model
 
+Delivered in Winston:
+
+- Request comments now distinguish `internal notes` from reporter-visible `updates`
+- Request detail separates `Reporter updates` and `Internal notes` so progress communication is explicit
+- Closed requests now support structured closure feedback:
+  - solved
+  - partially solved
+  - not solved
+- Partial or failed closure feedback reopens the request to triage without losing prior closure metadata
+- Reopened requests preserve and display prior closure context:
+  - last closed status
+  - last closed by
+  - last reopened by
+  - reopen reason
+
 ### R6. Triage Intelligence
 
 Problem:

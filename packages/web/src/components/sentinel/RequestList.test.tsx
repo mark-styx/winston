@@ -143,6 +143,9 @@ beforeEach(() => {
       if (url.includes('/duplicate')) {
         return Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true }) });
       }
+      if (url.includes('/closure-feedback')) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true, reopened: true }) });
+      }
       if (url.includes('/api/sentinel/requests/r1') && init?.method === 'PATCH') {
         return Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true }) });
       }
@@ -169,7 +172,30 @@ beforeEach(() => {
         if (init?.method === 'POST') {
           return Promise.resolve({ ok: true, json: () => Promise.resolve({ id: 'c-new' }) });
         }
-        return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve([
+              {
+                id: 'c-public',
+                requestId: 'r1',
+                author: 'triager-1',
+                body: 'A fix is in review.',
+                visibility: 'public',
+                kind: 'status_update',
+                createdAt: '2026-03-09T07:00:00.000Z',
+              },
+              {
+                id: 'c-internal',
+                requestId: 'r1',
+                author: 'triager-1',
+                body: 'Need to validate on the customer workspace.',
+                visibility: 'internal',
+                kind: 'note',
+                createdAt: '2026-03-09T07:30:00.000Z',
+              },
+            ]),
+        });
       }
       if (url.includes('/links')) {
         return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
@@ -258,6 +284,10 @@ describe('RequestList', () => {
     render(<RequestList projects={projects} requests={requests} />);
 
     await waitFor(() => expect(screen.getByText('Prompt is clipped at the bottom edge.')).toBeInTheDocument());
+    expect(screen.getByText('Reporter updates')).toBeInTheDocument();
+    expect(screen.getByText('Internal notes')).toBeInTheDocument();
+    expect(screen.getByText('A fix is in review.')).toBeInTheDocument();
+    expect(screen.getByText('Need to validate on the customer workspace.')).toBeInTheDocument();
     expect(screen.getByText('Prompt overlaps border')).toBeInTheDocument();
     expect(screen.getByText('terminal.png')).toBeInTheDocument();
     expect(screen.getByText('Analysis ready')).toBeInTheDocument();
@@ -466,9 +496,12 @@ describe('RequestList', () => {
 
     fireEvent.change(screen.getByDisplayValue('Leave follow-up unchanged'), { target: { value: 'team' } });
     fireEvent.change(screen.getByPlaceholderText('Optional follow-up note'), { target: { value: 'Need logs' } });
-    fireEvent.change(screen.getByPlaceholderText('Add a comment'), { target: { value: 'Please send logs.' } });
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Comment' })).toBeEnabled());
-    fireEvent.click(screen.getByRole('button', { name: 'Comment' }));
+    fireEvent.change(screen.getByDisplayValue('Internal note'), { target: { value: 'public' } });
+    fireEvent.change(screen.getByPlaceholderText('Add a reporter-visible status update'), {
+      target: { value: 'Please send logs.' },
+    });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Post update' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Post update' }));
 
     await waitFor(() =>
       expect(
@@ -479,6 +512,8 @@ describe('RequestList', () => {
             (init as RequestInit | undefined)?.body ===
               JSON.stringify({
                 body: 'Please send logs.',
+                visibility: 'public',
+                kind: 'status_update',
                 nextActionOwner: 'team',
                 nextActionLabel: 'Need logs',
               }),
@@ -498,6 +533,63 @@ describe('RequestList', () => {
               (init as RequestInit | undefined)?.method === 'POST' &&
               (init as RequestInit | undefined)?.body === JSON.stringify({ watching: false }),
           ),
+      ).toBe(true),
+    );
+  });
+
+  it('records closure feedback from a closed request', async () => {
+    const closedRequests: RequestInfo[] = [
+      {
+        ...requests[2]!,
+        id: 'r-closed',
+        status: 'done',
+        lastClosedAt: '2026-03-09T04:00:00.000Z',
+        lastClosedBy: 'admin-1',
+        lastClosedStatus: 'done',
+      },
+    ];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((url: string) => {
+        if (url.includes('/notifications')) return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
+        if (url.includes('/closure-feedback')) {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ ok: true, reopened: true }),
+          });
+        }
+        if (url.includes('/events') || url.includes('/links') || url.includes('/attachments')) {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
+        }
+        if (url.includes('/comments')) {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
+        }
+        return Promise.resolve({ ok: false, json: () => Promise.resolve({ error: 'not found' }) });
+      }),
+    );
+
+    render(<RequestList projects={projects} requests={closedRequests} />);
+
+    await waitFor(() => expect(screen.getByText('Closure check')).toBeInTheDocument());
+    expect(screen.getByText(/Closed as done on/)).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText('Optional reporter-visible closure note'), {
+      target: { value: 'Copy still fails in one path.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Partially solved' }));
+
+    await waitFor(() =>
+      expect(
+        vi.mocked(fetch).mock.calls.some(
+          ([input, init]) =>
+            input === '/api/sentinel/requests/r-closed/closure-feedback' &&
+            (init as RequestInit | undefined)?.method === 'POST' &&
+            (init as RequestInit | undefined)?.body ===
+              JSON.stringify({
+                outcome: 'partially_solved',
+                body: 'Copy still fails in one path.',
+              }),
+        ),
       ).toBe(true),
     );
   });

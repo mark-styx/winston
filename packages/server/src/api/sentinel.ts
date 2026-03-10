@@ -4,8 +4,11 @@ import type { FastifyInstance } from 'fastify';
 import type { WinstonConfig } from '../config.js';
 import { SentinelClient } from '../sentinel/client.js';
 import {
+  SENTINEL_CLOSURE_FEEDBACK_OUTCOMES,
   SENTINEL_IMPACT_AREAS,
   SENTINEL_LINK_TYPES,
+  SENTINEL_REQUEST_COMMENT_KINDS,
+  SENTINEL_REQUEST_COMMENT_VISIBILITIES,
   SENTINEL_REQUEST_PRIORITIES,
   SENTINEL_REQUEST_STATUSES,
   SENTINEL_REQUEST_TYPES,
@@ -505,7 +508,15 @@ export function registerSentinelApi(
 
   app.post<{
     Params: { id: string };
-    Body: { body?: string; author?: string; nextActionOwner?: string; nextActionLabel?: string };
+    Body: {
+      body?: string;
+      author?: string;
+      nextActionOwner?: string;
+      nextActionLabel?: string;
+      visibility?: string;
+      kind?: string;
+      outcome?: string;
+    };
   }>('/api/sentinel/requests/:id/comments', async (req, reply) => {
     const ctx = getActorContext(req.headers);
     if (!hasRole(ctx, 'contributor', 'triager', 'admin')) {
@@ -513,12 +524,32 @@ export function registerSentinelApi(
     }
     const request = requestStore.getRequest(req.params.id);
     if (!request) return reply.status(404).send({ error: 'request not found' });
-    const body = req.body.body?.trim();
-    if (!body) return reply.status(400).send({ error: 'body is required' });
     if (req.body.nextActionOwner !== undefined && !isNextActionOwner(req.body.nextActionOwner)) {
       return reply.status(400).send({ error: 'nextActionOwner must be one of: none, reporter, team' });
     }
-    const comment = requestStore.addComment(req.params.id, body, req.body.author || ctx.actor);
+    if (req.body.visibility !== undefined && !isOneOf(SENTINEL_REQUEST_COMMENT_VISIBILITIES, req.body.visibility)) {
+      return reply
+        .status(400)
+        .send({ error: `visibility must be one of: ${SENTINEL_REQUEST_COMMENT_VISIBILITIES.join(', ')}` });
+    }
+    if (req.body.kind !== undefined && !isOneOf(SENTINEL_REQUEST_COMMENT_KINDS, req.body.kind)) {
+      return reply.status(400).send({ error: `kind must be one of: ${SENTINEL_REQUEST_COMMENT_KINDS.join(', ')}` });
+    }
+    if (req.body.outcome !== undefined && !isOneOf(SENTINEL_CLOSURE_FEEDBACK_OUTCOMES, req.body.outcome)) {
+      return reply
+        .status(400)
+        .send({ error: `outcome must be one of: ${SENTINEL_CLOSURE_FEEDBACK_OUTCOMES.join(', ')}` });
+    }
+    if (!req.body.body?.trim() && req.body.kind !== 'closure_feedback') {
+      return reply.status(400).send({ error: 'body is required' });
+    }
+    const comment = requestStore.addComment(req.params.id, {
+      body: req.body.body,
+      author: req.body.author || ctx.actor,
+      visibility: req.body.visibility as 'internal' | 'public' | undefined,
+      kind: req.body.kind as 'note' | 'status_update' | 'closure_feedback' | undefined,
+      outcome: req.body.outcome as 'solved' | 'partially_solved' | 'not_solved' | undefined,
+    });
     if (req.body.nextActionOwner !== undefined) {
       requestStore.setNextAction(
         req.params.id,
@@ -527,6 +558,32 @@ export function registerSentinelApi(
       );
     }
     return comment;
+  });
+
+  app.post<{
+    Params: { id: string };
+    Body: { outcome?: string; body?: string; actor?: string };
+  }>('/api/sentinel/requests/:id/closure-feedback', async (req, reply) => {
+    const ctx = getActorContext(req.headers);
+    if (!hasRole(ctx, 'contributor', 'triager', 'admin')) {
+      return reply.status(403).send({ error: 'insufficient role for closure feedback' });
+    }
+    if (!isOneOf(SENTINEL_CLOSURE_FEEDBACK_OUTCOMES, req.body.outcome)) {
+      return reply
+        .status(400)
+        .send({ error: `outcome must be one of: ${SENTINEL_CLOSURE_FEEDBACK_OUTCOMES.join(', ')}` });
+    }
+    try {
+      return requestStore.recordClosureFeedback(req.params.id, {
+        outcome: req.body.outcome,
+        body: req.body.body,
+        actor: req.body.actor || ctx.actor,
+      });
+    } catch (err) {
+      const message = errorMessage(err, 'Failed to record closure feedback');
+      if (message === 'request not found') return reply.status(404).send({ error: message });
+      return reply.status(400).send({ error: message });
+    }
   });
 
   app.get<{ Params: { id: string } }>('/api/sentinel/requests/:id/links', async (req, reply) => {
