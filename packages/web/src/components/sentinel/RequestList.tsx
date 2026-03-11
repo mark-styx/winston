@@ -266,7 +266,22 @@ function notificationColor(kind: RequestNotificationInfo['kind']): string {
 const SAVED_VIEW_COPY: Record<RequestSavedView, { label: string; description: string }> = {
   all: { label: 'All requests', description: 'See the full intake stream.' },
   needs_triage: { label: 'Needs triage', description: 'Fresh requests that still need review.' },
-  waiting_on_reply: { label: 'Waiting on reply', description: 'Blocked items that need more input.' },
+  waiting_on_reply: {
+    label: 'Awaiting reporter',
+    description: 'Requests explicitly waiting on reporter follow-up or missing details.',
+  },
+  aging_triage: {
+    label: 'Aging triage',
+    description: 'New or triaged requests sitting too long without decisive movement.',
+  },
+  blocked_too_long: {
+    label: 'Blocked too long',
+    description: 'Blocked work that has gone stale and needs intervention.',
+  },
+  high_risk: {
+    label: 'High risk',
+    description: 'Requests carrying danger-level triage risk signals.',
+  },
   recently_shipped: { label: 'Recently shipped', description: 'Completed requests updated in the last two weeks.' },
 };
 
@@ -360,7 +375,15 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
           }).length;
           return acc;
         },
-        { all: 0, needs_triage: 0, waiting_on_reply: 0, recently_shipped: 0 },
+        {
+          all: 0,
+          needs_triage: 0,
+          waiting_on_reply: 0,
+          aging_triage: 0,
+          blocked_too_long: 0,
+          high_risk: 0,
+          recently_shipped: 0,
+        },
       ),
     [requests],
   );
@@ -970,7 +993,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
             </div>
           )}
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
             {(Object.keys(SAVED_VIEW_COPY) as RequestSavedView[]).map((view) => {
               const active = savedView === view;
               return (

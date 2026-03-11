@@ -1,6 +1,13 @@
 import type { RequestInfo, RequestPriority, RequestStatus, RequestType } from './types.js';
 
-export type RequestSavedView = 'all' | 'needs_triage' | 'waiting_on_reply' | 'recently_shipped';
+export type RequestSavedView =
+  | 'all'
+  | 'needs_triage'
+  | 'waiting_on_reply'
+  | 'aging_triage'
+  | 'blocked_too_long'
+  | 'high_risk'
+  | 'recently_shipped';
 export type RequestLayoutMode = 'list' | 'board';
 
 export interface RequestFilterState {
@@ -32,12 +39,26 @@ const STATUS_LABELS: Record<RequestStatus, string> = {
 
 const BOARD_ORDER: RequestStatus[] = ['new', 'triaged', 'planned', 'in_progress', 'blocked', 'done', 'rejected'];
 
+function hasRiskFlag(request: RequestInfo, code: string): boolean {
+  return request.triage?.riskFlags.some((risk) => risk.code === code) ?? false;
+}
+
+function hasSeverity(request: RequestInfo, severity: 'info' | 'warning' | 'danger'): boolean {
+  return request.triage?.riskFlags.some((risk) => risk.severity === severity) ?? false;
+}
+
 export function matchesSavedView(request: RequestInfo, savedView: RequestSavedView, now = Date.now()): boolean {
   switch (savedView) {
     case 'needs_triage':
       return request.status === 'new';
     case 'waiting_on_reply':
-      return request.status === 'blocked';
+      return hasRiskFlag(request, 'waiting_on_reporter') || request.nextActionOwner === 'reporter';
+    case 'aging_triage':
+      return hasRiskFlag(request, 'awaiting_first_triage') || hasRiskFlag(request, 'triage_aging');
+    case 'blocked_too_long':
+      return hasRiskFlag(request, 'blocked_stale');
+    case 'high_risk':
+      return hasSeverity(request, 'danger');
     case 'recently_shipped':
       return request.status === 'done' && now - Date.parse(request.updatedAt) <= RECENTLY_SHIPPED_WINDOW_MS;
     default:

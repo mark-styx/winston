@@ -12,7 +12,15 @@ export interface RequestWorkspaceUrlState {
   selectedId: string | null;
 }
 
-const REQUEST_SAVED_VIEWS: RequestSavedView[] = ['all', 'needs_triage', 'waiting_on_reply', 'recently_shipped'];
+const REQUEST_SAVED_VIEWS: RequestSavedView[] = [
+  'all',
+  'needs_triage',
+  'waiting_on_reply',
+  'aging_triage',
+  'blocked_too_long',
+  'high_risk',
+  'recently_shipped',
+];
 const REQUEST_LAYOUT_MODES: RequestLayoutMode[] = ['list', 'board'];
 const REQUEST_TYPES: Array<'all' | RequestType> = ['all', 'feature', 'feedback', 'bug'];
 const REQUEST_STATUSES: Array<'all' | RequestStatus> = [

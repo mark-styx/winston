@@ -30,13 +30,13 @@ const requests: RequestInfo[] = [
 describe('requestWorkspaceState', () => {
   it('reads and validates URL state safely', () => {
     const parsed = readRequestWorkspaceState(
-      '?requestsProject=p2&requestsLayout=board&requestsView=needs_triage&requestsStatus=nope&requestsId=r2',
+      '?requestsProject=p2&requestsLayout=board&requestsView=aging_triage&requestsStatus=nope&requestsId=r2',
     );
     const sanitized = sanitizeRequestWorkspaceState(parsed, projects, requests);
 
     expect(sanitized.projectId).toBe('all');
     expect(sanitized.layoutMode).toBe('board');
-    expect(sanitized.savedView).toBe('needs_triage');
+    expect(sanitized.savedView).toBe('aging_triage');
     expect(sanitized.status).toBe('all');
     expect(sanitized.selectedId).toBeNull();
   });
@@ -48,13 +48,13 @@ describe('requestWorkspaceState', () => {
       status: 'blocked',
       priority: 'critical',
       query: 'clipboard',
-      savedView: 'waiting_on_reply',
+      savedView: 'blocked_too_long',
       layoutMode: 'board',
       selectedId: 'r1',
     });
 
     expect(search).toBe(
-      '?token=abc123&x=1&requestsProject=p1&requestsType=bug&requestsStatus=blocked&requestsPriority=critical&requestsQ=clipboard&requestsView=waiting_on_reply&requestsLayout=board&requestsId=r1',
+      '?token=abc123&x=1&requestsProject=p1&requestsType=bug&requestsStatus=blocked&requestsPriority=critical&requestsQ=clipboard&requestsView=blocked_too_long&requestsLayout=board&requestsId=r1',
     );
   });
 

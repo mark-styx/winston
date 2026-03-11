@@ -133,6 +133,32 @@ const requests: RequestInfo[] = [
     createdAt: '2026-03-08T05:00:00.000Z',
     updatedAt: '2026-03-09T05:00:00.000Z',
   },
+  {
+    id: 'r5',
+    projectId: 'p2',
+    type: 'bug',
+    title: 'Blocked deployment follow-up',
+    description: 'The issue is blocked on an external dependency and has been idle too long.',
+    status: 'blocked',
+    priority: 'high',
+    impactArea: 'infra',
+    reporter: 'ops-user',
+    watchers: ['triager-1'],
+    nextActionOwner: 'team',
+    nextActionLabel: 'Need vendor response',
+    triage: {
+      suggestedPriority: 'critical',
+      suggestedImpactArea: 'infra',
+      confidence: 'high',
+      summary: 'Blocked and stale.',
+      rationale: ['Blocked work has gone stale and needs intervention.'],
+      missingInformation: [],
+      riskFlags: [{ code: 'blocked_stale', label: 'Blocked and stale', severity: 'danger' }],
+      themes: ['Automation'],
+    },
+    createdAt: '2026-03-07T05:00:00.000Z',
+    updatedAt: '2026-03-10T05:00:00.000Z',
+  },
 ];
 
 const notifications: RequestNotificationInfo[] = [
@@ -395,6 +421,29 @@ describe('RequestList', () => {
     expect(screen.queryAllByText('Improve terminal split UX')).toHaveLength(0);
   });
 
+  it('applies risk-focused saved views for aging triage, blocked work, and danger items', async () => {
+    render(<RequestList projects={projects} requests={requests} />);
+
+    await waitFor(() => expect(screen.getAllByText('Improve terminal split UX').length).toBeGreaterThan(0));
+
+    fireEvent.click(screen.getByRole('button', { name: /Aging triage/i }));
+    await waitFor(() => expect(screen.getAllByText('Clipboard paste fails').length).toBeGreaterThan(0));
+    expect(screen.getAllByText('Improve terminal split UX').length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: /Blocked deployment follow-up/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Blocked too long/i }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /Blocked deployment follow-up/i })).toBeInTheDocument(),
+    );
+    expect(screen.queryByRole('button', { name: /Clipboard paste fails/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /High risk/i }));
+    await waitFor(() => expect(screen.getAllByText('Blocked deployment follow-up').length).toBeGreaterThan(0));
+    expect(screen.getAllByText('Improve terminal split UX').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Terminal resize layout regression').length).toBeGreaterThan(0);
+    expect(screen.queryAllByText('Shipped compact mode')).toHaveLength(0);
+  });
+
   it('renders board mode grouped by status', async () => {
     render(<RequestList projects={projects} requests={requests} />);
 
@@ -476,7 +525,7 @@ describe('RequestList', () => {
     window.history.replaceState(
       {},
       '',
-      '/?requestsProject=p1&requestsView=needs_triage&requestsLayout=board&requestsQ=terminal&requestsId=r1',
+      '/?requestsProject=p1&requestsView=aging_triage&requestsLayout=board&requestsQ=terminal&requestsId=r1',
     );
 
     const { container } = render(<RequestList projects={projects} requests={requests} />);

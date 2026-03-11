@@ -511,6 +511,7 @@ Delivered so far:
 - Added missing-information detection for thin descriptions, missing repro context, weak impact signal, and missing screenshot evidence
 - Added risk flags for stale new requests, aging triage, blocked items, waiting-on-reporter gaps, multi-blocking reports, and closure confirmation lag
 - Added theme clustering across the current request workspace plus visible risk/detail badges in list and board cards
+- Added risk-focused saved views (`Aging triage`, `Blocked too long`, `High risk`, `Awaiting reporter`) with URL-restorable filtering for faster triage sweeps
 
 ## Testing Strategy
 
