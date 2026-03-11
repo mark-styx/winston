@@ -2,7 +2,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import Dashboard from './Dashboard';
-import type { RequestNotificationInfo } from './types';
+import type { RequestDigestInfo, RequestNotificationInfo } from './types';
 import { useSentinel } from './useSentinel';
 
 vi.mock('./useSentinel', () => ({
@@ -49,6 +49,40 @@ const notifications: RequestNotificationInfo[] = [
     readAt: '2026-03-09T09:00:00.000Z',
   },
 ];
+
+const digest: RequestDigestInfo = {
+  actor: 'local-user',
+  cadence: 'daily',
+  generatedAt: '2026-03-11T09:00:00.000Z',
+  windowStartedAt: '2026-03-10T09:00:00.000Z',
+  lastViewedAt: '2026-03-10T08:00:00.000Z',
+  counts: {
+    changedRequests: 2,
+    unreadNotifications: 1,
+    awaitingReporter: 1,
+    blocked: 1,
+    shipped: 0,
+    highRisk: 1,
+    newSinceLastViewed: 2,
+  },
+  entries: [
+    {
+      requestId: 'r1',
+      projectId: 'p1',
+      requestTitle: 'Improve terminal split UX',
+      status: 'new',
+      priority: 'high',
+      nextActionOwner: 'reporter',
+      updatedAt: '2026-03-09T06:00:00.000Z',
+      lastNotificationAt: '2026-03-09T06:00:00.000Z',
+      notificationCount: 1,
+      unreadCount: 1,
+      kinds: ['next_action'],
+      title: 'Need reporter reply on Improve terminal split UX',
+      message: 'triager-1 set next action to need reporter reply.',
+    },
+  ],
+};
 
 beforeEach(() => {
   window.history.replaceState({}, '', '/');
@@ -152,6 +186,9 @@ beforeEach(() => {
   vi.stubGlobal(
     'fetch',
     vi.fn().mockImplementation((input: string, init?: RequestInit) => {
+      if (input === '/api/sentinel/digest') {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(digest) });
+      }
       if (input === '/api/sentinel/notifications/read') {
         return Promise.resolve({
           ok: true,
@@ -176,14 +213,15 @@ describe('Dashboard', () => {
     render(<Dashboard />);
 
     expect(await screen.findByText('Request inbox')).toBeInTheDocument();
-    expect(screen.getByText('Need reporter reply on Improve terminal split UX')).toBeInTheDocument();
+    expect(await screen.findByText('Digest summary')).toBeInTheDocument();
+    expect(screen.getAllByText('Need reporter reply on Improve terminal split UX').length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: /Requests \(2\) · 1 unread/i })).toBeInTheDocument();
   });
 
   it('opens the requests workspace from an inbox notification and marks it read', async () => {
     render(<Dashboard />);
 
-    fireEvent.click(await screen.findByText('Need reporter reply on Improve terminal split UX'));
+    fireEvent.click((await screen.findAllByText('Need reporter reply on Improve terminal split UX'))[0]!);
 
     await waitFor(() =>
       expect(

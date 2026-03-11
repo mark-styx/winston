@@ -4,6 +4,8 @@ import type {
   RequestAttachmentAnalysisStatus,
   RequestBulkActionResponse,
   RequestClosureFeedbackOutcome,
+  RequestDigestCadence,
+  RequestDigestInfo,
   ProjectInfo,
   RequestCommentInfo,
   RequestCommentVisibility,
@@ -286,6 +288,12 @@ function notificationColor(kind: RequestNotificationInfo['kind']): string {
   }
 }
 
+function digestCadenceLabel(cadence: RequestDigestCadence): string {
+  if (cadence === 'weekly') return 'Weekly digest';
+  if (cadence === 'off') return 'Digest paused';
+  return 'Daily digest';
+}
+
 const SAVED_VIEW_COPY: Record<RequestSavedView, { label: string; description: string }> = {
   all: { label: 'All requests', description: 'See the full intake stream.' },
   needs_triage: { label: 'Needs triage', description: 'Fresh requests that still need review.' },
@@ -345,6 +353,8 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
   const [notifications, setNotifications] = useState<RequestNotificationInfo[]>([]);
   const [notificationFilter, setNotificationFilter] = useState<'unread' | 'all'>('unread');
   const [notificationsBusy, setNotificationsBusy] = useState(false);
+  const [digest, setDigest] = useState<RequestDigestInfo | null>(null);
+  const [digestBusy, setDigestBusy] = useState(false);
   const [shareStatus, setShareStatus] = useState<'copied' | 'failed' | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -633,6 +643,25 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
     }
   }, [projectId]);
 
+  const refreshDigest = useCallback(async () => {
+    setDigestBusy(true);
+    try {
+      const params = new URLSearchParams();
+      if (projectId !== 'all') params.set('projectId', projectId);
+      const res = await fetch(`/api/sentinel/digest${params.toString() ? `?${params.toString()}` : ''}`);
+      if (!res.ok) throw new Error('Failed to load digest');
+      setDigest((await res.json()) as RequestDigestInfo);
+    } catch (err) {
+      setError((current) => current ?? (err instanceof Error ? err.message : 'Failed to load digest'));
+    } finally {
+      setDigestBusy(false);
+    }
+  }, [projectId]);
+
+  const refreshReporterVisibility = useCallback(async () => {
+    await Promise.all([refreshNotifications(), refreshDigest()]);
+  }, [refreshDigest, refreshNotifications]);
+
   const handleTransition = useCallback(
     async (toStatus: RequestStatus, requestedReopenReason?: string) => {
       if (!selected) return;
@@ -654,7 +683,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
         }
         if (isReopen) setReopenReason('');
         onRequestUpdated?.();
-        await refreshNotifications();
+        await refreshReporterVisibility();
         await refreshDetail();
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Transition failed');
@@ -662,7 +691,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
         setBusy(false);
       }
     },
-    [onRequestUpdated, refreshDetail, refreshNotifications, selected],
+    [onRequestUpdated, refreshDetail, refreshReporterVisibility, selected],
   );
 
   const handleAddComment = useCallback(async () => {
@@ -698,7 +727,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
       setNextActionOwner('unchanged');
       setNextActionLabelDraft('');
       onRequestUpdated?.();
-      await refreshNotifications();
+      await refreshReporterVisibility();
       await refreshDetail();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to add comment');
@@ -712,7 +741,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
     nextActionOwner,
     onRequestUpdated,
     refreshDetail,
-    refreshNotifications,
+    refreshReporterVisibility,
     selected,
   ]);
 
@@ -736,7 +765,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
         }
         setClosureFeedbackBody('');
         onRequestUpdated?.();
-        await refreshNotifications();
+        await refreshReporterVisibility();
         await refreshDetail();
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to record closure feedback');
@@ -744,7 +773,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
         setBusy(false);
       }
     },
-    [closureFeedbackBody, onRequestUpdated, refreshDetail, refreshNotifications, selected],
+    [closureFeedbackBody, onRequestUpdated, refreshDetail, refreshReporterVisibility, selected],
   );
 
   const handleToggleWatching = useCallback(async () => {
@@ -762,13 +791,13 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
         throw new Error(body.error ?? `HTTP ${res.status}`);
       }
       onRequestUpdated?.();
-      await refreshNotifications();
+      await refreshReporterVisibility();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update watch state');
     } finally {
       setBusy(false);
     }
-  }, [onRequestUpdated, refreshNotifications, selected]);
+  }, [onRequestUpdated, refreshReporterVisibility, selected]);
 
   const handleSetNextAction = useCallback(
     async (owner: RequestNextActionOwner, label?: string) => {
@@ -786,14 +815,14 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
           throw new Error(body.error ?? `HTTP ${res.status}`);
         }
         onRequestUpdated?.();
-        await refreshNotifications();
+        await refreshReporterVisibility();
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to update next action');
       } finally {
         setBusy(false);
       }
     },
-    [onRequestUpdated, refreshNotifications, selected],
+    [onRequestUpdated, refreshReporterVisibility, selected],
   );
 
   const handleAddLink = useCallback(async () => {
@@ -813,14 +842,14 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
       setLinkExternalId('');
       setLinkUrl('');
       onRequestUpdated?.();
-      await refreshNotifications();
+      await refreshReporterVisibility();
       await refreshDetail();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to add link');
     } finally {
       setBusy(false);
     }
-  }, [linkExternalId, linkType, linkUrl, onRequestUpdated, refreshDetail, refreshNotifications, selected]);
+  }, [linkExternalId, linkType, linkUrl, onRequestUpdated, refreshDetail, refreshReporterVisibility, selected]);
 
   const handleSaveImpact = useCallback(async () => {
     if (!selected) return;
@@ -844,13 +873,13 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
         throw new Error(body.error ?? `HTTP ${res.status}`);
       }
       onRequestUpdated?.();
-      await refreshNotifications();
+      await refreshReporterVisibility();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update impact metadata');
     } finally {
       setBusy(false);
     }
-  }, [affectedScopeDraft, affectedUsersDraft, blockingDraft, onRequestUpdated, refreshNotifications, selected]);
+  }, [affectedScopeDraft, affectedUsersDraft, blockingDraft, onRequestUpdated, refreshReporterVisibility, selected]);
 
   const handleApplyTriageSuggestion = useCallback(
     async (field: 'priority' | 'impactArea') => {
@@ -869,7 +898,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
           throw new Error(body.error ?? `HTTP ${res.status}`);
         }
         onRequestUpdated?.();
-        await refreshNotifications();
+        await refreshReporterVisibility();
         await refreshDetail();
       } catch (err) {
         setError(err instanceof Error ? err.message : `Failed to apply suggested ${field}`);
@@ -877,7 +906,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
         setBusy(false);
       }
     },
-    [onRequestUpdated, refreshDetail, refreshNotifications, selected],
+    [onRequestUpdated, refreshDetail, refreshReporterVisibility, selected],
   );
 
   const handleSetDuplicate = useCallback(async () => {
@@ -895,14 +924,14 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
         throw new Error(body.error ?? `HTTP ${res.status}`);
       }
       onRequestUpdated?.();
-      await refreshNotifications();
+      await refreshReporterVisibility();
       await refreshDetail();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update duplicate link');
     } finally {
       setBusy(false);
     }
-  }, [duplicateCanonicalId, onRequestUpdated, refreshDetail, refreshNotifications, selected]);
+  }, [duplicateCanonicalId, onRequestUpdated, refreshDetail, refreshReporterVisibility, selected]);
 
   const handleToggleRequestSelection = useCallback((requestId: string) => {
     setSelectedRequestIds((current) =>
@@ -942,7 +971,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
         const failedIds = result.results.filter((entry) => !entry.ok).map((entry) => entry.id);
         setSelectedRequestIds(failedIds);
         onRequestUpdated?.();
-        await refreshNotifications();
+        await refreshReporterVisibility();
         await refreshDetail();
         if (result.failed > 0) {
           const firstFailure = result.results.find((entry) => !entry.ok)?.error ?? 'Some requests failed to update';
@@ -954,7 +983,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
         setBusy(false);
       }
     },
-    [onRequestUpdated, refreshDetail, refreshNotifications],
+    [onRequestUpdated, refreshDetail, refreshReporterVisibility],
   );
 
   const handleNotificationRead = useCallback(
@@ -964,9 +993,9 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(input),
       });
-      await refreshNotifications();
+      await refreshReporterVisibility();
     },
-    [refreshNotifications],
+    [refreshReporterVisibility],
   );
 
   const handleSelectNotification = useCallback(
@@ -978,6 +1007,54 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
     },
     [handleNotificationRead],
   );
+
+  const handleDigestCadence = useCallback(
+    async (cadence: RequestDigestCadence) => {
+      setDigestBusy(true);
+      setError(null);
+      try {
+        const res = await fetch('/api/sentinel/digest/preferences', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ cadence }),
+        });
+        if (!res.ok) {
+          const body = (await res.json()) as { error?: string };
+          throw new Error(body.error ?? `HTTP ${res.status}`);
+        }
+        await refreshDigest();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to update digest cadence');
+      } finally {
+        setDigestBusy(false);
+      }
+    },
+    [refreshDigest],
+  );
+
+  const handleDigestViewed = useCallback(async () => {
+    setDigestBusy(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/sentinel/digest/viewed', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+      if (!res.ok) {
+        const body = (await res.json()) as { error?: string };
+        throw new Error(body.error ?? `HTTP ${res.status}`);
+      }
+      await refreshDigest();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to mark digest reviewed');
+    } finally {
+      setDigestBusy(false);
+    }
+  }, [refreshDigest]);
+
+  const handleSelectDigestEntry = useCallback((requestId: string) => {
+    setSelectedId(requestId);
+  }, []);
 
   const handleCopyWorkspaceLink = useCallback(async () => {
     if (typeof window === 'undefined') return;
@@ -1018,8 +1095,8 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
   }, [layoutMode, priority, projectId, q, savedView, selectedId, status, type]);
 
   useEffect(() => {
-    void refreshNotifications();
-  }, [refreshNotifications, requests]);
+    void refreshReporterVisibility();
+  }, [refreshReporterVisibility, requests]);
 
   const inputStyle: React.CSSProperties = {
     width: '100%',
@@ -1502,6 +1579,187 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                 </button>
               ))}
             </div>
+          </div>
+
+          <div
+            style={{
+              border: '1px solid #2f2f35',
+              borderRadius: 14,
+              background: 'rgba(13, 18, 28, 0.88)',
+              padding: 12,
+              display: 'grid',
+              gap: 10,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
+              <div>
+                <div style={{ color: '#f8fafc', fontSize: 13, fontWeight: 700 }}>Digest summary</div>
+                <div style={{ color: '#94a3b8', fontSize: 12, marginTop: 3 }}>
+                  {digest ? digestCadenceLabel(digest.cadence) : 'Daily digest'} for{' '}
+                  {projectId === 'all' ? 'all tracked projects' : (projectMap.get(projectId)?.name ?? 'this project')}
+                </div>
+              </div>
+              <div
+                style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}
+              >
+                {(['off', 'daily', 'weekly'] as const).map((cadence) => {
+                  const active = (digest?.cadence ?? 'daily') === cadence;
+                  return (
+                    <button
+                      key={cadence}
+                      type="button"
+                      disabled={digestBusy}
+                      onClick={() => void handleDigestCadence(cadence)}
+                      style={{
+                        padding: '6px 10px',
+                        borderRadius: 999,
+                        border: `1px solid ${active ? '#2f5b87' : '#3f3f46'}`,
+                        background: active ? 'rgba(37, 99, 235, 0.16)' : 'transparent',
+                        color: active ? '#dbeafe' : '#cbd5e1',
+                        cursor: digestBusy ? 'not-allowed' : 'pointer',
+                        fontSize: 11,
+                        textTransform: 'capitalize',
+                      }}
+                    >
+                      {cadence}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  disabled={digestBusy || !digest}
+                  onClick={() => void handleDigestViewed()}
+                  style={{
+                    padding: '6px 10px',
+                    borderRadius: 999,
+                    border: '1px solid #3f3f46',
+                    background: !digest ? '#18181b' : '#111827',
+                    color: !digest ? '#71717a' : '#e5e7eb',
+                    cursor: digestBusy || !digest ? 'not-allowed' : 'pointer',
+                    fontSize: 11,
+                  }}
+                >
+                  Mark reviewed
+                </button>
+              </div>
+            </div>
+
+            {digest && (
+              <>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <span
+                    style={{
+                      borderRadius: 999,
+                      background: '#111827',
+                      color: '#dbeafe',
+                      padding: '4px 9px',
+                      fontSize: 11,
+                    }}
+                  >
+                    {digest.counts.changedRequests} changed
+                  </span>
+                  <span
+                    style={{
+                      borderRadius: 999,
+                      background: '#1f2937',
+                      color: '#fef3c7',
+                      padding: '4px 9px',
+                      fontSize: 11,
+                    }}
+                  >
+                    {digest.counts.unreadNotifications} unread
+                  </span>
+                  <span
+                    style={{
+                      borderRadius: 999,
+                      background: '#431407',
+                      color: '#fdba74',
+                      padding: '4px 9px',
+                      fontSize: 11,
+                    }}
+                  >
+                    {digest.counts.awaitingReporter} awaiting reporter
+                  </span>
+                  <span
+                    style={{
+                      borderRadius: 999,
+                      background: '#450a0a',
+                      color: '#fecaca',
+                      padding: '4px 9px',
+                      fontSize: 11,
+                    }}
+                  >
+                    {digest.counts.blocked} blocked
+                  </span>
+                  <span
+                    style={{
+                      borderRadius: 999,
+                      background: '#052e16',
+                      color: '#bbf7d0',
+                      padding: '4px 9px',
+                      fontSize: 11,
+                    }}
+                  >
+                    {digest.counts.shipped} shipped
+                  </span>
+                  <span
+                    style={{
+                      borderRadius: 999,
+                      background: '#312e81',
+                      color: '#c7d2fe',
+                      padding: '4px 9px',
+                      fontSize: 11,
+                    }}
+                  >
+                    {digest.counts.newSinceLastViewed} new since review
+                  </span>
+                </div>
+                <div style={{ color: '#94a3b8', fontSize: 12 }}>
+                  Window started {new Date(digest.windowStartedAt).toLocaleString()}
+                  {digest.lastViewedAt ? ` • last reviewed ${new Date(digest.lastViewedAt).toLocaleString()}` : ''}
+                </div>
+                <div style={{ display: 'grid', gap: 8 }}>
+                  {digest.entries.length === 0 ? (
+                    <div style={{ color: '#94a3b8', fontSize: 12 }}>
+                      No request changes in the current digest window.
+                    </div>
+                  ) : (
+                    digest.entries.slice(0, 4).map((entry) => (
+                      <button
+                        key={entry.requestId}
+                        type="button"
+                        onClick={() => handleSelectDigestEntry(entry.requestId)}
+                        style={{
+                          textAlign: 'left',
+                          border: `1px solid ${entry.unreadCount > 0 ? '#2f5b87' : '#2f2f35'}`,
+                          borderRadius: 12,
+                          background: entry.unreadCount > 0 ? 'rgba(17, 37, 64, 0.4)' : 'rgba(18, 18, 18, 0.78)',
+                          padding: 10,
+                          display: 'grid',
+                          gap: 6,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
+                          <div style={{ color: '#f8fafc', fontSize: 12, fontWeight: 700, minWidth: 0 }}>
+                            {entry.title}
+                          </div>
+                          <div style={{ color: '#7dd3fc', fontSize: 11, whiteSpace: 'nowrap' }}>
+                            {entry.unreadCount} unread
+                          </div>
+                        </div>
+                        <div style={{ color: '#cbd5e1', fontSize: 12, lineHeight: 1.45 }}>{entry.message}</div>
+                        <div style={{ color: '#71717a', fontSize: 11 }}>
+                          {entry.requestTitle} • {entry.notificationCount} update
+                          {entry.notificationCount === 1 ? '' : 's'} •{' '}
+                          {new Date(entry.lastNotificationAt).toLocaleString()}
+                        </div>
+                      </button>
+                    ))
+                  )}
+                </div>
+              </>
+            )}
           </div>
         </div>
 

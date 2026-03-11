@@ -2,7 +2,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import RequestList from './RequestList';
-import type { ProjectInfo, RequestInfo, RequestNotificationInfo } from './types';
+import type { ProjectInfo, RequestDigestInfo, RequestInfo, RequestNotificationInfo } from './types';
 
 const projects: ProjectInfo[] = [
   { id: 'p1', name: 'Winston', path: '/Users/mark/sentinel/winston', createdAt: '2026-03-08T00:00:00.000Z' },
@@ -189,6 +189,55 @@ const notifications: RequestNotificationInfo[] = [
   },
 ];
 
+const digest: RequestDigestInfo = {
+  actor: 'local-user',
+  cadence: 'daily',
+  generatedAt: '2026-03-11T09:00:00.000Z',
+  windowStartedAt: '2026-03-10T09:00:00.000Z',
+  lastViewedAt: '2026-03-10T08:00:00.000Z',
+  counts: {
+    changedRequests: 2,
+    unreadNotifications: 1,
+    awaitingReporter: 1,
+    blocked: 0,
+    shipped: 1,
+    highRisk: 1,
+    newSinceLastViewed: 2,
+  },
+  entries: [
+    {
+      requestId: 'r1',
+      projectId: 'p1',
+      requestTitle: 'Improve terminal split UX',
+      status: 'new',
+      priority: 'high',
+      nextActionOwner: 'reporter',
+      updatedAt: '2026-03-09T06:00:00.000Z',
+      lastNotificationAt: '2026-03-09T06:00:00.000Z',
+      notificationCount: 1,
+      unreadCount: 1,
+      kinds: ['next_action'],
+      title: 'Need reporter reply on Improve terminal split UX',
+      message: 'triager-1 set next action to need reporter reply.',
+    },
+    {
+      requestId: 'r3',
+      projectId: 'p1',
+      requestTitle: 'Shipped compact mode',
+      status: 'done',
+      priority: 'low',
+      nextActionOwner: 'none',
+      updatedAt: '2026-03-09T08:00:00.000Z',
+      lastNotificationAt: '2026-03-09T08:00:00.000Z',
+      notificationCount: 1,
+      unreadCount: 0,
+      kinds: ['status_changed'],
+      title: 'Request shipped: Shipped compact mode',
+      message: 'admin-1 changed status to done.',
+    },
+  ],
+};
+
 beforeEach(() => {
   window.history.replaceState({}, '', '/');
   Object.defineProperty(window.navigator, 'clipboard', {
@@ -200,6 +249,15 @@ beforeEach(() => {
   vi.stubGlobal(
     'fetch',
     vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (url.includes('/digest/preferences')) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ actor: 'local-user', cadence: 'weekly' }) });
+      }
+      if (url.includes('/digest/viewed')) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ actor: 'local-user' }) });
+      }
+      if (url.includes('/digest')) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(digest) });
+      }
       if (url.includes('/notifications/read')) {
         return Promise.resolve({
           ok: true,
@@ -332,7 +390,7 @@ describe('RequestList', () => {
     expect(screen.getAllByText('Need reporter reply').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Watching').length).toBeGreaterThan(0);
     expect(screen.getByText('Reporter visibility')).toBeInTheDocument();
-    expect(screen.getByText('Need reporter reply on Improve terminal split UX')).toBeInTheDocument();
+    expect(screen.getAllByText('Need reporter reply on Improve terminal split UX').length).toBeGreaterThan(0);
 
     const selects = container.querySelectorAll('select');
     fireEvent.change(selects[0]!, { target: { value: 'p1' } });
@@ -802,9 +860,9 @@ describe('RequestList', () => {
     render(<RequestList projects={projects} requests={requests} />);
 
     await waitFor(() =>
-      expect(screen.getByText('Need reporter reply on Improve terminal split UX')).toBeInTheDocument(),
+      expect(screen.getAllByText('Need reporter reply on Improve terminal split UX').length).toBeGreaterThan(0),
     );
-    fireEvent.click(screen.getByText('Need reporter reply on Improve terminal split UX'));
+    fireEvent.click(screen.getAllByText('Need reporter reply on Improve terminal split UX')[0]!);
 
     await waitFor(() =>
       expect(
@@ -819,5 +877,28 @@ describe('RequestList', () => {
       ).toBe(true),
     );
     expect(screen.getAllByText('Improve terminal split UX').length).toBeGreaterThan(0);
+  });
+
+  it('renders digest summary and updates cadence', async () => {
+    render(<RequestList projects={projects} requests={requests} />);
+
+    expect(await screen.findByText('Digest summary')).toBeInTheDocument();
+    expect(screen.getByText('2 changed')).toBeInTheDocument();
+    expect(screen.getByText('2 new since review')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'weekly' }));
+
+    await waitFor(() =>
+      expect(
+        vi
+          .mocked(fetch)
+          .mock.calls.some(
+            ([input, init]) =>
+              input === '/api/sentinel/digest/preferences' &&
+              (init as RequestInit | undefined)?.method === 'POST' &&
+              (init as RequestInit | undefined)?.body === JSON.stringify({ cadence: 'weekly' }),
+          ),
+      ).toBe(true),
+    );
   });
 });

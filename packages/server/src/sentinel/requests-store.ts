@@ -158,6 +158,7 @@ export interface SentinelRequestAuditEntry {
 }
 
 export type SentinelRequestNotificationKind = 'status_changed' | 'comment_added' | 'next_action' | 'linked_work';
+export type SentinelRequestDigestCadence = 'off' | 'daily' | 'weekly';
 
 export interface SentinelRequestNotification {
   id: string;
@@ -171,6 +172,48 @@ export interface SentinelRequestNotification {
   eventType: SentinelRequestRealtimeEventType;
   createdAt: string;
   readAt?: string;
+}
+
+export interface SentinelRequestDigestPreference {
+  actor: string;
+  cadence: SentinelRequestDigestCadence;
+  updatedAt: string;
+  lastViewedAt?: string;
+}
+
+export interface SentinelRequestDigestEntry {
+  requestId: string;
+  projectId: string;
+  requestTitle: string;
+  status: SentinelRequestStatus;
+  priority: SentinelRequestPriority;
+  nextActionOwner: SentinelRequestNextActionOwner;
+  updatedAt: string;
+  lastNotificationAt: string;
+  notificationCount: number;
+  unreadCount: number;
+  kinds: SentinelRequestNotificationKind[];
+  title: string;
+  message: string;
+}
+
+export interface SentinelRequestDigest {
+  actor: string;
+  cadence: SentinelRequestDigestCadence;
+  generatedAt: string;
+  windowStartedAt: string;
+  projectId?: string;
+  lastViewedAt?: string;
+  counts: {
+    changedRequests: number;
+    unreadNotifications: number;
+    awaitingReporter: number;
+    blocked: number;
+    shipped: number;
+    highRisk: number;
+    newSinceLastViewed: number;
+  };
+  entries: SentinelRequestDigestEntry[];
 }
 
 export type SentinelRequestRealtimeEventType =
@@ -263,6 +306,10 @@ export interface NotificationQuery {
   unreadOnly?: boolean;
 }
 
+export interface DigestQuery {
+  projectId?: string;
+}
+
 function nowIso(): string {
   return new Date().toISOString();
 }
@@ -312,6 +359,7 @@ export class SentinelRequestStore {
   private readonly links = new Map<string, SentinelRequestLink[]>();
   private readonly attachments = new Map<string, SentinelRequestAttachment[]>();
   private readonly notifications = new Map<string, SentinelRequestNotification[]>();
+  private readonly digestPreferences = new Map<string, SentinelRequestDigestPreference>();
   private readonly auditEntries: SentinelRequestAuditEntry[] = [];
   private readonly listeners = new Set<SentinelRequestRealtimeListener>();
 
@@ -497,6 +545,109 @@ export class SentinelRequestStore {
       })
       .slice()
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  getDigestPreference(actor: string): SentinelRequestDigestPreference {
+    const normalizedActor = actor.trim() || 'local-user';
+    return (
+      this.digestPreferences.get(normalizedActor) ?? {
+        actor: normalizedActor,
+        cadence: 'daily',
+        updatedAt: nowIso(),
+      }
+    );
+  }
+
+  setDigestPreference(
+    actor: string,
+    input: { cadence: SentinelRequestDigestCadence },
+  ): SentinelRequestDigestPreference {
+    const existing = this.getDigestPreference(actor);
+    const updated: SentinelRequestDigestPreference = {
+      ...existing,
+      cadence: input.cadence,
+      updatedAt: nowIso(),
+    };
+    this.digestPreferences.set(updated.actor, updated);
+    return updated;
+  }
+
+  markDigestViewed(actor: string): SentinelRequestDigestPreference {
+    const existing = this.getDigestPreference(actor);
+    const updated: SentinelRequestDigestPreference = {
+      ...existing,
+      lastViewedAt: nowIso(),
+      updatedAt: nowIso(),
+    };
+    this.digestPreferences.set(updated.actor, updated);
+    return updated;
+  }
+
+  buildDigest(actor: string, query: DigestQuery = {}): SentinelRequestDigest {
+    const preference = this.getDigestPreference(actor);
+    const generatedAt = nowIso();
+    const lookbackMs = preference.cadence === 'weekly' ? 7 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000;
+    const windowStartedAt = new Date(Date.now() - lookbackMs).toISOString();
+    const notifications = this.listNotifications(preference.actor, {
+      projectId: query.projectId,
+    }).filter((notification) => notification.createdAt >= windowStartedAt);
+    const grouped = new Map<string, SentinelRequestNotification[]>();
+    for (const notification of notifications) {
+      const existing = grouped.get(notification.requestId) ?? [];
+      existing.push(notification);
+      grouped.set(notification.requestId, existing);
+    }
+
+    const entries: SentinelRequestDigestEntry[] = [];
+    for (const [requestId, requestNotifications] of grouped.entries()) {
+      const request = this.getRequestView(requestId);
+      if (!request) continue;
+      const sorted = requestNotifications.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      const newest = sorted[0]!;
+      const kinds = [...new Set(sorted.map((notification) => notification.kind))];
+      entries.push({
+        requestId,
+        projectId: request.projectId,
+        requestTitle: request.title,
+        status: request.status,
+        priority: request.priority,
+        nextActionOwner: request.nextActionOwner,
+        updatedAt: request.updatedAt,
+        lastNotificationAt: newest.createdAt,
+        notificationCount: sorted.length,
+        unreadCount: sorted.filter((notification) => !notification.readAt).length,
+        kinds,
+        title: newest.title,
+        message: newest.message,
+      });
+    }
+
+    entries.sort((left, right) => {
+      if (right.unreadCount !== left.unreadCount) return right.unreadCount - left.unreadCount;
+      return right.lastNotificationAt.localeCompare(left.lastNotificationAt);
+    });
+
+    return {
+      actor: preference.actor,
+      cadence: preference.cadence,
+      generatedAt,
+      windowStartedAt,
+      projectId: query.projectId,
+      lastViewedAt: preference.lastViewedAt,
+      counts: {
+        changedRequests: entries.length,
+        unreadNotifications: entries.reduce((total, entry) => total + entry.unreadCount, 0),
+        awaitingReporter: entries.filter((entry) => entry.nextActionOwner === 'reporter').length,
+        blocked: entries.filter((entry) => entry.status === 'blocked').length,
+        shipped: entries.filter((entry) => entry.status === 'done').length,
+        highRisk: entries.filter((entry) => (this.getRequestView(entry.requestId)?.triage.riskFlags.length ?? 0) > 0)
+          .length,
+        newSinceLastViewed: preference.lastViewedAt
+          ? entries.filter((entry) => entry.lastNotificationAt > preference.lastViewedAt!).length
+          : entries.length,
+      },
+      entries,
+    };
   }
 
   markNotificationsRead(
@@ -1374,3 +1525,4 @@ export const SENTINEL_REQUEST_COMMENT_VISIBILITIES = ['internal', 'public'] as c
 export const SENTINEL_REQUEST_COMMENT_KINDS = ['note', 'status_update', 'closure_feedback'] as const;
 export const SENTINEL_CLOSURE_FEEDBACK_OUTCOMES = ['solved', 'partially_solved', 'not_solved'] as const;
 export const SENTINEL_LINK_TYPES = ['session', 'proposal', 'campaign', 'pr', 'commit', 'doc'] as const;
+export const SENTINEL_REQUEST_DIGEST_CADENCES = ['off', 'daily', 'weekly'] as const;

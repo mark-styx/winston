@@ -285,6 +285,39 @@ describe('SentinelRequestStore realtime events', () => {
     expect(store.listNotifications('reporter-1', { unreadOnly: true })).toHaveLength(0);
   });
 
+  it('builds digest summaries and tracks reviewed checkpoints', () => {
+    const store = new SentinelRequestStore('/tmp/winston');
+    const projectId = store.listProjects()[0]!.id;
+    const request = store.createRequest({
+      projectId,
+      type: 'feedback',
+      title: 'Need digest summaries',
+      reporter: 'reporter-1',
+    });
+
+    store.setWatching(request.id, 'triager-1', true, 'triager-1');
+    store.setNextAction(request.id, { owner: 'reporter', label: 'Need logs' }, 'triager-1');
+    store.updateRequest(request.id, { status: 'blocked' }, 'triager-1');
+
+    const initialDigest = store.buildDigest('reporter-1');
+    expect(initialDigest.cadence).toBe('daily');
+    expect(initialDigest.counts.changedRequests).toBe(1);
+    expect(initialDigest.counts.awaitingReporter).toBe(1);
+    expect(initialDigest.counts.blocked).toBe(1);
+    expect(initialDigest.counts.newSinceLastViewed).toBe(1);
+
+    const preference = store.setDigestPreference('reporter-1', { cadence: 'weekly' });
+    expect(preference.cadence).toBe('weekly');
+
+    const reviewed = store.markDigestViewed('reporter-1');
+    expect(reviewed.lastViewedAt).toBeTruthy();
+
+    const reviewedDigest = store.buildDigest('reporter-1');
+    expect(reviewedDigest.cadence).toBe('weekly');
+    expect(reviewedDigest.lastViewedAt).toBe(reviewed.lastViewedAt);
+    expect(reviewedDigest.counts.newSinceLastViewed).toBe(0);
+  });
+
   it('finds similar requests and rolls duplicate impact into a canonical request', () => {
     const store = new SentinelRequestStore('/tmp/winston');
     const projectId = store.listProjects()[0]!.id;

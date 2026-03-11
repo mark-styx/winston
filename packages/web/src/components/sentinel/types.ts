@@ -387,6 +387,7 @@ export interface RequestRealtimeEvent {
 }
 
 export type RequestNotificationKind = 'status_changed' | 'comment_added' | 'next_action' | 'linked_work';
+export type RequestDigestCadence = 'off' | 'daily' | 'weekly';
 
 export interface RequestNotificationInfo {
   id: string;
@@ -400,6 +401,48 @@ export interface RequestNotificationInfo {
   eventType: RequestRealtimeEventType;
   createdAt: string;
   readAt?: string;
+}
+
+export interface RequestDigestPreferenceInfo {
+  actor: string;
+  cadence: RequestDigestCadence;
+  updatedAt: string;
+  lastViewedAt?: string;
+}
+
+export interface RequestDigestEntryInfo {
+  requestId: string;
+  projectId: string;
+  requestTitle: string;
+  status: RequestStatus;
+  priority: RequestPriority;
+  nextActionOwner: RequestNextActionOwner;
+  updatedAt: string;
+  lastNotificationAt: string;
+  notificationCount: number;
+  unreadCount: number;
+  kinds: RequestNotificationKind[];
+  title: string;
+  message: string;
+}
+
+export interface RequestDigestInfo {
+  actor: string;
+  cadence: RequestDigestCadence;
+  generatedAt: string;
+  windowStartedAt: string;
+  projectId?: string;
+  lastViewedAt?: string;
+  counts: {
+    changedRequests: number;
+    unreadNotifications: number;
+    awaitingReporter: number;
+    blocked: number;
+    shipped: number;
+    highRisk: number;
+    newSinceLastViewed: number;
+  };
+  entries: RequestDigestEntryInfo[];
 }
 
 export interface RequestCommentInfo {

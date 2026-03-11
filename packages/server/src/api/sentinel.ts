@@ -5,6 +5,7 @@ import type { WinstonConfig } from '../config.js';
 import { SentinelClient } from '../sentinel/client.js';
 import {
   SENTINEL_CLOSURE_FEEDBACK_OUTCOMES,
+  SENTINEL_REQUEST_DIGEST_CADENCES,
   SENTINEL_IMPACT_AREAS,
   SENTINEL_LINK_TYPES,
   SENTINEL_REQUEST_COMMENT_KINDS,
@@ -215,6 +216,32 @@ export function registerSentinelApi(
       projectId: req.query.projectId?.trim() || undefined,
       unreadOnly: req.query.unreadOnly === '1' || req.query.unreadOnly === 'true',
     });
+  });
+
+  app.get<{
+    Querystring: { projectId?: string };
+  }>('/api/sentinel/digest', async (req) => {
+    const ctx = getActorContext(req.headers);
+    return requestStore.buildDigest(ctx.actor, {
+      projectId: req.query.projectId?.trim() || undefined,
+    });
+  });
+
+  app.post<{
+    Body: { cadence?: string };
+  }>('/api/sentinel/digest/preferences', async (req, reply) => {
+    const ctx = getActorContext(req.headers);
+    if (!isOneOf(SENTINEL_REQUEST_DIGEST_CADENCES, req.body.cadence)) {
+      return reply.status(400).send({
+        error: `cadence must be one of: ${SENTINEL_REQUEST_DIGEST_CADENCES.join(', ')}`,
+      });
+    }
+    return requestStore.setDigestPreference(ctx.actor, { cadence: req.body.cadence });
+  });
+
+  app.post('/api/sentinel/digest/viewed', async (req) => {
+    const ctx = getActorContext(req.headers);
+    return requestStore.markDigestViewed(ctx.actor);
   });
 
   app.post<{

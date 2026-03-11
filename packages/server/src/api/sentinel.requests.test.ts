@@ -822,6 +822,86 @@ describe('Sentinel request tracking API', () => {
     expect(bulkNextAction.results[0]?.request?.nextActionLabel).toBe('Need screenshots');
   });
 
+  it('returns digest summaries and updates digest preferences', async () => {
+    const reporter = 'reporter-digest';
+    const triager = 'triager-digest';
+    const projectsRes = await app.inject({ method: 'GET', url: '/api/sentinel/projects' });
+    const projectId = (projectsRes.json() as Array<{ id: string }>)[0]!.id;
+
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/sentinel/requests',
+      headers: { 'x-sentinel-role': 'contributor', 'x-sentinel-actor': reporter },
+      payload: { projectId, type: 'feedback', title: 'Need digest updates' },
+    });
+    expect(createRes.statusCode).toBe(200);
+    const created = createRes.json() as { id: string };
+
+    await app.inject({
+      method: 'POST',
+      url: `/api/sentinel/requests/${created.id}/next-action`,
+      headers: { 'x-sentinel-role': 'triager', 'x-sentinel-actor': triager },
+      payload: { owner: 'reporter', label: 'Need video capture' },
+    });
+    await app.inject({
+      method: 'POST',
+      url: `/api/sentinel/requests/${created.id}/transition`,
+      headers: { 'x-sentinel-role': 'triager', 'x-sentinel-actor': triager },
+      payload: { toStatus: 'triaged' },
+    });
+    await app.inject({
+      method: 'POST',
+      url: `/api/sentinel/requests/${created.id}/transition`,
+      headers: { 'x-sentinel-role': 'triager', 'x-sentinel-actor': triager },
+      payload: { toStatus: 'blocked' },
+    });
+
+    const digestRes = await app.inject({
+      method: 'GET',
+      url: `/api/sentinel/digest?projectId=${projectId}`,
+      headers: { 'x-sentinel-role': 'contributor', 'x-sentinel-actor': reporter },
+    });
+    expect(digestRes.statusCode).toBe(200);
+    const digest = digestRes.json() as {
+      cadence: string;
+      counts: { changedRequests: number; awaitingReporter: number; blocked: number; newSinceLastViewed: number };
+      entries: Array<{ requestId: string; unreadCount: number }>;
+    };
+    expect(digest.cadence).toBe('daily');
+    expect(digest.counts.changedRequests).toBe(1);
+    expect(digest.counts.awaitingReporter).toBe(0);
+    expect(digest.counts.blocked).toBe(1);
+    expect(digest.entries[0]?.requestId).toBe(created.id);
+    expect(digest.entries[0]?.unreadCount).toBeGreaterThan(0);
+
+    const prefRes = await app.inject({
+      method: 'POST',
+      url: '/api/sentinel/digest/preferences',
+      headers: { 'x-sentinel-role': 'contributor', 'x-sentinel-actor': reporter },
+      payload: { cadence: 'weekly' },
+    });
+    expect(prefRes.statusCode).toBe(200);
+    expect((prefRes.json() as { cadence: string }).cadence).toBe('weekly');
+
+    const viewedRes = await app.inject({
+      method: 'POST',
+      url: '/api/sentinel/digest/viewed',
+      headers: { 'x-sentinel-role': 'contributor', 'x-sentinel-actor': reporter },
+    });
+    expect(viewedRes.statusCode).toBe(200);
+    expect((viewedRes.json() as { lastViewedAt?: string }).lastViewedAt).toBeTruthy();
+
+    const reviewedDigestRes = await app.inject({
+      method: 'GET',
+      url: `/api/sentinel/digest?projectId=${projectId}`,
+      headers: { 'x-sentinel-role': 'contributor', 'x-sentinel-actor': reporter },
+    });
+    expect(reviewedDigestRes.statusCode).toBe(200);
+    const reviewedDigest = reviewedDigestRes.json() as { cadence: string; counts: { newSinceLastViewed: number } };
+    expect(reviewedDigest.cadence).toBe('weekly');
+    expect(reviewedDigest.counts.newSinceLastViewed).toBe(0);
+  });
+
   it('analyzes screenshots and stores request attachments', async () => {
     analyzeCalls = 0;
     const projectsRes = await app.inject({ method: 'GET', url: '/api/sentinel/projects' });

@@ -13,7 +13,7 @@ import ElectionStatus from './ElectionStatus';
 import RequestList from './RequestList';
 import ActiveCampaignStrip from './ActiveCampaignStrip';
 import type { CampaignSavedView } from './campaigns';
-import type { RequestNotificationInfo } from './types';
+import type { RequestDigestInfo, RequestNotificationInfo } from './types';
 import { DEFAULT_REQUEST_WORKSPACE_STATE, buildRequestWorkspaceSearch } from './requestWorkspaceState';
 
 function formatBytes(bytes: number): string {
@@ -64,6 +64,7 @@ export default function Dashboard() {
   const [requestNotifications, setRequestNotifications] = useState<RequestNotificationInfo[]>([]);
   const [requestNotificationFilter, setRequestNotificationFilter] = useState<'unread' | 'all'>('unread');
   const [requestNotificationsBusy, setRequestNotificationsBusy] = useState(false);
+  const [requestDigest, setRequestDigest] = useState<RequestDigestInfo | null>(null);
   const [activeTab, setActiveTab] = useState<
     'overview' | 'jobs' | 'sessions' | 'proposals' | 'campaigns' | 'requests' | 'metrics'
   >('overview');
@@ -121,10 +122,21 @@ export default function Dashboard() {
     }
   }, []);
 
+  const refreshRequestDigest = useCallback(async () => {
+    try {
+      const res = await fetch('/api/sentinel/digest');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      setRequestDigest((await res.json()) as RequestDigestInfo);
+    } catch {
+      // Keep dashboard usable even when digest fetch fails.
+    }
+  }, []);
+
   const handleRefreshDashboard = useCallback(() => {
     refresh();
     void refreshRequestNotifications();
-  }, [refresh, refreshRequestNotifications]);
+    void refreshRequestDigest();
+  }, [refresh, refreshRequestDigest, refreshRequestNotifications]);
 
   const openCampaignsView = useCallback((view: CampaignSavedView) => {
     setCampaignSavedView(view);
@@ -149,12 +161,12 @@ export default function Dashboard() {
   );
 
   const openRequestView = useCallback(
-    async (notification: RequestNotificationInfo) => {
+    async (input: { projectId: string; requestId: string; notificationId?: string; readAt?: string }) => {
       if (typeof window !== 'undefined') {
         const nextSearch = buildRequestWorkspaceSearch(window.location.search, {
           ...DEFAULT_REQUEST_WORKSPACE_STATE,
-          projectId: notification.projectId,
-          selectedId: notification.requestId,
+          projectId: input.projectId,
+          selectedId: input.requestId,
         });
         const nextUrl = `${window.location.pathname}${nextSearch}${window.location.hash}`;
         window.history.replaceState({}, '', nextUrl);
@@ -163,8 +175,8 @@ export default function Dashboard() {
         }
       }
       setActiveTab('requests');
-      if (!notification.readAt) {
-        await markRequestNotificationsRead({ ids: [notification.id] });
+      if (input.notificationId && !input.readAt) {
+        await markRequestNotificationsRead({ ids: [input.notificationId] });
       }
     },
     [activeTab, markRequestNotificationsRead],
@@ -172,12 +184,14 @@ export default function Dashboard() {
 
   useEffect(() => {
     void refreshRequestNotifications();
-  }, [refreshRequestNotifications]);
+    void refreshRequestDigest();
+  }, [refreshRequestDigest, refreshRequestNotifications]);
 
   useEffect(() => {
     if (requestEvents.length === 0) return;
     void refreshRequestNotifications();
-  }, [requestEvents.length, refreshRequestNotifications]);
+    void refreshRequestDigest();
+  }, [requestEvents.length, refreshRequestDigest, refreshRequestNotifications]);
 
   if (loading && !cluster) {
     return (
@@ -526,7 +540,14 @@ export default function Dashboard() {
                     <button
                       key={notification.id}
                       type="button"
-                      onClick={() => void openRequestView(notification)}
+                      onClick={() =>
+                        void openRequestView({
+                          projectId: notification.projectId,
+                          requestId: notification.requestId,
+                          notificationId: notification.id,
+                          readAt: notification.readAt,
+                        })
+                      }
                       style={{
                         textAlign: 'left',
                         border: `1px solid ${notification.readAt ? '#2f2f35' : '#2f5b87'}`,
@@ -589,6 +610,123 @@ export default function Dashboard() {
                 )}
               </div>
             </section>
+
+            {requestDigest && (
+              <section
+                style={{
+                  border: '1px solid #2f2f35',
+                  borderRadius: 14,
+                  background: 'rgba(13, 18, 28, 0.88)',
+                  padding: 14,
+                  display: 'grid',
+                  gap: 10,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: 14, color: '#f8fafc' }}>Digest summary</h3>
+                    <div style={{ color: '#94a3b8', fontSize: 12, marginTop: 3 }}>
+                      {requestDigest.cadence === 'weekly'
+                        ? 'Weekly'
+                        : requestDigest.cadence === 'off'
+                          ? 'Paused'
+                          : 'Daily'}{' '}
+                      watcher summary
+                    </div>
+                  </div>
+                  <div style={{ color: '#94a3b8', fontSize: 12 }}>
+                    {requestDigest.counts.newSinceLastViewed} new since review
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <span
+                    style={{
+                      borderRadius: 999,
+                      background: '#111827',
+                      color: '#dbeafe',
+                      padding: '4px 9px',
+                      fontSize: 11,
+                    }}
+                  >
+                    {requestDigest.counts.changedRequests} changed
+                  </span>
+                  <span
+                    style={{
+                      borderRadius: 999,
+                      background: '#1f2937',
+                      color: '#fef3c7',
+                      padding: '4px 9px',
+                      fontSize: 11,
+                    }}
+                  >
+                    {requestDigest.counts.unreadNotifications} unread
+                  </span>
+                  <span
+                    style={{
+                      borderRadius: 999,
+                      background: '#431407',
+                      color: '#fdba74',
+                      padding: '4px 9px',
+                      fontSize: 11,
+                    }}
+                  >
+                    {requestDigest.counts.awaitingReporter} awaiting reporter
+                  </span>
+                  <span
+                    style={{
+                      borderRadius: 999,
+                      background: '#450a0a',
+                      color: '#fecaca',
+                      padding: '4px 9px',
+                      fontSize: 11,
+                    }}
+                  >
+                    {requestDigest.counts.blocked} blocked
+                  </span>
+                </div>
+                <div style={{ display: 'grid', gap: 8 }}>
+                  {requestDigest.entries.length === 0 ? (
+                    <div style={{ color: '#94a3b8', fontSize: 12 }}>No digest activity in the current window.</div>
+                  ) : (
+                    requestDigest.entries.slice(0, 3).map((entry) => (
+                      <button
+                        key={entry.requestId}
+                        type="button"
+                        onClick={() => void openRequestView({ projectId: entry.projectId, requestId: entry.requestId })}
+                        style={{
+                          textAlign: 'left',
+                          border: `1px solid ${entry.unreadCount > 0 ? '#2f5b87' : '#2f2f35'}`,
+                          borderRadius: 12,
+                          background: entry.unreadCount > 0 ? 'rgba(17, 37, 64, 0.4)' : 'rgba(18, 18, 18, 0.78)',
+                          padding: 10,
+                          display: 'grid',
+                          gap: 6,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            gap: 8,
+                            color: '#f8fafc',
+                            fontSize: 12,
+                          }}
+                        >
+                          <span>{entry.title}</span>
+                          <span style={{ color: '#7dd3fc' }}>{entry.unreadCount} unread</span>
+                        </div>
+                        <div style={{ color: '#cbd5e1', fontSize: 12 }}>{entry.message}</div>
+                        <div style={{ color: '#64748b', fontSize: 11 }}>
+                          {projectNameById.get(entry.projectId) ?? entry.projectId} •{' '}
+                          {new Date(entry.lastNotificationAt).toLocaleString()}
+                        </div>
+                      </button>
+                    ))
+                  )}
+                </div>
+              </section>
+            )}
 
             {/* Bottom row: jobs + cost + election */}
             <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: 12 }}>

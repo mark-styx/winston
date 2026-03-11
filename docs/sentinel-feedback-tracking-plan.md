@@ -28,10 +28,9 @@ Current gaps:
 
 - Intake still needs to feel safe and obvious for non-technical users.
 - Screenshot parsing still degrades on non-macOS hosts without a local OCR path.
-- Request workspace state is now URL-addressable and shareable, but there is still no global request permalink entry point outside the Requests workspace.
-- Watchers now have an in-app notification feed, but digest delivery and global notification surfacing are still missing.
-- Request-to-work linkage is present, but not promoted as a plain-language progress model for reporters.
-- Duplicate detection, impact aggregation, and public-facing status updates are still missing.
+- Request workspace still lacks a simpler reporter-only portal for non-technical users.
+- Request-to-work linkage needs deeper execution context, not just milestone badges.
+- Duplicate detection and impact aggregation are present, but merge/link ergonomics can still improve.
 
 ## Product Scope (v1)
 
@@ -181,6 +180,11 @@ Delivered in Winston:
   - linked work
 - The Requests workspace now includes an in-app notification feed with unread counts, unread/all filtering, and mark-read actions
 - Notification copy is now plain-language enough for reporter use instead of raw Sentinel event names
+- Digest summaries now roll watcher updates into a daily/weekly summary model with:
+  - cadence preference (`off`, `daily`, `weekly`)
+  - reviewed checkpoint tracking
+  - changed-request counts and reporter/blocker rollups
+  - request-level digest entries in both the Requests workspace and the Sentinel dashboard overview
 
 ### P6. Permissions + Audit
 
@@ -578,6 +582,7 @@ Soak:
 - [x] Add OCR fallback for models that do not support vision natively.
 - [x] Add in-app notification feed and unread state for watchers.
 - [x] Surface request notifications in the main Sentinel dashboard outside the Requests workspace.
+- [x] Add digest summaries with cadence preferences and reviewed checkpoints for watchers.
 - [x] Add URL-restorable request workspace views and copy-link support.
 - [x] Promote request-to-work progress in list/detail views with plain-language execution states.
 - [x] Add duplicate detection and impact aggregation during intake and triage.
