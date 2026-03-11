@@ -530,6 +530,152 @@ Delivered so far:
 - Added risk-focused saved views (`Aging triage`, `Blocked too long`, `High risk`, `Awaiting reporter`) with URL-restorable filtering for faster triage sweeps
 - Added queue-oriented bulk actions in the request workspace so operators can select visible requests and move them across triage/follow-up states without opening each item individually
 
+Planned next slice: Optional LLM refinement
+
+Problem:
+
+- The current triage assistant is reliable and cheap, but it is still bounded by keyword and rule-based inference.
+- Operators will eventually want better phrasing, richer missing-info prompts, and smarter duplicate/theme interpretation without giving the model authority to mutate request state on its own.
+
+Design principles:
+
+- Deterministic analysis remains the baseline and always runs first.
+- LLM output is advisory only and never writes priority, impact area, status, or ownership automatically.
+- If the model is unavailable, slow, or low-confidence, the UI falls back cleanly to deterministic triage with no degraded core workflow.
+- Refinement should be explainable: operators need to see what the model suggested, why, and whether it conflicts with the deterministic result.
+
+Phase 1. Data model and backend seam
+
+Deliver:
+
+- Extend triage payloads with an optional `llmRefinement` block:
+  - `status`: `idle | pending | complete | failed`
+  - `generatedAt`
+  - `summary`
+  - `suggestedPriority`
+  - `suggestedImpactArea`
+  - `missingInformation`
+  - `themes`
+  - `duplicateHints`
+  - `rationale`
+  - `confidence`
+  - `warnings`
+- Keep the current deterministic `triage` object untouched and authoritative for baseline rendering.
+- Add a server helper such as `refineRequestTriageWithLlm(...)` that accepts:
+  - canonical request fields
+  - attachment analysis summaries/extracted text
+  - deterministic triage output
+  - a bounded list of nearby requests for duplicate/theme context
+
+Acceptance criteria:
+
+- Existing request list/detail UI works without any LLM config.
+- The server can return a request with deterministic triage only, or deterministic triage plus refinement metadata, without changing consumers.
+
+Phase 2. Prompting and safety contract
+
+Deliver:
+
+- Prompt the model to refine only these advisory outputs:
+  - better natural-language summary
+  - improved missing-info prompts
+  - theme labels
+  - duplicate candidates
+  - confidence + rationale
+- Explicitly forbid the model from inventing execution state, approvals, linked work, or user impact not present in the request context.
+- Include deterministic triage output in the prompt as the baseline the model may refine or disagree with.
+- Normalize model output through strict schema validation before returning it to the UI.
+
+Acceptance criteria:
+
+- Invalid or partial model output is discarded safely.
+- The final response shape is schema-validated and bounded in size.
+
+Phase 3. Execution model
+
+Deliver:
+
+- Run refinement asynchronously after request create/update, similar to screenshot analysis:
+  - `pending` immediately after mutating the request
+  - `complete` when the model returns valid output
+  - `failed` with a small operator-visible reason when refinement cannot be produced
+- Recompute refinement when these inputs change:
+  - title
+  - description
+  - reproducibility
+  - impact metadata
+  - duplicate linkage
+  - screenshot analysis completion
+- Cache refinement per request fingerprint so repeated reads do not keep calling the model.
+
+Acceptance criteria:
+
+- Request creation and edits are never blocked on model latency.
+- No repeated refinement call happens when the request fingerprint is unchanged.
+
+Phase 4. UI presentation
+
+Deliver:
+
+- Add an `LLM refinement` panel under the existing triage assistant in request detail.
+- Show side-by-side comparison:
+  - deterministic suggestion
+  - LLM refinement
+  - `matches baseline` or `differs from baseline`
+- Provide one-click apply actions only on the final normalized refinement fields, not raw model text.
+- Surface duplicate hints and refined missing-info prompts in language suitable for operators and reporters.
+- Add a small badge in list/detail when refinement is available, pending, or failed.
+
+Acceptance criteria:
+
+- Operators can tell in one glance whether the model agrees with the rules or is proposing a different interpretation.
+- Applying a suggestion still uses the existing explicit mutation controls.
+
+Phase 5. Rollout and controls
+
+Deliver:
+
+- Gate refinement behind config so Winston can run with:
+  - deterministic only
+  - deterministic + manual refinement refresh
+  - deterministic + background refinement
+- Add lightweight telemetry:
+  - refinement success/failure count
+  - latency bucket
+  - apply-rate of refined suggestions
+  - disagreement rate versus deterministic suggestions
+
+Acceptance criteria:
+
+- Operators can disable refinement without affecting baseline triage.
+- We can measure whether refinement is improving triage quality instead of just adding cost.
+
+Testing strategy for this slice:
+
+- Unit:
+  - schema validation and normalization of model output
+  - merge logic between deterministic triage and refinement payload
+  - fingerprint/cache invalidation rules
+- Server:
+  - request create/update returns `pending` refinement when enabled
+  - background completion populates refinement
+  - failed refinement preserves deterministic triage
+  - disabled config path never calls the model
+- Component:
+  - detail panel renders deterministic-only, pending, complete, and failed refinement states
+  - apply actions use the existing request mutation paths
+  - differing suggestions are clearly labeled
+- E2E:
+  - create a request, observe pending refinement, then completed refinement
+  - apply a refined suggestion and verify the request updates
+
+Recommended implementation order:
+
+1. Add the backend refinement types and config gate.
+2. Add async refinement generation plus fingerprint caching.
+3. Expose refinement state in request payloads and detail UI.
+4. Add duplicate/theme refinement once the basic advisory loop is stable.
+
 ## Testing Strategy
 
 Unit tests:
