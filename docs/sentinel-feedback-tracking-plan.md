@@ -733,6 +733,8 @@ Soak:
 - [x] Promote request-to-work progress in list/detail views with plain-language execution states.
 - [x] Add duplicate detection and impact aggregation during intake and triage.
 - [x] Add bulk queue actions for stale triage and follow-up sweeps.
+- [x] Add async LLM triage refinement with request fingerprint caching and safe fallback to deterministic triage.
+- [x] Surface LLM refinement state and apply controls in the request detail workspace.
 
 ## Non-Goals (v1)
 

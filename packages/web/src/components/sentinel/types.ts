@@ -401,7 +401,8 @@ export type RequestRealtimeEventType =
   | 'request.comment_added'
   | 'request.linked'
   | 'request.attachment_added'
-  | 'request.attachment_analysis_updated';
+  | 'request.attachment_analysis_updated'
+  | 'request.triage_refinement_updated';
 
 export interface RequestRealtimeEvent {
   type: RequestRealtimeEventType;

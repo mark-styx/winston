@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { WinstonConfig } from '../config.js';
 import { buildRequestTriageAnalysis } from './request-triage.js';
-import { refineRequestTriageWithLlm } from './request-triage-refinement.js';
+import {
+  resolveRequestTriageRefinement,
+  type RefineRequestTriageWithLlmInput,
+  type StoredRequestTriageRefinement,
+} from './request-triage-refinement.js';
 
 export type SentinelRequestType = 'feature' | 'feedback' | 'bug';
 export type SentinelRequestStatus = 'new' | 'triaged' | 'planned' | 'in_progress' | 'blocked' | 'done' | 'rejected';
@@ -253,7 +257,8 @@ export type SentinelRequestRealtimeEventType =
   | 'request.comment_added'
   | 'request.linked'
   | 'request.attachment_added'
-  | 'request.attachment_analysis_updated';
+  | 'request.attachment_analysis_updated'
+  | 'request.triage_refinement_updated';
 
 export interface SentinelRequestRealtimeEvent {
   type: SentinelRequestRealtimeEventType;
@@ -392,6 +397,7 @@ export class SentinelRequestStore {
   private readonly comments = new Map<string, SentinelRequestComment[]>();
   private readonly links = new Map<string, SentinelRequestLink[]>();
   private readonly attachments = new Map<string, SentinelRequestAttachment[]>();
+  private readonly triageRefinements = new Map<string, StoredRequestTriageRefinement>();
   private readonly notifications = new Map<string, SentinelRequestNotification[]>();
   private readonly digestPreferences = new Map<string, SentinelRequestDigestPreference>();
   private readonly auditEntries: SentinelRequestAuditEntry[] = [];
@@ -1220,6 +1226,12 @@ export class SentinelRequestStore {
     return this.listAttachments(requestId).find((attachment) => attachment.id === attachmentId);
   }
 
+  getRequestTriageRefinementInput(requestId: string): RefineRequestTriageWithLlmInput | undefined {
+    if (!this.config) return undefined;
+    const request = this.requests.get(requestId);
+    return request ? this.buildRequestTriageRefinementInput(request) : undefined;
+  }
+
   addAttachment(
     requestId: string,
     input: Omit<SentinelRequestAttachment, 'id' | 'requestId' | 'createdAt'>,
@@ -1376,6 +1388,59 @@ export class SentinelRequestStore {
     return updatedAttachment;
   }
 
+  updateTriageRefinement(
+    requestId: string,
+    stored: StoredRequestTriageRefinement,
+    actor = 'system',
+    options: { expectedFingerprint?: string } = {},
+  ): SentinelRequestLlmRefinement | undefined {
+    const request = this.requests.get(requestId);
+    if (!request) return undefined;
+
+    const existing = this.triageRefinements.get(requestId);
+    if (options.expectedFingerprint && existing && existing.fingerprint !== options.expectedFingerprint) {
+      return existing.refinement;
+    }
+
+    const next: StoredRequestTriageRefinement = {
+      fingerprint: stored.fingerprint,
+      refinement: {
+        ...stored.refinement,
+        warnings: [...new Set(stored.refinement.warnings.map((entry) => entry.trim()).filter(Boolean))],
+      },
+    };
+    this.triageRefinements.set(requestId, next);
+
+    this.appendAudit({
+      requestId,
+      projectId: request.projectId,
+      actor,
+      action: 'request.triage_refinement_updated',
+      details: {
+        status: next.refinement.status,
+        mode: next.refinement.mode,
+        fingerprint: next.fingerprint,
+        suggestedPriority: next.refinement.suggestedPriority,
+        suggestedImpactArea: next.refinement.suggestedImpactArea,
+        confidence: next.refinement.confidence,
+        warningCount: next.refinement.warnings.length,
+        error: next.refinement.error,
+      },
+    });
+    this.emit({
+      type: 'request.triage_refinement_updated',
+      requestId,
+      projectId: request.projectId,
+      at: nowIso(),
+      actor,
+      payload: {
+        refinement: next.refinement,
+        request: this.getRequestView(requestId),
+      },
+    });
+    return next.refinement;
+  }
+
   private appendEvent(
     requestId: string,
     event: Omit<SentinelRequestEvent, 'id' | 'requestId' | 'createdAt'>,
@@ -1435,44 +1500,64 @@ export class SentinelRequestStore {
       aggregateAffectedUsers,
       aggregateBlockingCount,
     };
+    const refinementInput = this.config ? this.buildRequestTriageRefinementInput(request, derived) : undefined;
+    const llmRefinement =
+      this.config && refinementInput
+        ? resolveRequestTriageRefinement(refinementInput, this.triageRefinements.get(request.id))
+        : undefined;
+    return {
+      ...derived,
+      triage: llmRefinement
+        ? { ...refinementInput!.deterministicTriage, llmRefinement }
+        : (refinementInput?.deterministicTriage ??
+          buildRequestTriageAnalysis({
+            request: derived,
+            attachments: this.listAttachments(request.id),
+          })),
+    };
+  }
+
+  private buildDerivedRequest(
+    request: SentinelRequest,
+    duplicateRequests = [...this.requests.values()].filter((entry) => entry.duplicateOfId === request.id),
+  ): Omit<SentinelRequestWithDerivedFields, 'triage'> {
+    return {
+      ...request,
+      links: this.listLinks(request.id),
+      duplicateCount: duplicateRequests.length,
+      duplicateRequestIds: duplicateRequests.map((entry) => entry.id),
+      aggregateAffectedUsers: [request, ...duplicateRequests].reduce(
+        (total, entry) => total + (entry.affectedUsers ?? 0),
+        0,
+      ),
+      aggregateBlockingCount: [request, ...duplicateRequests].reduce(
+        (total, entry) => total + (entry.isBlocking ? 1 : 0),
+        0,
+      ),
+    };
+  }
+
+  private buildRequestTriageRefinementInput(
+    request: SentinelRequest,
+    derivedRequest?: Omit<SentinelRequestWithDerivedFields, 'triage'>,
+  ): RefineRequestTriageWithLlmInput {
+    const derived = derivedRequest ?? this.buildDerivedRequest(request);
     const attachments = this.listAttachments(request.id);
     const deterministicTriage = buildRequestTriageAnalysis({
       request: derived,
       attachments,
     });
-    const llmRefinement = this.config
-      ? refineRequestTriageWithLlm({
-          config: this.config,
-          request: derived,
-          attachments,
-          deterministicTriage,
-          nearbyRequests: [...this.requests.values()]
-            .filter((entry) => entry.projectId === request.projectId && entry.id !== request.id)
-            .slice(0, 5)
-            .map((entry) => {
-              const relatedDuplicateRequests = [...this.requests.values()].filter(
-                (candidate) => candidate.duplicateOfId === entry.id,
-              );
-              return {
-                ...entry,
-                links: this.listLinks(entry.id),
-                duplicateCount: relatedDuplicateRequests.length,
-                duplicateRequestIds: relatedDuplicateRequests.map((candidate) => candidate.id),
-                aggregateAffectedUsers: [entry, ...relatedDuplicateRequests].reduce(
-                  (total, candidate) => total + (candidate.affectedUsers ?? 0),
-                  0,
-                ),
-                aggregateBlockingCount: [entry, ...relatedDuplicateRequests].reduce(
-                  (total, candidate) => total + (candidate.isBlocking ? 1 : 0),
-                  0,
-                ),
-              };
-            }),
-        })
-      : undefined;
+    const nearbyRequests = [...this.requests.values()]
+      .filter((entry) => entry.projectId === request.projectId && entry.id !== request.id)
+      .slice(0, 5)
+      .map((entry) => this.buildDerivedRequest(entry));
+
     return {
-      ...derived,
-      triage: llmRefinement ? { ...deterministicTriage, llmRefinement } : deterministicTriage,
+      config: this.config!,
+      request: derived,
+      attachments,
+      deterministicTriage,
+      nearbyRequests,
     };
   }
 

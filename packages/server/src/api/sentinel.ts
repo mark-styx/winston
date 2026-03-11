@@ -14,10 +14,17 @@ import {
   SENTINEL_REQUEST_STATUSES,
   SENTINEL_REQUEST_TYPES,
   SentinelRequestStore,
+  type SentinelRequestLlmRefinement,
   type SentinelRequestNextActionOwner,
   type SentinelRequestType,
   type SentinelScreenshotAnalysis,
 } from '../sentinel/requests-store.js';
+import {
+  analyzeRequestTriageRefinement,
+  shouldRunBackgroundRequestTriageRefinement,
+  type RefineRequestTriageWithLlmInput,
+} from '../sentinel/request-triage-refinement.js';
+import { RequestTriageRefinementQueue } from '../sentinel/request-triage-refinement-queue.js';
 import { analyzeScreenshotBuffer, type ScreenshotAnalysisInput } from '../sentinel/screenshot-analysis.js';
 import { buildQueuedScreenshotInput, ScreenshotAnalysisQueue } from '../sentinel/screenshot-analysis-queue.js';
 
@@ -77,6 +84,17 @@ const SENTINEL_ATTACHMENT_DIR = '.winston/sentinel-attachments';
 
 export interface SentinelApiOptions {
   analyzeScreenshot?: (input: ScreenshotAnalysisInput) => Promise<SentinelScreenshotAnalysis>;
+  refineRequestTriage?: (input: RefineRequestTriageWithLlmInput) => Promise<{
+    summary?: string;
+    suggestedPriority?: SentinelRequestLlmRefinement['suggestedPriority'];
+    suggestedImpactArea?: SentinelRequestLlmRefinement['suggestedImpactArea'];
+    missingInformation: string[];
+    themes: string[];
+    duplicateHints: SentinelRequestLlmRefinement['duplicateHints'];
+    rationale: string[];
+    confidence?: SentinelRequestLlmRefinement['confidence'];
+    warnings: string[];
+  }>;
 }
 
 interface UploadedAttachmentMeta {
@@ -158,6 +176,40 @@ export function registerSentinelApi(
   const screenshotAnalysisQueue = new ScreenshotAnalysisQueue(requestStore, {
     analyzeScreenshot: runScreenshotAnalyzer,
   });
+  const requestTriageRefinementQueue = shouldRunBackgroundRequestTriageRefinement(config)
+    ? new RequestTriageRefinementQueue(config, requestStore, {
+        refineWithLlm: options.refineRequestTriage
+          ? (_config, input) => options.refineRequestTriage!(input)
+          : (refineConfig, input) => analyzeRequestTriageRefinement(refineConfig, input),
+      })
+    : null;
+  const unsubscribeRefinementQueue = requestTriageRefinementQueue
+    ? requestStore.subscribe((event) => {
+        if (event.type === 'request.triage_refinement_updated') return;
+        if (event.type === 'request.attachment_analysis_updated') {
+          const status =
+            event.payload?.attachment && typeof event.payload.attachment === 'object'
+              ? (event.payload.attachment as { analysisStatus?: unknown }).analysisStatus
+              : undefined;
+          if (status !== 'complete' && status !== 'failed') return;
+        }
+        if (event.type === 'request.attachment_added') {
+          const attachment =
+            event.payload?.attachment && typeof event.payload.attachment === 'object'
+              ? (event.payload.attachment as { kind?: unknown; hasAnalysis?: unknown; analysisStatus?: unknown })
+              : undefined;
+          if (
+            attachment?.kind === 'screenshot' &&
+            attachment.hasAnalysis !== true &&
+            attachment.analysisStatus !== 'complete' &&
+            attachment.analysisStatus !== 'failed'
+          ) {
+            return;
+          }
+        }
+        requestTriageRefinementQueue.schedule(event.requestId, event.actor);
+      })
+    : null;
 
   app.get('/api/sentinel/projects', async () => {
     return requestStore.listProjects();
@@ -1070,5 +1122,10 @@ export function registerSentinelApi(
     } catch (err: unknown) {
       return reply.status(502).send({ error: errorMessage(err, 'Failed to fetch templates') });
     }
+  });
+
+  app.addHook('onClose', (_instance, done) => {
+    unsubscribeRefinementQueue?.();
+    done();
   });
 }

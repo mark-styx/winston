@@ -46,6 +46,27 @@ const requests: RequestInfo[] = [
         { code: 'waiting_on_reporter', label: 'Waiting on reporter reply', severity: 'warning' },
       ],
       themes: ['Terminal', 'Layout'],
+      llmRefinement: {
+        status: 'complete',
+        mode: 'background',
+        generatedAt: '2026-03-08T01:05:00.000Z',
+        summary: 'The request is terminal layout work and likely overlaps with related split usability asks.',
+        suggestedPriority: 'critical',
+        suggestedImpactArea: 'terminal',
+        missingInformation: ['Clarify whether the issue affects only split panes or all terminal layouts.'],
+        themes: ['Terminal', 'Workflow'],
+        duplicateHints: [
+          {
+            requestId: 'r4',
+            title: 'Terminal resize layout regression',
+            score: 0.84,
+            reasons: ['Resize-related terminal layout issue'],
+          },
+        ],
+        rationale: ['Blocking impact plus duplicate reports suggest a high-priority terminal workflow issue.'],
+        confidence: 'medium',
+        warnings: [],
+      },
     },
     createdAt: '2026-03-08T01:00:00.000Z',
     updatedAt: '2026-03-08T01:00:00.000Z',
@@ -650,6 +671,28 @@ describe('RequestList', () => {
     expect(screen.getByText('Attach a screenshot so triage can see the failure mode quickly.')).toBeInTheDocument();
 
     fireEvent.click(screen.getAllByRole('button', { name: 'Use suggestion' })[0]!);
+
+    await waitFor(() => {
+      const patchCall = vi
+        .mocked(fetch)
+        .mock.calls.find(([input, init]) => input === '/api/sentinel/requests/r1' && init?.method === 'PATCH');
+      expect(patchCall).toBeDefined();
+      expect(JSON.parse(String(patchCall?.[1]?.body ?? '{}'))).toMatchObject({ priority: 'critical' });
+    });
+  });
+
+  it('renders llm refinement details and applies refined priority suggestions', async () => {
+    render(<RequestList projects={projects} requests={requests} />);
+
+    fireEvent.click(screen.getAllByText('Improve terminal split UX')[0]!);
+    expect(await screen.findByText('LLM refinement')).toBeInTheDocument();
+    expect(
+      screen.getByText('The request is terminal layout work and likely overlaps with related split usability asks.'),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText('Terminal resize layout regression').length).toBeGreaterThan(0);
+    expect(screen.getByText('Ready')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Use refinement' }));
 
     await waitFor(() => {
       const patchCall = vi

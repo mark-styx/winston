@@ -10,6 +10,7 @@ import type {
   RequestCommentInfo,
   RequestCommentVisibility,
   RequestEventInfo,
+  RequestLlmRefinementInfo,
   RequestNextActionOwner,
   RequestNotificationInfo,
   RequestInfo,
@@ -225,6 +226,31 @@ function triageConfidenceColor(confidence: RequestTriageConfidence): { backgroun
     default:
       return { background: '#334155', color: '#e2e8f0' };
   }
+}
+
+function refinementStatusTone(refinement: RequestLlmRefinementInfo | undefined): {
+  background: string;
+  color: string;
+  border: string;
+} {
+  switch (refinement?.status) {
+    case 'complete':
+      return { background: 'rgba(6, 95, 70, 0.18)', color: '#d1fae5', border: '#065f46' };
+    case 'failed':
+      return { background: 'rgba(127, 29, 29, 0.18)', color: '#fecaca', border: '#991b1b' };
+    case 'pending':
+      return { background: 'rgba(29, 78, 216, 0.16)', color: '#bfdbfe', border: '#1d4ed8' };
+    default:
+      return { background: 'rgba(51, 65, 85, 0.28)', color: '#cbd5e1', border: '#334155' };
+  }
+}
+
+function refinementStatusLabel(refinement: RequestLlmRefinementInfo | undefined): string {
+  if (!refinement) return 'Unavailable';
+  if (refinement.status === 'pending') return 'Analyzing';
+  if (refinement.status === 'complete') return 'Ready';
+  if (refinement.status === 'failed') return 'Failed';
+  return refinement.mode === 'manual' ? 'Manual' : 'Idle';
 }
 
 function canBulkTransition(status: RequestStatus, toStatus: RequestStatus): boolean {
@@ -881,10 +907,9 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
     }
   }, [affectedScopeDraft, affectedUsersDraft, blockingDraft, onRequestUpdated, refreshReporterVisibility, selected]);
 
-  const handleApplyTriageSuggestion = useCallback(
-    async (field: 'priority' | 'impactArea') => {
-      if (!selected?.triage) return;
-      const value = field === 'priority' ? selected.triage.suggestedPriority : selected.triage.suggestedImpactArea;
+  const handleApplySuggestedValue = useCallback(
+    async (field: 'priority' | 'impactArea', value: RequestPriority | string | undefined, sourceLabel: string) => {
+      if (!selected || !value) return;
       setBusy(true);
       setError(null);
       try {
@@ -901,12 +926,21 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
         await refreshReporterVisibility();
         await refreshDetail();
       } catch (err) {
-        setError(err instanceof Error ? err.message : `Failed to apply suggested ${field}`);
+        setError(err instanceof Error ? err.message : `Failed to apply ${sourceLabel}`);
       } finally {
         setBusy(false);
       }
     },
     [onRequestUpdated, refreshDetail, refreshReporterVisibility, selected],
+  );
+
+  const handleApplyTriageSuggestion = useCallback(
+    async (field: 'priority' | 'impactArea') => {
+      if (!selected?.triage) return;
+      const value = field === 'priority' ? selected.triage.suggestedPriority : selected.triage.suggestedImpactArea;
+      await handleApplySuggestedValue(field, value, `suggested ${field}`);
+    },
+    [handleApplySuggestedValue, selected],
   );
 
   const handleSetDuplicate = useCallback(async () => {
@@ -2712,6 +2746,326 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                     </div>
                   </div>
                 </div>
+              </div>
+            )}
+            {selected.triage?.llmRefinement && (
+              <div
+                style={{
+                  border: '1px solid #2f2f35',
+                  borderRadius: 12,
+                  padding: 12,
+                  background: 'linear-gradient(135deg, rgba(17, 24, 39, 0.88) 0%, rgba(15, 23, 42, 0.56) 100%)',
+                  display: 'grid',
+                  gap: 12,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'flex-start' }}>
+                  <div style={{ display: 'grid', gap: 5 }}>
+                    <div style={{ color: '#f8fafc', fontSize: 13, fontWeight: 700 }}>LLM refinement</div>
+                    <div style={{ color: '#cbd5e1', fontSize: 12, lineHeight: 1.5 }}>
+                      Advisory overlay on top of the deterministic triage assistant. It never changes request state by
+                      itself.
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                    <span
+                      style={{
+                        borderRadius: 999,
+                        padding: '4px 9px',
+                        fontSize: 10,
+                        textTransform: 'uppercase',
+                        letterSpacing: 0.5,
+                        border: `1px solid ${refinementStatusTone(selected.triage.llmRefinement).border}`,
+                        background: refinementStatusTone(selected.triage.llmRefinement).background,
+                        color: refinementStatusTone(selected.triage.llmRefinement).color,
+                      }}
+                    >
+                      {refinementStatusLabel(selected.triage.llmRefinement)}
+                    </span>
+                    <span
+                      style={{
+                        borderRadius: 999,
+                        padding: '4px 9px',
+                        fontSize: 10,
+                        border: '1px solid #334155',
+                        background: 'rgba(15, 23, 42, 0.6)',
+                        color: '#cbd5e1',
+                        textTransform: 'uppercase',
+                        letterSpacing: 0.5,
+                      }}
+                    >
+                      {selected.triage.llmRefinement.mode}
+                    </span>
+                    {selected.triage.llmRefinement.confidence && (
+                      <span
+                        style={{
+                          borderRadius: 999,
+                          padding: '4px 9px',
+                          fontSize: 10,
+                          textTransform: 'uppercase',
+                          letterSpacing: 0.5,
+                          ...triageConfidenceColor(selected.triage.llmRefinement.confidence),
+                        }}
+                      >
+                        {selected.triage.llmRefinement.confidence} confidence
+                      </span>
+                    )}
+                  </div>
+                </div>
+                {selected.triage.llmRefinement.generatedAt && (
+                  <div style={{ color: '#94a3b8', fontSize: 12 }}>
+                    Generated {new Date(selected.triage.llmRefinement.generatedAt).toLocaleString()}
+                  </div>
+                )}
+                {selected.triage.llmRefinement.summary && (
+                  <div style={{ color: '#dbeafe', fontSize: 13 }}>{selected.triage.llmRefinement.summary}</div>
+                )}
+                {selected.triage.llmRefinement.status === 'pending' && (
+                  <div style={{ color: '#93c5fd', fontSize: 12 }}>
+                    Refinement is running in the background. The deterministic triage remains the source of truth until
+                    this finishes.
+                  </div>
+                )}
+                {selected.triage.llmRefinement.status === 'failed' && selected.triage.llmRefinement.error && (
+                  <div style={{ color: '#fecaca', fontSize: 12 }}>{selected.triage.llmRefinement.error}</div>
+                )}
+                {selected.triage.llmRefinement.warnings.length > 0 && (
+                  <div style={{ display: 'grid', gap: 6 }}>
+                    {selected.triage.llmRefinement.warnings.map((warning) => (
+                      <div
+                        key={warning}
+                        style={{
+                          border: '1px solid #7c2d12',
+                          borderRadius: 10,
+                          padding: '8px 10px',
+                          background: 'rgba(124, 45, 18, 0.14)',
+                          color: '#fdba74',
+                          fontSize: 12,
+                        }}
+                      >
+                        {warning}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {selected.triage.llmRefinement.status === 'complete' && (
+                  <>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                      <div
+                        style={{
+                          border: '1px solid #233047',
+                          borderRadius: 10,
+                          padding: '10px 12px',
+                          background: 'rgba(2, 6, 23, 0.52)',
+                          display: 'grid',
+                          gap: 8,
+                        }}
+                      >
+                        <div style={{ color: '#94a3b8', fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                          Refined priority
+                        </div>
+                        <div
+                          style={{
+                            color: priorityColor(
+                              selected.triage.llmRefinement.suggestedPriority ?? selected.triage.suggestedPriority,
+                            ),
+                            fontSize: 14,
+                            fontWeight: 700,
+                          }}
+                        >
+                          {selected.triage.llmRefinement.suggestedPriority ?? selected.triage.suggestedPriority}
+                        </div>
+                        {selected.triage.llmRefinement.suggestedPriority && (
+                          <button
+                            type="button"
+                            disabled={busy || selected.priority === selected.triage.llmRefinement.suggestedPriority}
+                            onClick={() =>
+                              void handleApplySuggestedValue(
+                                'priority',
+                                selected.triage!.llmRefinement!.suggestedPriority,
+                                'refined priority',
+                              )
+                            }
+                            style={{
+                              padding: '7px 10px',
+                              borderRadius: 8,
+                              border: '1px solid #0f766e',
+                              background:
+                                selected.priority === selected.triage.llmRefinement.suggestedPriority
+                                  ? '#111827'
+                                  : 'rgba(15, 118, 110, 0.16)',
+                              color:
+                                selected.priority === selected.triage.llmRefinement.suggestedPriority
+                                  ? '#6b7280'
+                                  : '#99f6e4',
+                              cursor:
+                                busy || selected.priority === selected.triage.llmRefinement.suggestedPriority
+                                  ? 'not-allowed'
+                                  : 'pointer',
+                            }}
+                          >
+                            {selected.priority === selected.triage.llmRefinement.suggestedPriority
+                              ? 'Priority aligned'
+                              : 'Use refinement'}
+                          </button>
+                        )}
+                      </div>
+                      <div
+                        style={{
+                          border: '1px solid #233047',
+                          borderRadius: 10,
+                          padding: '10px 12px',
+                          background: 'rgba(2, 6, 23, 0.52)',
+                          display: 'grid',
+                          gap: 8,
+                        }}
+                      >
+                        <div style={{ color: '#94a3b8', fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                          Refined area
+                        </div>
+                        <div style={{ color: '#67e8f9', fontSize: 14, fontWeight: 700 }}>
+                          {(
+                            selected.triage.llmRefinement.suggestedImpactArea ?? selected.triage.suggestedImpactArea
+                          ).replace('_', ' ')}
+                        </div>
+                        {selected.triage.llmRefinement.suggestedImpactArea && (
+                          <button
+                            type="button"
+                            disabled={busy || selected.impactArea === selected.triage.llmRefinement.suggestedImpactArea}
+                            onClick={() =>
+                              void handleApplySuggestedValue(
+                                'impactArea',
+                                selected.triage!.llmRefinement!.suggestedImpactArea,
+                                'refined impact area',
+                              )
+                            }
+                            style={{
+                              padding: '7px 10px',
+                              borderRadius: 8,
+                              border: '1px solid #0f766e',
+                              background:
+                                selected.impactArea === selected.triage.llmRefinement.suggestedImpactArea
+                                  ? '#111827'
+                                  : 'rgba(15, 118, 110, 0.16)',
+                              color:
+                                selected.impactArea === selected.triage.llmRefinement.suggestedImpactArea
+                                  ? '#6b7280'
+                                  : '#99f6e4',
+                              cursor:
+                                busy || selected.impactArea === selected.triage.llmRefinement.suggestedImpactArea
+                                  ? 'not-allowed'
+                                  : 'pointer',
+                            }}
+                          >
+                            {selected.impactArea === selected.triage.llmRefinement.suggestedImpactArea
+                              ? 'Area aligned'
+                              : 'Use refinement'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: 10 }}>
+                      <div style={{ display: 'grid', gap: 8 }}>
+                        <div style={{ color: '#9ca3af', fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                          Refined rationale and gaps
+                        </div>
+                        {selected.triage.llmRefinement.rationale.length > 0 ? (
+                          selected.triage.llmRefinement.rationale.map((reason) => (
+                            <div
+                              key={reason}
+                              style={{
+                                border: '1px solid #233047',
+                                borderRadius: 10,
+                                padding: '8px 10px',
+                                background: 'rgba(2, 6, 23, 0.52)',
+                                color: '#dbeafe',
+                                fontSize: 12,
+                              }}
+                            >
+                              {reason}
+                            </div>
+                          ))
+                        ) : (
+                          <div style={{ color: '#94a3b8', fontSize: 12 }}>No additional rationale provided.</div>
+                        )}
+                        {selected.triage.llmRefinement.missingInformation.length > 0 && (
+                          <div style={{ display: 'grid', gap: 6 }}>
+                            {selected.triage.llmRefinement.missingInformation.map((item) => (
+                              <div
+                                key={item}
+                                style={{
+                                  border: '1px solid #3f3f46',
+                                  borderRadius: 10,
+                                  padding: '8px 10px',
+                                  background: 'rgba(24, 24, 27, 0.84)',
+                                  color: '#e5e7eb',
+                                  fontSize: 12,
+                                }}
+                              >
+                                {item}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                      <div style={{ display: 'grid', gap: 8 }}>
+                        <div style={{ color: '#9ca3af', fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                          Themes and duplicates
+                        </div>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          {selected.triage.llmRefinement.themes.length > 0 ? (
+                            selected.triage.llmRefinement.themes.map((theme) => (
+                              <span
+                                key={theme}
+                                style={{
+                                  borderRadius: 999,
+                                  border: '1px solid #0f766e',
+                                  background: 'rgba(15, 118, 110, 0.18)',
+                                  color: '#99f6e4',
+                                  padding: '4px 9px',
+                                  fontSize: 10,
+                                }}
+                              >
+                                {theme}
+                              </span>
+                            ))
+                          ) : (
+                            <span style={{ color: '#94a3b8', fontSize: 12 }}>No additional themes detected.</span>
+                          )}
+                        </div>
+                        <div style={{ display: 'grid', gap: 6 }}>
+                          {selected.triage.llmRefinement.duplicateHints.length > 0 ? (
+                            selected.triage.llmRefinement.duplicateHints.map((hint) => (
+                              <div
+                                key={hint.requestId}
+                                style={{
+                                  border: '1px solid #233047',
+                                  borderRadius: 10,
+                                  padding: '8px 10px',
+                                  background: 'rgba(2, 6, 23, 0.52)',
+                                  display: 'grid',
+                                  gap: 4,
+                                }}
+                              >
+                                <div style={{ color: '#f8fafc', fontSize: 12, fontWeight: 600 }}>{hint.title}</div>
+                                <div style={{ color: '#67e8f9', fontSize: 11 }}>
+                                  Match {(hint.score * 100).toFixed(0)}%
+                                </div>
+                                {hint.reasons.map((reason) => (
+                                  <div key={reason} style={{ color: '#cbd5e1', fontSize: 11 }}>
+                                    {reason}
+                                  </div>
+                                ))}
+                              </div>
+                            ))
+                          ) : (
+                            <span style={{ color: '#94a3b8', fontSize: 12 }}>No duplicate candidates suggested.</span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </>
+                )}
               </div>
             )}
             <div

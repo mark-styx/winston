@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { WinstonConfig } from '../config.js';
+import { buildRequestTriageRefinementFingerprint } from './request-triage-refinement.js';
 import { SentinelRequestStore } from './requests-store.js';
 
 describe('SentinelRequestStore realtime events', () => {
@@ -382,6 +383,127 @@ describe('SentinelRequestStore realtime events', () => {
       rationale: [],
       warnings: ['LLM refinement is enabled but no model is configured.'],
     });
+  });
+
+  it('uses stored llm refinement when the fingerprint matches current request state', () => {
+    const config: WinstonConfig = {
+      server: { port: 0, host: '127.0.0.1', authToken: '' },
+      llm: { baseUrl: 'http://localhost:11434/v1', apiKey: '', model: 'llama3.2', systemPrompt: '', providers: [] },
+      agent: { maxIterations: 1, allowedCommands: [] },
+      terminal: { shell: '/bin/sh', cwd: '/tmp' },
+      project: { directory: '/tmp/winston' },
+      cli: { claudePath: '', cursorPath: '' },
+      chat: {
+        maxMessages: 500,
+        maxDisplayItems: 500,
+        archiveThreshold: 1000,
+        compressionEnabled: true,
+        archiveDirectory: '/tmp',
+      },
+      editor: { formatOnSave: false, historyEnabled: true, historyMaxSnapshots: 20 },
+      sentinel: {
+        enabled: true,
+        chesterGatewayUrl: 'http://localhost:50053',
+        pollIntervalMs: 5000,
+        fallbackUrls: [],
+        requestTriageRefinement: { mode: 'background' },
+      },
+      quickCommands: [],
+    };
+
+    const store = new SentinelRequestStore('/tmp/winston', { config });
+    const projectId = store.listProjects()[0]!.id;
+    const request = store.createRequest({
+      projectId,
+      type: 'feature',
+      title: 'Terminal profiles',
+      description: 'Users want saved terminal profiles for repeated project connections.',
+      reporter: 'reporter-1',
+    });
+
+    const input = store.getRequestTriageRefinementInput(request.id)!;
+    const fingerprint = buildRequestTriageRefinementFingerprint(input);
+    store.updateTriageRefinement(request.id, {
+      fingerprint,
+      refinement: {
+        status: 'complete',
+        mode: 'background',
+        summary: 'The request should be triaged as terminal work.',
+        suggestedPriority: 'high',
+        suggestedImpactArea: 'terminal',
+        missingInformation: ['Clarify whether this needs per-project defaults.'],
+        themes: ['Terminal', 'Workflow'],
+        duplicateHints: [],
+        rationale: ['Saved connections are a repeated terminal workflow request.'],
+        confidence: 'medium',
+        warnings: [],
+      },
+    });
+
+    const view = store.getRequestView(request.id);
+    expect(view?.triage.llmRefinement?.status).toBe('complete');
+    expect(view?.triage.llmRefinement?.suggestedImpactArea).toBe('terminal');
+    expect(view?.triage.llmRefinement?.summary).toContain('triaged as terminal work');
+  });
+
+  it('falls back to idle metadata when stored llm refinement becomes stale', () => {
+    const config: WinstonConfig = {
+      server: { port: 0, host: '127.0.0.1', authToken: '' },
+      llm: { baseUrl: 'http://localhost:11434/v1', apiKey: '', model: 'llama3.2', systemPrompt: '', providers: [] },
+      agent: { maxIterations: 1, allowedCommands: [] },
+      terminal: { shell: '/bin/sh', cwd: '/tmp' },
+      project: { directory: '/tmp/winston' },
+      cli: { claudePath: '', cursorPath: '' },
+      chat: {
+        maxMessages: 500,
+        maxDisplayItems: 500,
+        archiveThreshold: 1000,
+        compressionEnabled: true,
+        archiveDirectory: '/tmp',
+      },
+      editor: { formatOnSave: false, historyEnabled: true, historyMaxSnapshots: 20 },
+      sentinel: {
+        enabled: true,
+        chesterGatewayUrl: 'http://localhost:50053',
+        pollIntervalMs: 5000,
+        fallbackUrls: [],
+        requestTriageRefinement: { mode: 'background' },
+      },
+      quickCommands: [],
+    };
+
+    const store = new SentinelRequestStore('/tmp/winston', { config });
+    const projectId = store.listProjects()[0]!.id;
+    const request = store.createRequest({
+      projectId,
+      type: 'bug',
+      title: 'Selection breaks in editor',
+      description: 'Text selection collapses when users drag across long files.',
+      reporter: 'reporter-1',
+    });
+
+    const input = store.getRequestTriageRefinementInput(request.id)!;
+    store.updateTriageRefinement(request.id, {
+      fingerprint: buildRequestTriageRefinementFingerprint(input),
+      refinement: {
+        status: 'complete',
+        mode: 'background',
+        summary: 'Original refinement.',
+        missingInformation: [],
+        themes: ['Editor'],
+        duplicateHints: [],
+        rationale: ['Initial pass'],
+        warnings: [],
+      },
+    });
+
+    store.updateRequest(request.id, {
+      description: 'Text selection collapses when users drag across long files in split mode.',
+    });
+
+    const view = store.getRequestView(request.id);
+    expect(view?.triage.llmRefinement?.status).toBe('idle');
+    expect(view?.triage.llmRefinement?.summary).toBeUndefined();
   });
 
   it('finds similar requests and rolls duplicate impact into a canonical request', () => {

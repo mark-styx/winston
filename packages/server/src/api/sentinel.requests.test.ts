@@ -258,7 +258,7 @@ describe('Sentinel request tracking API', () => {
       project: { directory: projectDir },
       sentinel: {
         ...testConfig.sentinel,
-        requestTriageRefinement: { mode: 'background' },
+        requestTriageRefinement: { mode: 'manual' },
       },
       llm: { ...testConfig.llm, baseUrl: 'http://localhost:11434/v1', model: 'llama3.2' },
     };
@@ -295,13 +295,96 @@ describe('Sentinel request tracking API', () => {
       };
       expect(created.triage.llmRefinement).toEqual({
         status: 'idle',
-        mode: 'background',
+        mode: 'manual',
         missingInformation: [],
         themes: [],
         duplicateHints: [],
         rationale: [],
         warnings: [],
       });
+    } finally {
+      await refineApp.close();
+      await fs.rm(projectDir, { recursive: true, force: true });
+    }
+  });
+
+  it('runs background llm refinement asynchronously after request creation', async () => {
+    const projectDir = await fs.mkdtemp(path.join(os.tmpdir(), 'winston-sentinel-refine-bg-'));
+    const refineConfig: WinstonConfig = {
+      ...testConfig,
+      project: { directory: projectDir },
+      sentinel: {
+        ...testConfig.sentinel,
+        requestTriageRefinement: { mode: 'background' },
+      },
+      llm: { ...testConfig.llm, baseUrl: 'http://localhost:11434/v1', model: 'llama3.2' },
+    };
+    const refineApp = Fastify({ logger: false });
+
+    try {
+      await refineApp.register(fastifyMultipart, { limits: { fileSize: 5 * 1024 * 1024 } });
+      registerSentinelApi(refineApp, refineConfig, undefined, {
+        refineRequestTriage: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          return {
+            summary: 'The request is primarily terminal workflow work.',
+            suggestedPriority: 'high',
+            suggestedImpactArea: 'terminal',
+            missingInformation: ['Clarify whether profiles sync across devices.'],
+            themes: ['Terminal', 'Workflow'],
+            duplicateHints: [],
+            rationale: ['Connection profiles are a repeat terminal operations request.'],
+            confidence: 'medium',
+            warnings: [],
+          };
+        },
+      });
+      await refineApp.ready();
+
+      const projectsRes = await refineApp.inject({ method: 'GET', url: '/api/sentinel/projects' });
+      const projectId = (projectsRes.json() as Array<{ id: string }>)[0]!.id;
+
+      const createRes = await refineApp.inject({
+        method: 'POST',
+        url: '/api/sentinel/requests',
+        payload: {
+          projectId,
+          type: 'feature',
+          title: 'Saved SSH profiles',
+          description: 'Teams want reusable terminal connection profiles for frequent environments.',
+        },
+      });
+
+      expect(createRes.statusCode).toBe(200);
+      const created = createRes.json() as {
+        id: string;
+        triage: {
+          llmRefinement?: {
+            status: string;
+          };
+        };
+      };
+      expect(created.triage.llmRefinement?.status).toBe('pending');
+
+      await new Promise((resolve) => setTimeout(resolve, 40));
+
+      const requestsRes = await refineApp.inject({ method: 'GET', url: '/api/sentinel/requests' });
+      expect(requestsRes.statusCode).toBe(200);
+      const request = (
+        requestsRes.json() as Array<{
+          id: string;
+          triage: {
+            llmRefinement?: {
+              status: string;
+              suggestedImpactArea?: string;
+              summary?: string;
+            };
+          };
+        }>
+      ).find((entry) => entry.id === created.id);
+      expect(request?.triage.llmRefinement?.status).toBe('complete');
+      expect(request?.triage.llmRefinement?.suggestedImpactArea).toBe('terminal');
+      expect(request?.triage.llmRefinement?.summary).toContain('terminal workflow');
     } finally {
       await refineApp.close();
       await fs.rm(projectDir, { recursive: true, force: true });
