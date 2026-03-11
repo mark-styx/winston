@@ -115,6 +115,25 @@ function serializeRequest(requestStore: SentinelRequestStore, request: { id: str
   return requestStore.getRequestView(request.id) ?? null;
 }
 
+function uniqueRequestIds(ids: unknown): string[] {
+  if (!Array.isArray(ids)) return [];
+  const normalized = ids
+    .map((value) => (typeof value === 'string' ? value.trim() : ''))
+    .filter((value) => value.length > 0);
+  return [...new Set(normalized)];
+}
+
+function canBulkTransition(currentStatus: string, toStatus: string): boolean {
+  if (toStatus === 'done' || toStatus === 'rejected') return false;
+  if (
+    (currentStatus === 'done' || currentStatus === 'rejected' || currentStatus === 'blocked') &&
+    toStatus === 'triaged'
+  ) {
+    return false;
+  }
+  return (VALID_TRANSITIONS[currentStatus] ?? []).includes(toStatus);
+}
+
 export function registerSentinelApi(
   app: FastifyInstance,
   config: WinstonConfig,
@@ -355,6 +374,75 @@ export function registerSentinelApi(
     const request = requestStore.getRequestView(req.params.id);
     if (!request) return reply.status(404).send({ error: 'request not found' });
     return request;
+  });
+
+  app.post<{
+    Body: {
+      action?: string;
+      ids?: string[];
+      toStatus?: string;
+      owner?: string;
+      label?: string;
+    };
+  }>('/api/sentinel/requests/bulk', async (req, reply) => {
+    const ctx = getActorContext(req.headers);
+    if (!hasRole(ctx, 'triager', 'admin')) {
+      return reply.status(403).send({ error: 'insufficient role for bulk queue actions' });
+    }
+
+    const ids = uniqueRequestIds(req.body.ids);
+    if (ids.length === 0) {
+      return reply.status(400).send({ error: 'ids must include at least one request id' });
+    }
+
+    if (req.body.action === 'transition') {
+      const toStatus = req.body.toStatus;
+      if (!isOneOf(SENTINEL_REQUEST_STATUSES, toStatus)) {
+        return reply.status(400).send({ error: `toStatus must be one of: ${SENTINEL_REQUEST_STATUSES.join(', ')}` });
+      }
+      if (toStatus === 'done' || toStatus === 'rejected') {
+        return reply.status(400).send({ error: 'bulk transition only supports active workflow statuses' });
+      }
+      const results = ids.map((id) => {
+        const request = requestStore.getRequest(id);
+        if (!request) return { id, ok: false, error: 'request not found' };
+        if (!canBulkTransition(request.status, toStatus)) {
+          return { id, ok: false, error: `invalid bulk transition from ${request.status} to ${toStatus}` };
+        }
+        const updated = requestStore.updateRequest(id, { status: toStatus }, ctx.actor);
+        return { id, ok: true, request: serializeRequest(requestStore, updated) };
+      });
+      const succeeded = results.filter((entry) => entry.ok).length;
+      return {
+        action: 'transition',
+        total: ids.length,
+        succeeded,
+        failed: results.length - succeeded,
+        results,
+      };
+    }
+
+    if (req.body.action === 'set_next_action') {
+      if (!isNextActionOwner(req.body.owner)) {
+        return reply.status(400).send({ error: 'owner must be one of: none, reporter, team' });
+      }
+      const owner = req.body.owner;
+      const results = ids.map((id) => {
+        const updated = requestStore.setNextAction(id, { owner, label: req.body.label }, ctx.actor);
+        if (!updated) return { id, ok: false, error: 'request not found' };
+        return { id, ok: true, request: serializeRequest(requestStore, updated) };
+      });
+      const succeeded = results.filter((entry) => entry.ok).length;
+      return {
+        action: 'set_next_action',
+        total: ids.length,
+        succeeded,
+        failed: results.length - succeeded,
+        results,
+      };
+    }
+
+    return reply.status(400).send({ error: 'action must be one of: transition, set_next_action' });
   });
 
   app.patch<{

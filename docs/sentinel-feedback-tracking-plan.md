@@ -512,6 +512,7 @@ Delivered so far:
 - Added risk flags for stale new requests, aging triage, blocked items, waiting-on-reporter gaps, multi-blocking reports, and closure confirmation lag
 - Added theme clustering across the current request workspace plus visible risk/detail badges in list and board cards
 - Added risk-focused saved views (`Aging triage`, `Blocked too long`, `High risk`, `Awaiting reporter`) with URL-restorable filtering for faster triage sweeps
+- Added queue-oriented bulk actions in the request workspace so operators can select visible requests and move them across triage/follow-up states without opening each item individually
 
 ## Testing Strategy
 
@@ -565,8 +566,9 @@ Soak:
 - [x] Add OCR fallback for models that do not support vision natively.
 - [x] Add in-app notification feed and unread state for watchers.
 - [x] Add URL-restorable request workspace views and copy-link support.
-- Promote request-to-work progress in list/detail views with plain-language execution states.
-- Add duplicate detection and impact aggregation during intake and triage.
+- [x] Promote request-to-work progress in list/detail views with plain-language execution states.
+- [x] Add duplicate detection and impact aggregation during intake and triage.
+- [x] Add bulk queue actions for stale triage and follow-up sweeps.
 
 ## Non-Goals (v1)
 

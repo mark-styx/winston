@@ -2,6 +2,7 @@ import { useMemo, useState, useEffect, useCallback, useRef } from 'react';
 import type {
   RequestAttachmentInfo,
   RequestAttachmentAnalysisStatus,
+  RequestBulkActionResponse,
   RequestClosureFeedbackOutcome,
   ProjectInfo,
   RequestCommentInfo,
@@ -146,6 +147,10 @@ const VALID_TRANSITIONS: Record<RequestStatus, RequestStatus[]> = {
 };
 const TERMINAL_REOPENABLE_STATUSES = new Set<RequestStatus>(['done', 'rejected', 'blocked']);
 const CURRENT_ACTOR = 'local-user';
+const BULK_ACTION_LABELS = {
+  reporter: 'Need reporter reply',
+  team: 'Needs team follow-up',
+} as const;
 
 function nextActionLabel(owner: RequestNextActionOwner | undefined, label?: string): string | null {
   if (!owner || owner === 'none') return null;
@@ -218,6 +223,24 @@ function triageConfidenceColor(confidence: RequestTriageConfidence): { backgroun
     default:
       return { background: '#334155', color: '#e2e8f0' };
   }
+}
+
+function canBulkTransition(status: RequestStatus, toStatus: RequestStatus): boolean {
+  if (toStatus === 'done' || toStatus === 'rejected') return false;
+  if (TERMINAL_REOPENABLE_STATUSES.has(status) && toStatus === 'triaged') return false;
+  return VALID_TRANSITIONS[status]?.includes(toStatus) ?? false;
+}
+
+function bulkActionButtonStyle(disabled: boolean): React.CSSProperties {
+  return {
+    padding: '7px 10px',
+    borderRadius: 999,
+    border: '1px solid #3f3f46',
+    background: disabled ? '#18181b' : '#111827',
+    color: disabled ? '#71717a' : '#e5e7eb',
+    cursor: disabled ? 'not-allowed' : 'pointer',
+    fontSize: 11,
+  };
 }
 
 function progressToneStyle(tone: RequestProgressTone): { background: string; color: string; border: string } {
@@ -299,6 +322,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
   const [q, setQ] = useState(initialWorkspaceState.query);
   const [savedView, setSavedView] = useState<RequestSavedView>(initialWorkspaceState.savedView);
   const [layoutMode, setLayoutMode] = useState<RequestLayoutMode>(initialWorkspaceState.layoutMode);
+  const [selectedRequestIds, setSelectedRequestIds] = useState<string[]>([]);
 
   const [selectedId, setSelectedId] = useState<string | null>(initialWorkspaceState.selectedId);
   const [timeline, setTimeline] = useState<RequestEventInfo[]>([]);
@@ -340,6 +364,11 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
   }, [projectId, priority, q, requests, savedView, status, type]);
 
   const boardColumns = useMemo(() => buildBoardColumns(filtered), [filtered]);
+  const filteredRequestIds = useMemo(() => filtered.map((request) => request.id), [filtered]);
+  const selectedRequests = useMemo(
+    () => filtered.filter((request) => selectedRequestIds.includes(request.id)),
+    [filtered, selectedRequestIds],
+  );
   const themeClusters = useMemo(() => buildRequestThemeClusters(filtered), [filtered]);
   const atRiskCount = useMemo(
     () => filtered.filter((request) => (request.triage?.riskFlags.length ?? 0) > 0).length,
@@ -397,6 +426,28 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
     [campaigns, proposals, requests, sessions],
   );
   const requestById = useMemo(() => new Map(requests.map((request) => [request.id, request] as const)), [requests]);
+  const bulkTriagedIds = useMemo(
+    () =>
+      selectedRequests.filter((request) => canBulkTransition(request.status, 'triaged')).map((request) => request.id),
+    [selectedRequests],
+  );
+  const bulkPlannedIds = useMemo(
+    () =>
+      selectedRequests.filter((request) => canBulkTransition(request.status, 'planned')).map((request) => request.id),
+    [selectedRequests],
+  );
+  const bulkExecutionIds = useMemo(
+    () =>
+      selectedRequests
+        .filter((request) => canBulkTransition(request.status, 'in_progress'))
+        .map((request) => request.id),
+    [selectedRequests],
+  );
+  const bulkBlockedIds = useMemo(
+    () =>
+      selectedRequests.filter((request) => canBulkTransition(request.status, 'blocked')).map((request) => request.id),
+    [selectedRequests],
+  );
   const restoreWorkspaceState = useCallback(
     (search: string) => {
       const state = sanitizeRequestWorkspaceState(readRequestWorkspaceState(search), projects, requests);
@@ -411,6 +462,10 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
     },
     [projects, requests],
   );
+
+  useEffect(() => {
+    setSelectedRequestIds((current) => current.filter((id) => filteredRequestIds.includes(id)));
+  }, [filteredRequestIds]);
 
   useEffect(() => {
     if (!selectedId && filtered.length > 0) {
@@ -849,6 +904,59 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
     }
   }, [duplicateCanonicalId, onRequestUpdated, refreshDetail, refreshNotifications, selected]);
 
+  const handleToggleRequestSelection = useCallback((requestId: string) => {
+    setSelectedRequestIds((current) =>
+      current.includes(requestId) ? current.filter((id) => id !== requestId) : [...current, requestId],
+    );
+  }, []);
+
+  const handleToggleAllVisibleRequests = useCallback(() => {
+    setSelectedRequestIds((current) => {
+      if (filteredRequestIds.length === 0) return [];
+      const allSelected = filteredRequestIds.every((id) => current.includes(id));
+      if (allSelected) return current.filter((id) => !filteredRequestIds.includes(id));
+      return [...new Set([...current, ...filteredRequestIds])];
+    });
+  }, [filteredRequestIds]);
+
+  const handleBulkQueueAction = useCallback(
+    async (
+      payload:
+        | { action: 'transition'; ids: string[]; toStatus: RequestStatus }
+        | { action: 'set_next_action'; ids: string[]; owner: RequestNextActionOwner; label?: string },
+    ) => {
+      if (payload.ids.length === 0) return;
+      setBusy(true);
+      setError(null);
+      try {
+        const res = await fetch('/api/sentinel/requests/bulk', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const body = (await res.json()) as { error?: string } | RequestBulkActionResponse;
+        if (!res.ok) {
+          throw new Error('error' in body ? (body.error ?? `HTTP ${res.status}`) : `HTTP ${res.status}`);
+        }
+        const result = body as RequestBulkActionResponse;
+        const failedIds = result.results.filter((entry) => !entry.ok).map((entry) => entry.id);
+        setSelectedRequestIds(failedIds);
+        onRequestUpdated?.();
+        await refreshNotifications();
+        await refreshDetail();
+        if (result.failed > 0) {
+          const firstFailure = result.results.find((entry) => !entry.ok)?.error ?? 'Some requests failed to update';
+          setError(`${result.succeeded} updated, ${result.failed} failed. ${firstFailure}`);
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Bulk queue action failed');
+      } finally {
+        setBusy(false);
+      }
+    },
+    [onRequestUpdated, refreshDetail, refreshNotifications],
+  );
+
   const handleNotificationRead = useCallback(
     async (input: { ids?: string[]; requestId?: string; projectId?: string; all?: boolean }) => {
       await fetch('/api/sentinel/notifications/read', {
@@ -1087,6 +1195,147 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
           </div>
 
           <div
+            data-testid="request-bulk-toolbar"
+            style={{
+              border: '1px solid #2f2f35',
+              borderRadius: 14,
+              background: 'rgba(17, 24, 39, 0.88)',
+              padding: 12,
+              display: 'grid',
+              gap: 10,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
+              <div>
+                <div style={{ color: '#f8fafc', fontSize: 13, fontWeight: 700 }}>Queue actions</div>
+                <div style={{ color: '#94a3b8', fontSize: 12, marginTop: 3 }}>
+                  {selectedRequestIds.length} selected • {filtered.length} visible in this queue
+                </div>
+              </div>
+              <div
+                style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}
+              >
+                <button
+                  type="button"
+                  onClick={() => handleToggleAllVisibleRequests()}
+                  disabled={filtered.length === 0}
+                  style={{
+                    padding: '7px 10px',
+                    borderRadius: 999,
+                    border: '1px solid #3f3f46',
+                    background: filtered.length === 0 ? '#18181b' : '#111827',
+                    color: filtered.length === 0 ? '#71717a' : '#e5e7eb',
+                    cursor: filtered.length === 0 ? 'not-allowed' : 'pointer',
+                    fontSize: 11,
+                  }}
+                >
+                  {filtered.length > 0 && filteredRequestIds.every((id) => selectedRequestIds.includes(id))
+                    ? 'Clear visible'
+                    : 'Select visible'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedRequestIds([])}
+                  disabled={selectedRequestIds.length === 0}
+                  style={{
+                    padding: '7px 10px',
+                    borderRadius: 999,
+                    border: '1px solid #3f3f46',
+                    background: selectedRequestIds.length === 0 ? '#18181b' : '#1f2937',
+                    color: selectedRequestIds.length === 0 ? '#71717a' : '#e5e7eb',
+                    cursor: selectedRequestIds.length === 0 ? 'not-allowed' : 'pointer',
+                    fontSize: 11,
+                  }}
+                >
+                  Clear selection
+                </button>
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                disabled={busy || bulkTriagedIds.length === 0}
+                onClick={() =>
+                  void handleBulkQueueAction({ action: 'transition', ids: bulkTriagedIds, toStatus: 'triaged' })
+                }
+                style={bulkActionButtonStyle(busy || bulkTriagedIds.length === 0)}
+              >
+                Mark triaged
+              </button>
+              <button
+                type="button"
+                disabled={busy || bulkPlannedIds.length === 0}
+                onClick={() =>
+                  void handleBulkQueueAction({ action: 'transition', ids: bulkPlannedIds, toStatus: 'planned' })
+                }
+                style={bulkActionButtonStyle(busy || bulkPlannedIds.length === 0)}
+              >
+                Move to planned
+              </button>
+              <button
+                type="button"
+                disabled={busy || bulkExecutionIds.length === 0}
+                onClick={() =>
+                  void handleBulkQueueAction({ action: 'transition', ids: bulkExecutionIds, toStatus: 'in_progress' })
+                }
+                style={bulkActionButtonStyle(busy || bulkExecutionIds.length === 0)}
+              >
+                Start execution
+              </button>
+              <button
+                type="button"
+                disabled={busy || bulkBlockedIds.length === 0}
+                onClick={() =>
+                  void handleBulkQueueAction({ action: 'transition', ids: bulkBlockedIds, toStatus: 'blocked' })
+                }
+                style={bulkActionButtonStyle(busy || bulkBlockedIds.length === 0)}
+              >
+                Mark blocked
+              </button>
+              <button
+                type="button"
+                disabled={busy || selectedRequestIds.length === 0}
+                onClick={() =>
+                  void handleBulkQueueAction({
+                    action: 'set_next_action',
+                    ids: selectedRequestIds,
+                    owner: 'reporter',
+                    label: BULK_ACTION_LABELS.reporter,
+                  })
+                }
+                style={bulkActionButtonStyle(busy || selectedRequestIds.length === 0)}
+              >
+                Need reporter reply
+              </button>
+              <button
+                type="button"
+                disabled={busy || selectedRequestIds.length === 0}
+                onClick={() =>
+                  void handleBulkQueueAction({
+                    action: 'set_next_action',
+                    ids: selectedRequestIds,
+                    owner: 'team',
+                    label: BULK_ACTION_LABELS.team,
+                  })
+                }
+                style={bulkActionButtonStyle(busy || selectedRequestIds.length === 0)}
+              >
+                Team follow-up
+              </button>
+              <button
+                type="button"
+                disabled={busy || selectedRequestIds.length === 0}
+                onClick={() =>
+                  void handleBulkQueueAction({ action: 'set_next_action', ids: selectedRequestIds, owner: 'none' })
+                }
+                style={bulkActionButtonStyle(busy || selectedRequestIds.length === 0)}
+              >
+                Clear follow-up
+              </button>
+            </div>
+          </div>
+
+          <div
             style={{
               border: '1px solid #2f2f35',
               borderRadius: 14,
@@ -1261,7 +1510,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
             <div
               style={{
                 display: 'grid',
-                gridTemplateColumns: '1.6fr 1fr 0.7fr 0.8fr 0.9fr 1fr',
+                gridTemplateColumns: '44px 1.6fr 1fr 0.7fr 0.8fr 0.9fr 1fr',
                 gap: 8,
                 padding: '10px 12px',
                 background: '#1b1b1b',
@@ -1272,6 +1521,14 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                 letterSpacing: 0.4,
               }}
             >
+              <div>
+                <input
+                  type="checkbox"
+                  aria-label="Select visible requests"
+                  checked={filtered.length > 0 && filteredRequestIds.every((id) => selectedRequestIds.includes(id))}
+                  onChange={() => handleToggleAllVisibleRequests()}
+                />
+              </div>
               <div>Title</div>
               <div>Project</div>
               <div>Type</div>
@@ -1296,7 +1553,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                   background: selectedId === request.id ? '#232323' : 'transparent',
                   textAlign: 'left',
                   display: 'grid',
-                  gridTemplateColumns: '1.6fr 1fr 0.7fr 0.8fr 0.9fr 1fr',
+                  gridTemplateColumns: '44px 1.6fr 1fr 0.7fr 0.8fr 0.9fr 1fr',
                   gap: 8,
                   padding: '10px 12px',
                   fontSize: 12,
@@ -1305,6 +1562,31 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                   cursor: 'pointer',
                 }}
               >
+                <div>
+                  <span
+                    role="checkbox"
+                    aria-label={`Select request ${request.title}`}
+                    aria-checked={selectedRequestIds.includes(request.id)}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      handleToggleRequestSelection(request.id);
+                    }}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      width: 16,
+                      height: 16,
+                      borderRadius: 4,
+                      border: `1px solid ${selectedRequestIds.includes(request.id) ? '#60a5fa' : '#52525b'}`,
+                      background: selectedRequestIds.includes(request.id) ? '#1d4ed8' : 'transparent',
+                      color: '#eff6ff',
+                      fontSize: 11,
+                    }}
+                  >
+                    {selectedRequestIds.includes(request.id) ? '✓' : ''}
+                  </span>
+                </div>
                 {(() => {
                   const progress = progressByRequestId.get(request.id);
                   const primaryRisk = getPrimaryRiskFlag(request);
@@ -1534,6 +1816,38 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                             cursor: 'pointer',
                           }}
                         >
+                          <div
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              gap: 8,
+                              alignItems: 'flex-start',
+                            }}
+                          >
+                            <span
+                              role="checkbox"
+                              aria-label={`Select request ${request.title}`}
+                              aria-checked={selectedRequestIds.includes(request.id)}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                handleToggleRequestSelection(request.id);
+                              }}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                width: 16,
+                                height: 16,
+                                borderRadius: 4,
+                                border: `1px solid ${selectedRequestIds.includes(request.id) ? '#60a5fa' : '#52525b'}`,
+                                background: selectedRequestIds.includes(request.id) ? '#1d4ed8' : 'transparent',
+                                color: '#eff6ff',
+                                fontSize: 11,
+                              }}
+                            >
+                              {selectedRequestIds.includes(request.id) ? '✓' : ''}
+                            </span>
+                          </div>
                           {(() => {
                             const progress = progressByRequestId.get(request.id);
                             const primaryRisk = getPrimaryRiskFlag(request);

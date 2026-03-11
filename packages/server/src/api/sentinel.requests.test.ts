@@ -728,6 +728,100 @@ describe('Sentinel request tracking API', () => {
     expect(unread).toHaveLength(1);
   });
 
+  it('supports bulk queue transitions and follow-up actions', async () => {
+    const projectsRes = await app.inject({ method: 'GET', url: '/api/sentinel/projects' });
+    const projectId = (projectsRes.json() as Array<{ id: string }>)[0]!.id;
+
+    const createdIds: string[] = [];
+    for (const title of ['Need queue triage', 'Need queue planning', 'Already shipped']) {
+      const createRes = await app.inject({
+        method: 'POST',
+        url: '/api/sentinel/requests',
+        headers: { 'x-sentinel-role': 'contributor', 'x-sentinel-actor': 'reporter-1' },
+        payload: { projectId, type: 'bug', title },
+      });
+      expect(createRes.statusCode).toBe(200);
+      createdIds.push((createRes.json() as { id: string }).id);
+    }
+
+    await app.inject({
+      method: 'POST',
+      url: `/api/sentinel/requests/${createdIds[1]}/transition`,
+      headers: { 'x-sentinel-role': 'triager', 'x-sentinel-actor': 'triager-1' },
+      payload: { toStatus: 'triaged' },
+    });
+    await app.inject({
+      method: 'POST',
+      url: `/api/sentinel/requests/${createdIds[2]}/transition`,
+      headers: { 'x-sentinel-role': 'triager', 'x-sentinel-actor': 'triager-1' },
+      payload: { toStatus: 'planned' },
+    });
+    await app.inject({
+      method: 'POST',
+      url: `/api/sentinel/requests/${createdIds[2]}/transition`,
+      headers: { 'x-sentinel-role': 'triager', 'x-sentinel-actor': 'triager-1' },
+      payload: { toStatus: 'in_progress' },
+    });
+    await app.inject({
+      method: 'POST',
+      url: `/api/sentinel/requests/${createdIds[2]}/transition`,
+      headers: { 'x-sentinel-role': 'admin', 'x-sentinel-actor': 'admin-1' },
+      payload: { toStatus: 'done' },
+    });
+
+    const bulkTransitionRes = await app.inject({
+      method: 'POST',
+      url: '/api/sentinel/requests/bulk',
+      headers: { 'x-sentinel-role': 'triager', 'x-sentinel-actor': 'triager-1' },
+      payload: {
+        action: 'transition',
+        ids: createdIds,
+        toStatus: 'planned',
+      },
+    });
+    expect(bulkTransitionRes.statusCode).toBe(200);
+    const bulkTransition = bulkTransitionRes.json() as {
+      action: string;
+      total: number;
+      succeeded: number;
+      failed: number;
+      results: Array<{ id: string; ok: boolean; error?: string; request?: { status: string } }>;
+    };
+    expect(bulkTransition.action).toBe('transition');
+    expect(bulkTransition.total).toBe(3);
+    expect(bulkTransition.succeeded).toBe(2);
+    expect(bulkTransition.failed).toBe(1);
+    expect(bulkTransition.results.find((entry) => entry.id === createdIds[0])?.request?.status).toBe('planned');
+    expect(bulkTransition.results.find((entry) => entry.id === createdIds[1])?.request?.status).toBe('planned');
+    expect(bulkTransition.results.find((entry) => entry.id === createdIds[2])?.ok).toBe(false);
+    expect(bulkTransition.results.find((entry) => entry.id === createdIds[2])?.error).toContain(
+      'invalid bulk transition',
+    );
+
+    const bulkNextActionRes = await app.inject({
+      method: 'POST',
+      url: '/api/sentinel/requests/bulk',
+      headers: { 'x-sentinel-role': 'triager', 'x-sentinel-actor': 'triager-1' },
+      payload: {
+        action: 'set_next_action',
+        ids: createdIds.slice(0, 2),
+        owner: 'reporter',
+        label: 'Need screenshots',
+      },
+    });
+    expect(bulkNextActionRes.statusCode).toBe(200);
+    const bulkNextAction = bulkNextActionRes.json() as {
+      succeeded: number;
+      failed: number;
+      results: Array<{ id: string; ok: boolean; request?: { nextActionOwner: string; nextActionLabel?: string } }>;
+    };
+    expect(bulkNextAction.succeeded).toBe(2);
+    expect(bulkNextAction.failed).toBe(0);
+    expect(bulkNextAction.results.every((entry) => entry.ok)).toBe(true);
+    expect(bulkNextAction.results[0]?.request?.nextActionOwner).toBe('reporter');
+    expect(bulkNextAction.results[0]?.request?.nextActionLabel).toBe('Need screenshots');
+  });
+
   it('analyzes screenshots and stores request attachments', async () => {
     analyzeCalls = 0;
     const projectsRes = await app.inject({ method: 'GET', url: '/api/sentinel/projects' });

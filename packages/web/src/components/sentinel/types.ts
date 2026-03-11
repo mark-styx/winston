@@ -295,6 +295,23 @@ export interface RequestInfo {
   updatedAt: string;
 }
 
+export type RequestBulkAction = 'transition' | 'set_next_action';
+
+export interface RequestBulkActionResult {
+  id: string;
+  ok: boolean;
+  error?: string;
+  request?: RequestInfo | null;
+}
+
+export interface RequestBulkActionResponse {
+  action: RequestBulkAction;
+  total: number;
+  succeeded: number;
+  failed: number;
+  results: RequestBulkActionResult[];
+}
+
 export interface RequestTriageRiskFlagInfo {
   code: string;
   label: string;

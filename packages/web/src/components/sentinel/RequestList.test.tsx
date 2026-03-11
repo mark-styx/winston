@@ -224,6 +224,19 @@ beforeEach(() => {
       if (url.includes('/next-action')) {
         return Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true }) });
       }
+      if (url.includes('/requests/bulk')) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              action: 'transition',
+              total: 1,
+              succeeded: 1,
+              failed: 0,
+              results: [{ id: 'r1', ok: true }],
+            }),
+        });
+      }
       if (url.includes('/events')) {
         return Promise.resolve({
           ok: true,
@@ -596,7 +609,7 @@ describe('RequestList', () => {
     fireEvent.click(screen.getAllByText('Improve terminal split UX')[0]!);
     await waitFor(() => expect(screen.getByText('Unfollow updates')).toBeInTheDocument());
 
-    fireEvent.click(screen.getByRole('button', { name: 'Need reporter reply' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Need reporter reply' })[1]!);
     await waitFor(() =>
       expect(
         vi
@@ -709,6 +722,31 @@ describe('RequestList', () => {
         ),
       ).toBe(true),
     );
+  });
+
+  it('applies bulk queue actions from the workspace toolbar', async () => {
+    render(<RequestList projects={projects} requests={requests} />);
+
+    await waitFor(() => expect(screen.getAllByText('Improve terminal split UX').length).toBeGreaterThan(0));
+    fireEvent.click(screen.getByRole('button', { name: /Aging triage/i }));
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Select visible requests' })).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select visible requests' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move to planned' }));
+
+    await waitFor(() => {
+      const bulkCall = vi.mocked(fetch).mock.calls.find(([input]) => input === '/api/sentinel/requests/bulk');
+      expect(bulkCall).toBeDefined();
+      expect((bulkCall?.[1] as RequestInit | undefined)?.method).toBe('POST');
+      const payload = JSON.parse(String((bulkCall?.[1] as RequestInit | undefined)?.body ?? '{}')) as {
+        action: string;
+        ids: string[];
+        toStatus: string;
+      };
+      expect(payload.action).toBe('transition');
+      expect(payload.toStatus).toBe('planned');
+      expect(payload.ids).toEqual(['r2', 'r1']);
+    });
   });
 
   it('saves impact metadata and links a duplicate request', async () => {
