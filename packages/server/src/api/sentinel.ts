@@ -144,7 +144,7 @@ export function registerSentinelApi(
   if (!config.sentinel.enabled) return;
 
   const client = new SentinelClient(config.sentinel.chesterGatewayUrl);
-  const requestStore = providedRequestStore ?? new SentinelRequestStore(config.project.directory);
+  const requestStore = providedRequestStore ?? new SentinelRequestStore(config.project.directory, { config });
   const screenshotAnalyzer =
     options.analyzeScreenshot ??
     ((input: ScreenshotAnalysisInput) =>

@@ -55,6 +55,9 @@ export interface WinstonConfig {
     pollIntervalMs: number;
     /** Additional node URLs to probe when current Chester becomes unreachable. */
     fallbackUrls: string[];
+    requestTriageRefinement?: {
+      mode: 'off' | 'manual' | 'background';
+    };
   };
   quickCommands: Array<{ name: string; cmd: string }>;
 }
@@ -112,6 +115,9 @@ const defaults: WinstonConfig = {
     chesterGatewayUrl: 'http://localhost:50053',
     pollIntervalMs: 5000,
     fallbackUrls: [],
+    requestTriageRefinement: {
+      mode: 'off',
+    },
   },
   quickCommands: [],
 };

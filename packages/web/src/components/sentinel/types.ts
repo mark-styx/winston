@@ -246,6 +246,8 @@ export type RequestCommentKind = 'note' | 'status_update' | 'closure_feedback';
 export type RequestClosureFeedbackOutcome = 'solved' | 'partially_solved' | 'not_solved';
 export type RequestTriageConfidence = 'low' | 'medium' | 'high';
 export type RequestTriageRiskSeverity = 'info' | 'warning' | 'danger';
+export type RequestTriageRefinementStatus = 'idle' | 'pending' | 'complete' | 'failed';
+export type RequestTriageRefinementMode = 'off' | 'manual' | 'background';
 
 export interface ProjectInfo {
   id: string;
@@ -318,6 +320,29 @@ export interface RequestTriageRiskFlagInfo {
   severity: RequestTriageRiskSeverity;
 }
 
+export interface RequestTriageDuplicateHintInfo {
+  requestId: string;
+  title: string;
+  score: number;
+  reasons: string[];
+}
+
+export interface RequestLlmRefinementInfo {
+  status: RequestTriageRefinementStatus;
+  mode: RequestTriageRefinementMode;
+  generatedAt?: string;
+  summary?: string;
+  suggestedPriority?: RequestPriority;
+  suggestedImpactArea?: RequestImpactArea;
+  missingInformation: string[];
+  themes: string[];
+  duplicateHints: RequestTriageDuplicateHintInfo[];
+  rationale: string[];
+  confidence?: RequestTriageConfidence;
+  warnings: string[];
+  error?: string;
+}
+
 export interface RequestTriageInfo {
   suggestedPriority: RequestPriority;
   suggestedImpactArea: RequestImpactArea;
@@ -327,6 +352,7 @@ export interface RequestTriageInfo {
   missingInformation: string[];
   riskFlags: RequestTriageRiskFlagInfo[];
   themes: string[];
+  llmRefinement?: RequestLlmRefinementInfo;
 }
 
 export interface RequestScreenshotAnalysis {

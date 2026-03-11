@@ -121,7 +121,9 @@ export async function createServer(config: WinstonConfig) {
 
   // Initialize managers
   const ptyManager = new PtyManager(config);
-  const sentinelRequestStore = config.sentinel.enabled ? new SentinelRequestStore(config.project.directory) : undefined;
+  const sentinelRequestStore = config.sentinel.enabled
+    ? new SentinelRequestStore(config.project.directory, { config })
+    : undefined;
 
   // Register WebSocket routes
   registerTerminalWs(app, ptyManager);

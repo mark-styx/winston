@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import type { WinstonConfig } from '../config.js';
 import { SentinelRequestStore } from './requests-store.js';
 
 describe('SentinelRequestStore realtime events', () => {
@@ -316,6 +317,71 @@ describe('SentinelRequestStore realtime events', () => {
     expect(reviewedDigest.cadence).toBe('weekly');
     expect(reviewedDigest.lastViewedAt).toBe(reviewed.lastViewedAt);
     expect(reviewedDigest.counts.newSinceLastViewed).toBe(0);
+  });
+
+  it('keeps triage deterministic only when llm refinement is disabled', () => {
+    const store = new SentinelRequestStore('/tmp/winston');
+    const projectId = store.listProjects()[0]!.id;
+
+    const request = store.createRequest({
+      projectId,
+      type: 'bug',
+      title: 'Terminal clipboard bug',
+      description: 'Copying text from the terminal intermittently fails for users.',
+      reporter: 'reporter-1',
+    });
+
+    const view = store.getRequestView(request.id);
+    expect(view?.triage.llmRefinement).toBeUndefined();
+    expect(view?.triage.suggestedImpactArea).toBe('ux');
+  });
+
+  it('exposes idle llm refinement metadata when the refinement gate is enabled', () => {
+    const config: WinstonConfig = {
+      server: { port: 0, host: '127.0.0.1', authToken: '' },
+      llm: { baseUrl: '', apiKey: '', model: '', systemPrompt: '', providers: [] },
+      agent: { maxIterations: 1, allowedCommands: [] },
+      terminal: { shell: '/bin/sh', cwd: '/tmp' },
+      project: { directory: '/tmp/winston' },
+      cli: { claudePath: '', cursorPath: '' },
+      chat: {
+        maxMessages: 500,
+        maxDisplayItems: 500,
+        archiveThreshold: 1000,
+        compressionEnabled: true,
+        archiveDirectory: '/tmp',
+      },
+      editor: { formatOnSave: false, historyEnabled: true, historyMaxSnapshots: 20 },
+      sentinel: {
+        enabled: true,
+        chesterGatewayUrl: 'http://localhost:50053',
+        pollIntervalMs: 5000,
+        fallbackUrls: [],
+        requestTriageRefinement: { mode: 'manual' },
+      },
+      quickCommands: [],
+    };
+
+    const store = new SentinelRequestStore('/tmp/winston', { config });
+    const projectId = store.listProjects()[0]!.id;
+    const request = store.createRequest({
+      projectId,
+      type: 'feature',
+      title: 'Improve terminal split usability',
+      description: 'Operators want clearer split controls and better layout recovery.',
+      reporter: 'reporter-1',
+    });
+
+    const view = store.getRequestView(request.id);
+    expect(view?.triage.llmRefinement).toEqual({
+      status: 'idle',
+      mode: 'manual',
+      missingInformation: [],
+      themes: [],
+      duplicateHints: [],
+      rationale: [],
+      warnings: ['LLM refinement is enabled but no model is configured.'],
+    });
   });
 
   it('finds similar requests and rolls duplicate impact into a canonical request', () => {

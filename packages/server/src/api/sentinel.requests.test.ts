@@ -251,6 +251,63 @@ describe('Sentinel request tracking API', () => {
     expect(events[1]!.eventType).toBe('updated');
   });
 
+  it('returns idle llm refinement metadata when request triage refinement is enabled', async () => {
+    const projectDir = await fs.mkdtemp(path.join(os.tmpdir(), 'winston-sentinel-refine-'));
+    const refineConfig: WinstonConfig = {
+      ...testConfig,
+      project: { directory: projectDir },
+      sentinel: {
+        ...testConfig.sentinel,
+        requestTriageRefinement: { mode: 'background' },
+      },
+      llm: { ...testConfig.llm, baseUrl: 'http://localhost:11434/v1', model: 'llama3.2' },
+    };
+    const refineApp = Fastify({ logger: false });
+
+    try {
+      await refineApp.register(fastifyMultipart, { limits: { fileSize: 5 * 1024 * 1024 } });
+      registerSentinelApi(refineApp, refineConfig);
+      await refineApp.ready();
+
+      const projectsRes = await refineApp.inject({ method: 'GET', url: '/api/sentinel/projects' });
+      const projectId = (projectsRes.json() as Array<{ id: string }>)[0]!.id;
+
+      const createRes = await refineApp.inject({
+        method: 'POST',
+        url: '/api/sentinel/requests',
+        payload: {
+          projectId,
+          type: 'feature',
+          title: 'Improve triage refinement',
+          description: 'Operators need an optional AI advisory layer on top of deterministic triage.',
+        },
+      });
+
+      expect(createRes.statusCode).toBe(200);
+      const created = createRes.json() as {
+        triage: {
+          llmRefinement?: {
+            status: string;
+            mode: string;
+            warnings: string[];
+          };
+        };
+      };
+      expect(created.triage.llmRefinement).toEqual({
+        status: 'idle',
+        mode: 'background',
+        missingInformation: [],
+        themes: [],
+        duplicateHints: [],
+        rationale: [],
+        warnings: [],
+      });
+    } finally {
+      await refineApp.close();
+      await fs.rm(projectDir, { recursive: true, force: true });
+    }
+  });
+
   it('returns similar requests and supports duplicate rollup', async () => {
     const projectsRes = await app.inject({ method: 'GET', url: '/api/sentinel/projects' });
     const projectId = (projectsRes.json() as Array<{ id: string }>)[0]!.id;

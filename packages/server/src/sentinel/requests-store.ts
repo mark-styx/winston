@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import type { WinstonConfig } from '../config.js';
 import { buildRequestTriageAnalysis } from './request-triage.js';
+import { refineRequestTriageWithLlm } from './request-triage-refinement.js';
 
 export type SentinelRequestType = 'feature' | 'feedback' | 'bug';
 export type SentinelRequestStatus = 'new' | 'triaged' | 'planned' | 'in_progress' | 'blocked' | 'done' | 'rejected';
@@ -11,6 +13,10 @@ export type SentinelRequestCommentKind = 'note' | 'status_update' | 'closure_fee
 export type SentinelClosureFeedbackOutcome = 'solved' | 'partially_solved' | 'not_solved';
 export type SentinelTriageConfidence = 'low' | 'medium' | 'high';
 export type SentinelTriageRiskSeverity = 'info' | 'warning' | 'danger';
+export type SentinelRequestTriageRefinementStatus = 'idle' | 'pending' | 'complete' | 'failed';
+export type SentinelRequestTriageRefinementMode = NonNullable<
+  WinstonConfig['sentinel']['requestTriageRefinement']
+>['mode'];
 
 export interface SentinelProject {
   id: string;
@@ -104,6 +110,29 @@ export interface SentinelRequestTriageRiskFlag {
   severity: SentinelTriageRiskSeverity;
 }
 
+export interface SentinelRequestTriageDuplicateHint {
+  requestId: string;
+  title: string;
+  score: number;
+  reasons: string[];
+}
+
+export interface SentinelRequestLlmRefinement {
+  status: SentinelRequestTriageRefinementStatus;
+  mode: SentinelRequestTriageRefinementMode;
+  generatedAt?: string;
+  summary?: string;
+  suggestedPriority?: SentinelRequestPriority;
+  suggestedImpactArea?: SentinelImpactArea;
+  missingInformation: string[];
+  themes: string[];
+  duplicateHints: SentinelRequestTriageDuplicateHint[];
+  rationale: string[];
+  confidence?: SentinelTriageConfidence;
+  warnings: string[];
+  error?: string;
+}
+
 export interface SentinelRequestTriageAnalysis {
   suggestedPriority: SentinelRequestPriority;
   suggestedImpactArea: SentinelImpactArea;
@@ -113,6 +142,7 @@ export interface SentinelRequestTriageAnalysis {
   missingInformation: string[];
   riskFlags: SentinelRequestTriageRiskFlag[];
   themes: string[];
+  llmRefinement?: SentinelRequestLlmRefinement;
 }
 
 export type SentinelAttachmentAnalysisStatus = 'not_requested' | 'pending' | 'processing' | 'complete' | 'failed';
@@ -310,6 +340,10 @@ export interface DigestQuery {
   projectId?: string;
 }
 
+export interface SentinelRequestStoreOptions {
+  config?: WinstonConfig;
+}
+
 function nowIso(): string {
   return new Date().toISOString();
 }
@@ -362,8 +396,10 @@ export class SentinelRequestStore {
   private readonly digestPreferences = new Map<string, SentinelRequestDigestPreference>();
   private readonly auditEntries: SentinelRequestAuditEntry[] = [];
   private readonly listeners = new Set<SentinelRequestRealtimeListener>();
+  private readonly config?: WinstonConfig;
 
-  constructor(defaultProjectPath: string) {
+  constructor(defaultProjectPath: string, options: SentinelRequestStoreOptions = {}) {
+    this.config = options.config;
     const path = normalizePath(defaultProjectPath);
     const id = randomUUID();
     const createdAt = nowIso();
@@ -1400,12 +1436,43 @@ export class SentinelRequestStore {
       aggregateBlockingCount,
     };
     const attachments = this.listAttachments(request.id);
+    const deterministicTriage = buildRequestTriageAnalysis({
+      request: derived,
+      attachments,
+    });
+    const llmRefinement = this.config
+      ? refineRequestTriageWithLlm({
+          config: this.config,
+          request: derived,
+          attachments,
+          deterministicTriage,
+          nearbyRequests: [...this.requests.values()]
+            .filter((entry) => entry.projectId === request.projectId && entry.id !== request.id)
+            .slice(0, 5)
+            .map((entry) => {
+              const relatedDuplicateRequests = [...this.requests.values()].filter(
+                (candidate) => candidate.duplicateOfId === entry.id,
+              );
+              return {
+                ...entry,
+                links: this.listLinks(entry.id),
+                duplicateCount: relatedDuplicateRequests.length,
+                duplicateRequestIds: relatedDuplicateRequests.map((candidate) => candidate.id),
+                aggregateAffectedUsers: [entry, ...relatedDuplicateRequests].reduce(
+                  (total, candidate) => total + (candidate.affectedUsers ?? 0),
+                  0,
+                ),
+                aggregateBlockingCount: [entry, ...relatedDuplicateRequests].reduce(
+                  (total, candidate) => total + (candidate.isBlocking ? 1 : 0),
+                  0,
+                ),
+              };
+            }),
+        })
+      : undefined;
     return {
       ...derived,
-      triage: buildRequestTriageAnalysis({
-        request: derived,
-        attachments,
-      }),
+      triage: llmRefinement ? { ...deterministicTriage, llmRefinement } : deterministicTriage,
     };
   }
 
