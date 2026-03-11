@@ -328,6 +328,18 @@ Dependencies:
 - Existing watcher and latest-activity metadata
 - Request event stream already in place
 
+Delivered in Winston:
+
+- Actor-scoped request notifications are now persisted for watcher-relevant updates:
+  - status changes
+  - comments
+  - next-action flips
+  - linked work
+- The Requests workspace now includes an in-app notification feed with unread counts, unread/all filtering, and mark-read actions
+- Notification copy is now plain-language enough for reporter use instead of raw Sentinel event names
+- Sentinel dashboard overview now includes a request inbox so watcher notifications are visible outside the dedicated Requests workspace
+- Requests tab navigation now surfaces unread notification count directly in the main Sentinel shell
+
 ### R2. Shareable Triage Views
 
 Problem:
@@ -565,6 +577,7 @@ Soak:
 - [x] Add attachment-level caching so identical screenshots do not trigger repeated analysis work.
 - [x] Add OCR fallback for models that do not support vision natively.
 - [x] Add in-app notification feed and unread state for watchers.
+- [x] Surface request notifications in the main Sentinel dashboard outside the Requests workspace.
 - [x] Add URL-restorable request workspace views and copy-link support.
 - [x] Promote request-to-work progress in list/detail views with plain-language execution states.
 - [x] Add duplicate detection and impact aggregation during intake and triage.
