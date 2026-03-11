@@ -157,6 +157,10 @@ export function getRequestTriageRefinementMode(config: WinstonConfig): RequestTr
   return config.sentinel.requestTriageRefinement?.mode ?? 'off';
 }
 
+export function canRunRequestTriageRefinement(config: WinstonConfig): boolean {
+  return getRequestTriageRefinementMode(config) !== 'off' && hasConfiguredLlm(config);
+}
+
 export function shouldRunBackgroundRequestTriageRefinement(config: WinstonConfig): boolean {
   return getRequestTriageRefinementMode(config) === 'background' && hasConfiguredLlm(config);
 }
@@ -241,6 +245,18 @@ export function resolveRequestTriageRefinement(
     ...stored.refinement,
     warnings: mergeWarnings(idle.warnings, stored.refinement.warnings),
   };
+}
+
+export function hasRequestTriageRefinementDisagreement(
+  input: RefineRequestTriageWithLlmInput,
+  result: Pick<RequestTriageRefinementResult, 'suggestedPriority' | 'suggestedImpactArea'>,
+): boolean {
+  const priority = result.suggestedPriority ?? input.deterministicTriage.suggestedPriority;
+  const impactArea = result.suggestedImpactArea ?? input.deterministicTriage.suggestedImpactArea;
+  return (
+    priority !== input.deterministicTriage.suggestedPriority ||
+    impactArea !== input.deterministicTriage.suggestedImpactArea
+  );
 }
 
 function buildPrompt(input: RefineRequestTriageWithLlmInput): string {

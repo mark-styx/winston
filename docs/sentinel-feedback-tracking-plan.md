@@ -735,6 +735,7 @@ Soak:
 - [x] Add bulk queue actions for stale triage and follow-up sweeps.
 - [x] Add async LLM triage refinement with request fingerprint caching and safe fallback to deterministic triage.
 - [x] Surface LLM refinement state and apply controls in the request detail workspace.
+- [x] Add manual refinement refresh controls, compact list/board badges, and workspace telemetry for success, failure, disagreement, apply rate, and latency buckets.
 
 ## Non-Goals (v1)
 

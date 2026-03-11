@@ -472,6 +472,34 @@ export interface RequestDigestInfo {
   entries: RequestDigestEntryInfo[];
 }
 
+export interface RequestRefinementMetricsInfo {
+  generatedAt: string;
+  projectId?: string;
+  counts: {
+    pending: number;
+    queued: number;
+    manualRefreshes: number;
+    succeeded: number;
+    failed: number;
+    cacheHits: number;
+    applied: number;
+    disagreed: number;
+  };
+  rates: {
+    applyRate: number;
+    disagreementRate: number;
+  };
+  latencyBuckets: {
+    under1s: number;
+    under5s: number;
+    under15s: number;
+    over15s: number;
+  };
+  lastActivityAt?: string;
+  lastSuccessAt?: string;
+  lastFailureAt?: string;
+}
+
 export interface RequestCommentInfo {
   id: string;
   requestId: string;

@@ -391,6 +391,99 @@ describe('Sentinel request tracking API', () => {
     }
   });
 
+  it('refreshes llm refinement manually and exposes refinement metrics', async () => {
+    const projectDir = await fs.mkdtemp(path.join(os.tmpdir(), 'winston-sentinel-refine-manual-'));
+    const refineConfig: WinstonConfig = {
+      ...testConfig,
+      project: { directory: projectDir },
+      sentinel: {
+        ...testConfig.sentinel,
+        requestTriageRefinement: { mode: 'manual' },
+      },
+      llm: { ...testConfig.llm, baseUrl: 'http://localhost:11434/v1', model: 'llama3.2' },
+    };
+    const refineApp = Fastify({ logger: false });
+
+    try {
+      await refineApp.register(fastifyMultipart, { limits: { fileSize: 5 * 1024 * 1024 } });
+      registerSentinelApi(refineApp, refineConfig, undefined, {
+        refineRequestTriage: async () => ({
+          summary: 'The request looks like terminal workflow work.',
+          suggestedPriority: 'high',
+          suggestedImpactArea: 'terminal',
+          missingInformation: [],
+          themes: ['Terminal'],
+          duplicateHints: [],
+          rationale: ['Operators repeatedly ask for reusable terminal workflow setup.'],
+          confidence: 'medium',
+          warnings: [],
+        }),
+      });
+      await refineApp.ready();
+
+      const projectsRes = await refineApp.inject({ method: 'GET', url: '/api/sentinel/projects' });
+      const projectId = (projectsRes.json() as Array<{ id: string }>)[0]!.id;
+
+      const createRes = await refineApp.inject({
+        method: 'POST',
+        url: '/api/sentinel/requests',
+        payload: {
+          projectId,
+          type: 'feature',
+          title: 'Saved SSH profiles',
+          description: 'Operators want reusable connection presets.',
+        },
+      });
+      expect(createRes.statusCode).toBe(200);
+      const created = createRes.json() as { id: string };
+
+      const refreshRes = await refineApp.inject({
+        method: 'POST',
+        url: `/api/sentinel/requests/${created.id}/triage-refinement/refresh`,
+      });
+      expect(refreshRes.statusCode).toBe(200);
+
+      await waitFor(
+        async () => {
+          const requestsRes = await refineApp.inject({ method: 'GET', url: '/api/sentinel/requests' });
+          const request = (
+            requestsRes.json() as Array<{ id: string; triage?: { llmRefinement?: { status?: string } } }>
+          ).find((entry) => entry.id === created.id);
+          return request?.triage?.llmRefinement?.status;
+        },
+        (status) => status === 'complete',
+      );
+
+      const patchRes = await refineApp.inject({
+        method: 'PATCH',
+        url: `/api/sentinel/requests/${created.id}`,
+        payload: {
+          priority: 'high',
+          triageSource: 'llm_refinement',
+          triageSourceField: 'priority',
+        },
+      });
+      expect(patchRes.statusCode).toBe(200);
+
+      const metricsRes = await refineApp.inject({
+        method: 'GET',
+        url: `/api/sentinel/requests/triage-refinement/metrics?projectId=${projectId}`,
+      });
+      expect(metricsRes.statusCode).toBe(200);
+      const metrics = metricsRes.json() as {
+        counts: { manualRefreshes: number; succeeded: number; applied: number };
+        rates: { applyRate: number };
+      };
+      expect(metrics.counts.manualRefreshes).toBe(1);
+      expect(metrics.counts.succeeded).toBe(1);
+      expect(metrics.counts.applied).toBe(1);
+      expect(metrics.rates.applyRate).toBe(1);
+    } finally {
+      await refineApp.close();
+      await fs.rm(projectDir, { recursive: true, force: true });
+    }
+  });
+
   it('returns similar requests and supports duplicate rollup', async () => {
     const projectsRes = await app.inject({ method: 'GET', url: '/api/sentinel/projects' });
     const projectId = (projectsRes.json() as Array<{ id: string }>)[0]!.id;

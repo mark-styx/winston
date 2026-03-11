@@ -2,6 +2,8 @@ import type { WinstonConfig } from '../config.js';
 import type { SentinelRequestStore } from './requests-store.js';
 import {
   analyzeRequestTriageRefinement,
+  getRequestTriageRefinementMode,
+  hasRequestTriageRefinementDisagreement,
   buildRequestTriageRefinementFingerprint,
   type RefineRequestTriageWithLlmInput,
   type RequestTriageRefinementOptions,
@@ -33,12 +35,15 @@ export class RequestTriageRefinementQueue {
     private readonly options: RequestTriageRefinementQueueOptions = {},
   ) {}
 
-  schedule(requestId: string, actor = 'system'): void {
-    const input = this.requestStore.getRequestTriageRefinementInput(requestId);
-    if (!input) return;
+  schedule(requestId: string, actor = 'system', options: { manual?: boolean } = {}): void {
+    const refinementInput = this.requestStore.getRequestTriageRefinementInput(requestId);
+    if (!refinementInput) return;
+    const mode = getRequestTriageRefinementMode(this.config);
+    if (mode === 'off') return;
 
-    const key = buildRequestTriageRefinementFingerprint(input);
+    const key = buildRequestTriageRefinementFingerprint(refinementInput);
     const cached = this.cache.get(key);
+    this.requestStore.recordTriageRefinementQueued(requestId, actor, { manual: options.manual });
     if (cached) {
       this.requestStore.updateTriageRefinement(
         requestId,
@@ -46,13 +51,18 @@ export class RequestTriageRefinementQueue {
           fingerprint: key,
           refinement: {
             status: 'complete',
-            mode: 'background',
+            mode,
             generatedAt: new Date().toISOString(),
             ...cached.result,
           },
         },
         actor,
       );
+      this.requestStore.recordTriageRefinementResult(requestId, actor, {
+        status: 'complete',
+        cacheHit: true,
+        disagreed: hasRequestTriageRefinementDisagreement(refinementInput, cached.result),
+      });
       return;
     }
 
@@ -62,7 +72,7 @@ export class RequestTriageRefinementQueue {
         fingerprint: key,
         refinement: {
           status: 'pending',
-          mode: 'background',
+          mode,
           missingInformation: [],
           themes: [],
           duplicateHints: [],
@@ -83,7 +93,7 @@ export class RequestTriageRefinementQueue {
 
     const job: QueuedRequestRefinementJob = {
       key,
-      input,
+      input: refinementInput,
       targets: [{ requestId, actor }],
     };
     this.jobs.push(job);
@@ -103,6 +113,8 @@ export class RequestTriageRefinementQueue {
       while (this.jobs.length > 0) {
         const job = this.jobs.shift();
         if (!job) continue;
+        const mode = getRequestTriageRefinementMode(this.config);
+        const startedAt = Date.now();
 
         for (const target of job.targets) {
           this.requestStore.updateTriageRefinement(
@@ -111,7 +123,7 @@ export class RequestTriageRefinementQueue {
               fingerprint: job.key,
               refinement: {
                 status: 'pending',
-                mode: 'background',
+                mode,
                 missingInformation: [],
                 themes: [],
                 duplicateHints: [],
@@ -134,7 +146,7 @@ export class RequestTriageRefinementQueue {
                 fingerprint: job.key,
                 refinement: {
                   status: 'complete',
-                  mode: 'background',
+                  mode,
                   generatedAt: new Date().toISOString(),
                   ...result,
                 },
@@ -142,6 +154,11 @@ export class RequestTriageRefinementQueue {
               target.actor,
               { expectedFingerprint: job.key },
             );
+            this.requestStore.recordTriageRefinementResult(target.requestId, target.actor, {
+              status: 'complete',
+              latencyMs: Date.now() - startedAt,
+              disagreed: hasRequestTriageRefinementDisagreement(job.input, result),
+            });
           }
         } catch (err) {
           for (const target of job.targets) {
@@ -151,7 +168,7 @@ export class RequestTriageRefinementQueue {
                 fingerprint: job.key,
                 refinement: {
                   status: 'failed',
-                  mode: 'background',
+                  mode,
                   missingInformation: [],
                   themes: [],
                   duplicateHints: [],
@@ -163,6 +180,10 @@ export class RequestTriageRefinementQueue {
               target.actor,
               { expectedFingerprint: job.key },
             );
+            this.requestStore.recordTriageRefinementResult(target.requestId, target.actor, {
+              status: 'failed',
+              latencyMs: Date.now() - startedAt,
+            });
           }
         } finally {
           this.queuedByKey.delete(job.key);

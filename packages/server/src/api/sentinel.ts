@@ -21,6 +21,7 @@ import {
 } from '../sentinel/requests-store.js';
 import {
   analyzeRequestTriageRefinement,
+  canRunRequestTriageRefinement,
   shouldRunBackgroundRequestTriageRefinement,
   type RefineRequestTriageWithLlmInput,
 } from '../sentinel/request-triage-refinement.js';
@@ -176,40 +177,41 @@ export function registerSentinelApi(
   const screenshotAnalysisQueue = new ScreenshotAnalysisQueue(requestStore, {
     analyzeScreenshot: runScreenshotAnalyzer,
   });
-  const requestTriageRefinementQueue = shouldRunBackgroundRequestTriageRefinement(config)
+  const requestTriageRefinementQueue = canRunRequestTriageRefinement(config)
     ? new RequestTriageRefinementQueue(config, requestStore, {
         refineWithLlm: options.refineRequestTriage
           ? (_config, input) => options.refineRequestTriage!(input)
           : (refineConfig, input) => analyzeRequestTriageRefinement(refineConfig, input),
       })
     : null;
-  const unsubscribeRefinementQueue = requestTriageRefinementQueue
-    ? requestStore.subscribe((event) => {
-        if (event.type === 'request.triage_refinement_updated') return;
-        if (event.type === 'request.attachment_analysis_updated') {
-          const status =
-            event.payload?.attachment && typeof event.payload.attachment === 'object'
-              ? (event.payload.attachment as { analysisStatus?: unknown }).analysisStatus
-              : undefined;
-          if (status !== 'complete' && status !== 'failed') return;
-        }
-        if (event.type === 'request.attachment_added') {
-          const attachment =
-            event.payload?.attachment && typeof event.payload.attachment === 'object'
-              ? (event.payload.attachment as { kind?: unknown; hasAnalysis?: unknown; analysisStatus?: unknown })
-              : undefined;
-          if (
-            attachment?.kind === 'screenshot' &&
-            attachment.hasAnalysis !== true &&
-            attachment.analysisStatus !== 'complete' &&
-            attachment.analysisStatus !== 'failed'
-          ) {
-            return;
+  const unsubscribeRefinementQueue =
+    requestTriageRefinementQueue && shouldRunBackgroundRequestTriageRefinement(config)
+      ? requestStore.subscribe((event) => {
+          if (event.type === 'request.triage_refinement_updated') return;
+          if (event.type === 'request.attachment_analysis_updated') {
+            const status =
+              event.payload?.attachment && typeof event.payload.attachment === 'object'
+                ? (event.payload.attachment as { analysisStatus?: unknown }).analysisStatus
+                : undefined;
+            if (status !== 'complete' && status !== 'failed') return;
           }
-        }
-        requestTriageRefinementQueue.schedule(event.requestId, event.actor);
-      })
-    : null;
+          if (event.type === 'request.attachment_added') {
+            const attachment =
+              event.payload?.attachment && typeof event.payload.attachment === 'object'
+                ? (event.payload.attachment as { kind?: unknown; hasAnalysis?: unknown; analysisStatus?: unknown })
+                : undefined;
+            if (
+              attachment?.kind === 'screenshot' &&
+              attachment.hasAnalysis !== true &&
+              attachment.analysisStatus !== 'complete' &&
+              attachment.analysisStatus !== 'failed'
+            ) {
+              return;
+            }
+          }
+          requestTriageRefinementQueue.schedule(event.requestId, event.actor);
+        })
+      : null;
 
   app.get('/api/sentinel/projects', async () => {
     return requestStore.listProjects();
@@ -294,6 +296,14 @@ export function registerSentinelApi(
   app.post('/api/sentinel/digest/viewed', async (req) => {
     const ctx = getActorContext(req.headers);
     return requestStore.markDigestViewed(ctx.actor);
+  });
+
+  app.get<{
+    Querystring: { projectId?: string };
+  }>('/api/sentinel/requests/triage-refinement/metrics', async (req) => {
+    return requestStore.getTriageRefinementMetrics({
+      projectId: req.query.projectId?.trim() || undefined,
+    });
   });
 
   app.post<{
@@ -524,6 +534,20 @@ export function registerSentinelApi(
     return reply.status(400).send({ error: 'action must be one of: transition, set_next_action' });
   });
 
+  app.post<{ Params: { id: string } }>('/api/sentinel/requests/:id/triage-refinement/refresh', async (req, reply) => {
+    const ctx = getActorContext(req.headers);
+    if (!hasRole(ctx, 'triager', 'admin')) {
+      return reply.status(403).send({ error: 'insufficient role for triage refinement refresh' });
+    }
+    const request = requestStore.getRequest(req.params.id);
+    if (!request) return reply.status(404).send({ error: 'request not found' });
+    if (!requestTriageRefinementQueue) {
+      return reply.status(400).send({ error: 'LLM triage refinement is not available' });
+    }
+    requestTriageRefinementQueue.schedule(req.params.id, ctx.actor, { manual: true });
+    return serializeRequest(requestStore, request);
+  });
+
   app.patch<{
     Params: { id: string };
     Body: {
@@ -537,13 +561,15 @@ export function registerSentinelApi(
       affectedScope?: string;
       assignee?: string;
       reproducibility?: string;
+      triageSource?: string;
+      triageSourceField?: string;
     };
   }>('/api/sentinel/requests/:id', async (req, reply) => {
     const ctx = getActorContext(req.headers);
     if (!hasRole(ctx, 'contributor', 'triager', 'admin')) {
       return reply.status(403).send({ error: 'insufficient role for request updates' });
     }
-    const { status, priority, impactArea, ...rest } = req.body;
+    const { status, priority, impactArea, triageSource, triageSourceField, ...rest } = req.body;
     if (
       !hasRole(ctx, 'triager', 'admin') &&
       (status !== undefined || priority !== undefined || rest.assignee !== undefined)
@@ -562,10 +588,21 @@ export function registerSentinelApi(
     const normalizedStatus = isOneOf(SENTINEL_REQUEST_STATUSES, status) ? status : undefined;
     const normalizedPriority = isOneOf(SENTINEL_REQUEST_PRIORITIES, priority) ? priority : undefined;
     const normalizedImpactArea = isOneOf(SENTINEL_IMPACT_AREAS, impactArea) ? impactArea : undefined;
+    if (triageSource !== undefined && triageSource !== 'deterministic' && triageSource !== 'llm_refinement') {
+      return reply.status(400).send({ error: 'triageSource must be one of: deterministic, llm_refinement' });
+    }
+    if (triageSourceField !== undefined && triageSourceField !== 'priority' && triageSourceField !== 'impactArea') {
+      return reply.status(400).send({ error: 'triageSourceField must be one of: priority, impactArea' });
+    }
     const updated = requestStore.updateRequest(
       req.params.id,
       { ...rest, status: normalizedStatus, priority: normalizedPriority, impactArea: normalizedImpactArea },
       ctx.actor,
+      {
+        triageSource: triageSource === 'deterministic' || triageSource === 'llm_refinement' ? triageSource : undefined,
+        triageSourceField:
+          triageSourceField === 'priority' || triageSourceField === 'impactArea' ? triageSourceField : undefined,
+      },
     );
     if (!updated) return reply.status(404).send({ error: 'request not found' });
     return serializeRequest(requestStore, updated);

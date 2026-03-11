@@ -6,6 +6,7 @@ import type {
   RequestClosureFeedbackOutcome,
   RequestDigestCadence,
   RequestDigestInfo,
+  RequestRefinementMetricsInfo,
   ProjectInfo,
   RequestCommentInfo,
   RequestCommentVisibility,
@@ -253,6 +254,59 @@ function refinementStatusLabel(refinement: RequestLlmRefinementInfo | undefined)
   return refinement.mode === 'manual' ? 'Manual' : 'Idle';
 }
 
+function refinementAgreementState(
+  triage: RequestInfo['triage'],
+): 'aligned' | 'different' | 'pending' | 'failed' | 'idle' | 'none' {
+  const refinement = triage?.llmRefinement;
+  if (!refinement) return 'none';
+  if (refinement.status === 'pending') return 'pending';
+  if (refinement.status === 'failed') return 'failed';
+  if (refinement.status !== 'complete') return 'idle';
+  const priority = refinement.suggestedPriority ?? triage?.suggestedPriority;
+  const impactArea = refinement.suggestedImpactArea ?? triage?.suggestedImpactArea;
+  return priority !== triage?.suggestedPriority || impactArea !== triage?.suggestedImpactArea ? 'different' : 'aligned';
+}
+
+function refinementAgreementLabel(triage: RequestInfo['triage']): string | null {
+  switch (refinementAgreementState(triage)) {
+    case 'aligned':
+      return 'Matches baseline';
+    case 'different':
+      return 'Differs from baseline';
+    case 'pending':
+      return 'AI pending';
+    case 'failed':
+      return 'AI failed';
+    case 'idle':
+      return 'AI ready on refresh';
+    default:
+      return null;
+  }
+}
+
+function refinementAgreementStyle(triage: RequestInfo['triage']): {
+  background: string;
+  color: string;
+  border: string;
+} {
+  switch (refinementAgreementState(triage)) {
+    case 'aligned':
+      return { background: 'rgba(6, 95, 70, 0.18)', color: '#d1fae5', border: '#065f46' };
+    case 'different':
+      return { background: 'rgba(67, 56, 202, 0.2)', color: '#c7d2fe', border: '#4338ca' };
+    case 'pending':
+      return { background: 'rgba(29, 78, 216, 0.16)', color: '#bfdbfe', border: '#1d4ed8' };
+    case 'failed':
+      return { background: 'rgba(127, 29, 29, 0.18)', color: '#fecaca', border: '#991b1b' };
+    default:
+      return { background: 'rgba(51, 65, 85, 0.28)', color: '#cbd5e1', border: '#334155' };
+  }
+}
+
+function formatPercent(value: number): string {
+  return `${Math.round(value * 100)}%`;
+}
+
 function canBulkTransition(status: RequestStatus, toStatus: RequestStatus): boolean {
   if (toStatus === 'done' || toStatus === 'rejected') return false;
   if (TERMINAL_REOPENABLE_STATUSES.has(status) && toStatus === 'triaged') return false;
@@ -381,6 +435,9 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
   const [notificationsBusy, setNotificationsBusy] = useState(false);
   const [digest, setDigest] = useState<RequestDigestInfo | null>(null);
   const [digestBusy, setDigestBusy] = useState(false);
+  const [refinementMetrics, setRefinementMetrics] = useState<RequestRefinementMetricsInfo | null>(null);
+  const [refinementMetricsBusy, setRefinementMetricsBusy] = useState(false);
+  const [refreshingRefinement, setRefreshingRefinement] = useState(false);
   const [shareStatus, setShareStatus] = useState<'copied' | 'failed' | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -580,6 +637,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
       ),
     [attachments],
   );
+  const hasPendingRefinement = selected?.triage?.llmRefinement?.status === 'pending';
 
   const refreshDetail = useCallback(async () => {
     if (!selectedId) return;
@@ -683,6 +741,32 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
       setDigestBusy(false);
     }
   }, [projectId]);
+
+  const refreshRefinementMetrics = useCallback(async () => {
+    setRefinementMetricsBusy(true);
+    try {
+      const params = new URLSearchParams();
+      if (projectId !== 'all') params.set('projectId', projectId);
+      const res = await fetch(
+        `/api/sentinel/requests/triage-refinement/metrics${params.toString() ? `?${params.toString()}` : ''}`,
+      );
+      if (!res.ok) throw new Error('Failed to load refinement metrics');
+      setRefinementMetrics((await res.json()) as RequestRefinementMetricsInfo);
+    } catch (err) {
+      setError((current) => current ?? (err instanceof Error ? err.message : 'Failed to load refinement metrics'));
+    } finally {
+      setRefinementMetricsBusy(false);
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    if (!selectedId || !hasPendingRefinement) return;
+    const timer = window.setTimeout(() => {
+      onRequestUpdated?.();
+      void refreshRefinementMetrics();
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [hasPendingRefinement, onRequestUpdated, refreshRefinementMetrics, selectedId]);
 
   const refreshReporterVisibility = useCallback(async () => {
     await Promise.all([refreshNotifications(), refreshDigest()]);
@@ -908,7 +992,12 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
   }, [affectedScopeDraft, affectedUsersDraft, blockingDraft, onRequestUpdated, refreshReporterVisibility, selected]);
 
   const handleApplySuggestedValue = useCallback(
-    async (field: 'priority' | 'impactArea', value: RequestPriority | string | undefined, sourceLabel: string) => {
+    async (
+      field: 'priority' | 'impactArea',
+      value: RequestPriority | string | undefined,
+      sourceLabel: string,
+      source?: { triageSource?: 'deterministic' | 'llm_refinement'; triageSourceField?: 'priority' | 'impactArea' },
+    ) => {
       if (!selected || !value) return;
       setBusy(true);
       setError(null);
@@ -916,7 +1005,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
         const res = await fetch(`/api/sentinel/requests/${selected.id}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ [field]: value }),
+          body: JSON.stringify({ [field]: value, ...source }),
         });
         if (!res.ok) {
           const body = (await res.json()) as { error?: string };
@@ -925,13 +1014,16 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
         onRequestUpdated?.();
         await refreshReporterVisibility();
         await refreshDetail();
+        if (source?.triageSource === 'llm_refinement') {
+          await refreshRefinementMetrics();
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : `Failed to apply ${sourceLabel}`);
       } finally {
         setBusy(false);
       }
     },
-    [onRequestUpdated, refreshDetail, refreshReporterVisibility, selected],
+    [onRequestUpdated, refreshDetail, refreshRefinementMetrics, refreshReporterVisibility, selected],
   );
 
   const handleApplyTriageSuggestion = useCallback(
@@ -942,6 +1034,28 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
     },
     [handleApplySuggestedValue, selected],
   );
+
+  const handleRefreshTriageRefinement = useCallback(async () => {
+    if (!selected?.triage?.llmRefinement) return;
+    setRefreshingRefinement(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/sentinel/requests/${selected.id}/triage-refinement/refresh`, {
+        method: 'POST',
+      });
+      if (!res.ok) {
+        const body = (await res.json()) as { error?: string };
+        throw new Error(body.error ?? `HTTP ${res.status}`);
+      }
+      onRequestUpdated?.();
+      await refreshDetail();
+      await refreshRefinementMetrics();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to refresh triage refinement');
+    } finally {
+      setRefreshingRefinement(false);
+    }
+  }, [onRequestUpdated, refreshDetail, refreshRefinementMetrics, selected]);
 
   const handleSetDuplicate = useCallback(async () => {
     if (!selected) return;
@@ -1131,6 +1245,10 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
   useEffect(() => {
     void refreshReporterVisibility();
   }, [refreshReporterVisibility, requests]);
+
+  useEffect(() => {
+    void refreshRefinementMetrics();
+  }, [refreshRefinementMetrics, requests]);
 
   const inputStyle: React.CSSProperties = {
     width: '100%',
@@ -1485,6 +1603,151 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                 </span>
               ))}
             </div>
+          </div>
+
+          <div
+            data-testid="request-refinement-metrics"
+            style={{
+              border: '1px solid #2f2f35',
+              borderRadius: 14,
+              background: 'rgba(17, 24, 39, 0.9)',
+              padding: 12,
+              display: 'grid',
+              gap: 10,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
+              <div>
+                <div style={{ color: '#f8fafc', fontSize: 13, fontWeight: 700 }}>Refinement health</div>
+                <div style={{ color: '#94a3b8', fontSize: 12, marginTop: 3 }}>
+                  {projectId === 'all' ? 'All tracked projects' : (projectMap.get(projectId)?.name ?? 'This project')}
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={refinementMetricsBusy}
+                onClick={() => void refreshRefinementMetrics()}
+                style={{
+                  padding: '6px 10px',
+                  borderRadius: 999,
+                  border: '1px solid #3f3f46',
+                  background: refinementMetricsBusy ? '#18181b' : '#111827',
+                  color: refinementMetricsBusy ? '#71717a' : '#e5e7eb',
+                  cursor: refinementMetricsBusy ? 'not-allowed' : 'pointer',
+                  fontSize: 11,
+                }}
+              >
+                Refresh
+              </button>
+            </div>
+            {refinementMetrics ? (
+              <>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <span
+                    style={{
+                      borderRadius: 999,
+                      background: '#052e16',
+                      color: '#bbf7d0',
+                      padding: '4px 9px',
+                      fontSize: 11,
+                    }}
+                  >
+                    {refinementMetrics.counts.succeeded} succeeded
+                  </span>
+                  <span
+                    style={{
+                      borderRadius: 999,
+                      background: '#450a0a',
+                      color: '#fecaca',
+                      padding: '4px 9px',
+                      fontSize: 11,
+                    }}
+                  >
+                    {refinementMetrics.counts.failed} failed
+                  </span>
+                  <span
+                    style={{
+                      borderRadius: 999,
+                      background: '#312e81',
+                      color: '#c7d2fe',
+                      padding: '4px 9px',
+                      fontSize: 11,
+                    }}
+                  >
+                    {formatPercent(refinementMetrics.rates.disagreementRate)} disagreement
+                  </span>
+                  <span
+                    style={{
+                      borderRadius: 999,
+                      background: '#164e63',
+                      color: '#bae6fd',
+                      padding: '4px 9px',
+                      fontSize: 11,
+                    }}
+                  >
+                    {formatPercent(refinementMetrics.rates.applyRate)} apply rate
+                  </span>
+                  <span
+                    style={{
+                      borderRadius: 999,
+                      background: '#1e293b',
+                      color: '#e2e8f0',
+                      padding: '4px 9px',
+                      fontSize: 11,
+                    }}
+                  >
+                    {refinementMetrics.counts.pending} pending now
+                  </span>
+                  <span
+                    style={{
+                      borderRadius: 999,
+                      background: '#3f3f46',
+                      color: '#e5e7eb',
+                      padding: '4px 9px',
+                      fontSize: 11,
+                    }}
+                  >
+                    {refinementMetrics.counts.cacheHits} cache hits
+                  </span>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8 }}>
+                  {[
+                    ['<1s', refinementMetrics.latencyBuckets.under1s],
+                    ['1-5s', refinementMetrics.latencyBuckets.under5s],
+                    ['5-15s', refinementMetrics.latencyBuckets.under15s],
+                    ['15s+', refinementMetrics.latencyBuckets.over15s],
+                  ].map(([label, count]) => (
+                    <div
+                      key={label}
+                      style={{
+                        borderRadius: 12,
+                        border: '1px solid #2f2f35',
+                        background: 'rgba(15, 23, 42, 0.76)',
+                        padding: 10,
+                        display: 'grid',
+                        gap: 4,
+                      }}
+                    >
+                      <div style={{ color: '#94a3b8', fontSize: 11 }}>Latency {label}</div>
+                      <div style={{ color: '#f8fafc', fontSize: 16, fontWeight: 700 }}>{count}</div>
+                    </div>
+                  ))}
+                </div>
+                <div style={{ color: '#94a3b8', fontSize: 12 }}>
+                  {refinementMetrics.counts.manualRefreshes} manual refresh
+                  {refinementMetrics.counts.manualRefreshes === 1 ? '' : 'es'} • {refinementMetrics.counts.applied}{' '}
+                  refined suggestion{refinementMetrics.counts.applied === 1 ? '' : 's'} applied
+                  {refinementMetrics.lastSuccessAt
+                    ? ` • last success ${new Date(refinementMetrics.lastSuccessAt).toLocaleString()}`
+                    : ''}
+                  {refinementMetrics.lastFailureAt
+                    ? ` • last failure ${new Date(refinementMetrics.lastFailureAt).toLocaleString()}`
+                    : ''}
+                </div>
+              </>
+            ) : (
+              <div style={{ color: '#94a3b8', fontSize: 12 }}>No refinement telemetry recorded yet.</div>
+            )}
           </div>
 
           <div
@@ -1964,6 +2227,20 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                             {primaryRisk.label}
                           </span>
                         )}
+                        {refinementAgreementLabel(request.triage) && (
+                          <span
+                            style={{
+                              fontSize: 10,
+                              borderRadius: 999,
+                              padding: '2px 7px',
+                              border: `1px solid ${refinementAgreementStyle(request.triage).border}`,
+                              background: refinementAgreementStyle(request.triage).background,
+                              color: refinementAgreementStyle(request.triage).color,
+                            }}
+                          >
+                            {refinementAgreementLabel(request.triage)}
+                          </span>
+                        )}
                         {(request.triage?.missingInformation.length ?? 0) > 0 && (
                           <span
                             style={{
@@ -2187,6 +2464,21 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                                     }}
                                   >
                                     {primaryRisk.label}
+                                  </div>
+                                )}
+                                {refinementAgreementLabel(request.triage) && (
+                                  <div
+                                    style={{
+                                      justifySelf: 'start',
+                                      fontSize: 10,
+                                      borderRadius: 999,
+                                      padding: '3px 8px',
+                                      border: `1px solid ${refinementAgreementStyle(request.triage).border}`,
+                                      background: refinementAgreementStyle(request.triage).background,
+                                      color: refinementAgreementStyle(request.triage).color,
+                                    }}
+                                  >
+                                    {refinementAgreementLabel(request.triage)}
                                   </div>
                                 )}
                                 {(request.triage?.missingInformation.length ?? 0) > 0 && (
@@ -2768,6 +3060,22 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                     </div>
                   </div>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                    {refinementAgreementLabel(selected.triage) && (
+                      <span
+                        style={{
+                          borderRadius: 999,
+                          padding: '4px 9px',
+                          fontSize: 10,
+                          textTransform: 'uppercase',
+                          letterSpacing: 0.5,
+                          border: `1px solid ${refinementAgreementStyle(selected.triage).border}`,
+                          background: refinementAgreementStyle(selected.triage).background,
+                          color: refinementAgreementStyle(selected.triage).color,
+                        }}
+                      >
+                        {refinementAgreementLabel(selected.triage)}
+                      </span>
+                    )}
                     <span
                       style={{
                         borderRadius: 999,
@@ -2796,6 +3104,33 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                     >
                       {selected.triage.llmRefinement.mode}
                     </span>
+                    <button
+                      type="button"
+                      disabled={busy || refreshingRefinement || selected.triage.llmRefinement.status === 'pending'}
+                      onClick={() => void handleRefreshTriageRefinement()}
+                      style={{
+                        padding: '4px 10px',
+                        borderRadius: 999,
+                        border: '1px solid #3b82f6',
+                        background:
+                          busy || refreshingRefinement || selected.triage.llmRefinement.status === 'pending'
+                            ? '#111827'
+                            : 'rgba(29, 78, 216, 0.16)',
+                        color:
+                          busy || refreshingRefinement || selected.triage.llmRefinement.status === 'pending'
+                            ? '#6b7280'
+                            : '#bfdbfe',
+                        cursor:
+                          busy || refreshingRefinement || selected.triage.llmRefinement.status === 'pending'
+                            ? 'not-allowed'
+                            : 'pointer',
+                        fontSize: 11,
+                      }}
+                    >
+                      {refreshingRefinement || selected.triage.llmRefinement.status === 'pending'
+                        ? 'Refreshing...'
+                        : 'Refresh refinement'}
+                    </button>
                     {selected.triage.llmRefinement.confidence && (
                       <span
                         style={{
@@ -2884,6 +3219,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                                 'priority',
                                 selected.triage!.llmRefinement!.suggestedPriority,
                                 'refined priority',
+                                { triageSource: 'llm_refinement', triageSourceField: 'priority' },
                               )
                             }
                             style={{
@@ -2937,6 +3273,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                                 'impactArea',
                                 selected.triage!.llmRefinement!.suggestedImpactArea,
                                 'refined impact area',
+                                { triageSource: 'llm_refinement', triageSourceField: 'impactArea' },
                               )
                             }
                             style={{

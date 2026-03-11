@@ -250,6 +250,34 @@ export interface SentinelRequestDigest {
   entries: SentinelRequestDigestEntry[];
 }
 
+export interface SentinelRequestRefinementMetrics {
+  generatedAt: string;
+  projectId?: string;
+  counts: {
+    pending: number;
+    queued: number;
+    manualRefreshes: number;
+    succeeded: number;
+    failed: number;
+    cacheHits: number;
+    applied: number;
+    disagreed: number;
+  };
+  rates: {
+    applyRate: number;
+    disagreementRate: number;
+  };
+  latencyBuckets: {
+    under1s: number;
+    under5s: number;
+    under15s: number;
+    over15s: number;
+  };
+  lastActivityAt?: string;
+  lastSuccessAt?: string;
+  lastFailureAt?: string;
+}
+
 export type SentinelRequestRealtimeEventType =
   | 'request.created'
   | 'request.updated'
@@ -306,6 +334,11 @@ export interface UpdateRequestInput {
   reopenReason?: string;
 }
 
+export interface UpdateRequestMeta {
+  triageSource?: 'deterministic' | 'llm_refinement';
+  triageSourceField?: 'priority' | 'impactArea';
+}
+
 export interface AddRequestCommentInput {
   body?: string;
   author?: string;
@@ -347,6 +380,19 @@ export interface DigestQuery {
 
 export interface SentinelRequestStoreOptions {
   config?: WinstonConfig;
+}
+
+type RequestRefinementTelemetryKind = 'queued' | 'manual_refresh' | 'complete' | 'failed' | 'applied';
+
+interface RequestRefinementTelemetryEvent {
+  kind: RequestRefinementTelemetryKind;
+  requestId: string;
+  projectId: string;
+  actor: string;
+  createdAt: string;
+  latencyMs?: number;
+  cacheHit?: boolean;
+  disagreed?: boolean;
 }
 
 function nowIso(): string {
@@ -400,6 +446,7 @@ export class SentinelRequestStore {
   private readonly triageRefinements = new Map<string, StoredRequestTriageRefinement>();
   private readonly notifications = new Map<string, SentinelRequestNotification[]>();
   private readonly digestPreferences = new Map<string, SentinelRequestDigestPreference>();
+  private readonly refinementTelemetry: RequestRefinementTelemetryEvent[] = [];
   private readonly auditEntries: SentinelRequestAuditEntry[] = [];
   private readonly listeners = new Set<SentinelRequestRealtimeListener>();
   private readonly config?: WinstonConfig;
@@ -692,6 +739,120 @@ export class SentinelRequestStore {
     };
   }
 
+  getTriageRefinementMetrics(query: { projectId?: string } = {}): SentinelRequestRefinementMetrics {
+    const relevant = this.refinementTelemetry.filter(
+      (entry) => !query.projectId || entry.projectId === query.projectId,
+    );
+    const latencyBuckets = {
+      under1s: 0,
+      under5s: 0,
+      under15s: 0,
+      over15s: 0,
+    };
+    for (const entry of relevant) {
+      if (typeof entry.latencyMs !== 'number' || !Number.isFinite(entry.latencyMs)) continue;
+      if (entry.latencyMs < 1000) latencyBuckets.under1s += 1;
+      else if (entry.latencyMs < 5000) latencyBuckets.under5s += 1;
+      else if (entry.latencyMs < 15000) latencyBuckets.under15s += 1;
+      else latencyBuckets.over15s += 1;
+    }
+
+    const succeeded = relevant.filter((entry) => entry.kind === 'complete').length;
+    const failed = relevant.filter((entry) => entry.kind === 'failed').length;
+    const applied = relevant.filter((entry) => entry.kind === 'applied').length;
+    const disagreed = relevant.filter((entry) => entry.kind === 'complete' && entry.disagreed).length;
+    const pending = this.listRequests(query.projectId ? { projectId: query.projectId } : {}).filter(
+      (request) => request.triage.llmRefinement?.status === 'pending',
+    ).length;
+
+    return {
+      generatedAt: nowIso(),
+      projectId: query.projectId,
+      counts: {
+        pending,
+        queued: relevant.filter((entry) => entry.kind === 'queued').length,
+        manualRefreshes: relevant.filter((entry) => entry.kind === 'manual_refresh').length,
+        succeeded,
+        failed,
+        cacheHits: relevant.filter((entry) => entry.kind === 'complete' && entry.cacheHit).length,
+        applied,
+        disagreed,
+      },
+      rates: {
+        applyRate: succeeded > 0 ? applied / succeeded : 0,
+        disagreementRate: succeeded > 0 ? disagreed / succeeded : 0,
+      },
+      latencyBuckets,
+      lastActivityAt: relevant.length > 0 ? relevant[relevant.length - 1]!.createdAt : undefined,
+      lastSuccessAt: relevant.filter((entry) => entry.kind === 'complete').slice(-1)[0]?.createdAt ?? undefined,
+      lastFailureAt: relevant.filter((entry) => entry.kind === 'failed').slice(-1)[0]?.createdAt ?? undefined,
+    };
+  }
+
+  recordTriageRefinementQueued(requestId: string, actor = 'system', input: { manual?: boolean } = {}): void {
+    const request = this.requests.get(requestId);
+    if (!request) return;
+    this.refinementTelemetry.push({
+      kind: 'queued',
+      requestId,
+      projectId: request.projectId,
+      actor,
+      createdAt: nowIso(),
+    });
+    if (input.manual) {
+      this.refinementTelemetry.push({
+        kind: 'manual_refresh',
+        requestId,
+        projectId: request.projectId,
+        actor,
+        createdAt: nowIso(),
+      });
+    }
+  }
+
+  recordTriageRefinementResult(
+    requestId: string,
+    actor = 'system',
+    input: { status: 'complete' | 'failed'; latencyMs?: number; cacheHit?: boolean; disagreed?: boolean },
+  ): void {
+    const request = this.requests.get(requestId);
+    if (!request) return;
+    this.refinementTelemetry.push({
+      kind: input.status,
+      requestId,
+      projectId: request.projectId,
+      actor,
+      createdAt: nowIso(),
+      latencyMs: input.latencyMs,
+      cacheHit: input.cacheHit,
+      disagreed: input.disagreed,
+    });
+  }
+
+  recordTriageRefinementApplied(
+    requestId: string,
+    actor = 'local-user',
+    input: { field: 'priority' | 'impactArea'; disagreed: boolean },
+  ): void {
+    const request = this.requests.get(requestId);
+    if (!request) return;
+    this.refinementTelemetry.push({
+      kind: 'applied',
+      requestId,
+      projectId: request.projectId,
+      actor,
+      createdAt: nowIso(),
+      disagreed: input.disagreed,
+    });
+    this.appendAudit({
+      requestId,
+      projectId: request.projectId,
+      actor,
+      action: 'request.triage_refinement_applied',
+      details: { field: input.field, disagreed: input.disagreed },
+    });
+  }
+
   markNotificationsRead(
     actor: string,
     input: { ids?: string[]; requestId?: string; projectId?: string; all?: boolean } = {},
@@ -714,9 +875,15 @@ export class SentinelRequestStore {
     return this.listNotifications(normalizedActor, input.projectId ? { projectId: input.projectId } : {});
   }
 
-  updateRequest(id: string, input: UpdateRequestInput, actor = 'local-user'): SentinelRequest | undefined {
+  updateRequest(
+    id: string,
+    input: UpdateRequestInput,
+    actor = 'local-user',
+    meta: UpdateRequestMeta = {},
+  ): SentinelRequest | undefined {
     const existing = this.requests.get(id);
     if (!existing) return undefined;
+    const existingView = this.hydrateRequest(existing);
     const nextStatus = input.status ?? existing.status;
     const isStatusChange = nextStatus !== existing.status;
     const isClosed = nextStatus === 'done' || nextStatus === 'rejected';
@@ -811,6 +978,22 @@ export class SentinelRequestStore {
         title: this.buildStatusNotificationTitle(updated.status, updated.title),
         message: `${actor} changed status to ${updated.status.replaceAll('_', ' ')}.`,
       });
+    }
+
+    if (meta.triageSource === 'llm_refinement' && meta.triageSourceField) {
+      const refinement = existingView.triage.llmRefinement;
+      if (refinement?.status === 'complete') {
+        const disagreed =
+          meta.triageSourceField === 'priority'
+            ? Boolean(
+                refinement.suggestedPriority && refinement.suggestedPriority !== existingView.triage.suggestedPriority,
+              )
+            : Boolean(
+                refinement.suggestedImpactArea &&
+                refinement.suggestedImpactArea !== existingView.triage.suggestedImpactArea,
+              );
+        this.recordTriageRefinementApplied(id, actor, { field: meta.triageSourceField, disagreed });
+      }
     }
 
     return updated;

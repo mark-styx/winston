@@ -506,6 +506,68 @@ describe('SentinelRequestStore realtime events', () => {
     expect(view?.triage.llmRefinement?.summary).toBeUndefined();
   });
 
+  it('builds refinement telemetry for completions, failures, and applied suggestions', () => {
+    const config: WinstonConfig = {
+      server: { port: 0, host: '127.0.0.1', authToken: '' },
+      llm: { baseUrl: 'http://localhost:11434/v1', apiKey: '', model: 'llama3.2', systemPrompt: '', providers: [] },
+      agent: { maxIterations: 1, allowedCommands: [] },
+      terminal: { shell: '/bin/sh', cwd: '/tmp' },
+      project: { directory: '/tmp/winston' },
+      cli: { claudePath: '', cursorPath: '' },
+      chat: {
+        maxMessages: 500,
+        maxDisplayItems: 500,
+        archiveThreshold: 1000,
+        compressionEnabled: true,
+        archiveDirectory: '/tmp',
+      },
+      editor: { formatOnSave: false, historyEnabled: true, historyMaxSnapshots: 20 },
+      sentinel: {
+        enabled: true,
+        chesterGatewayUrl: 'http://localhost:50053',
+        pollIntervalMs: 5000,
+        fallbackUrls: [],
+        requestTriageRefinement: { mode: 'background' },
+      },
+      quickCommands: [],
+    };
+
+    const store = new SentinelRequestStore('/tmp/winston', { config });
+    const projectId = store.listProjects()[0]!.id;
+    const request = store.createRequest({
+      projectId,
+      type: 'feature',
+      title: 'Saved terminals',
+      description: 'Teams need reusable terminal presets.',
+      reporter: 'reporter-1',
+    });
+
+    store.recordTriageRefinementQueued(request.id, 'triager-1', { manual: true });
+    store.recordTriageRefinementResult(request.id, 'triager-1', {
+      status: 'complete',
+      latencyMs: 1200,
+      cacheHit: false,
+      disagreed: true,
+    });
+    store.recordTriageRefinementApplied(request.id, 'triager-1', { field: 'priority', disagreed: true });
+    store.recordTriageRefinementResult(request.id, 'triager-1', {
+      status: 'failed',
+      latencyMs: 6000,
+    });
+
+    const metrics = store.getTriageRefinementMetrics({ projectId });
+    expect(metrics.counts.queued).toBe(1);
+    expect(metrics.counts.manualRefreshes).toBe(1);
+    expect(metrics.counts.succeeded).toBe(1);
+    expect(metrics.counts.failed).toBe(1);
+    expect(metrics.counts.applied).toBe(1);
+    expect(metrics.counts.disagreed).toBe(1);
+    expect(metrics.rates.applyRate).toBe(1);
+    expect(metrics.rates.disagreementRate).toBe(1);
+    expect(metrics.latencyBuckets.under5s).toBe(1);
+    expect(metrics.latencyBuckets.under15s).toBe(1);
+  });
+
   it('finds similar requests and rolls duplicate impact into a canonical request', () => {
     const store = new SentinelRequestStore('/tmp/winston');
     const projectId = store.listProjects()[0]!.id;

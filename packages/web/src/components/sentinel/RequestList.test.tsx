@@ -2,7 +2,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import RequestList from './RequestList';
-import type { ProjectInfo, RequestDigestInfo, RequestInfo, RequestNotificationInfo } from './types';
+import type {
+  ProjectInfo,
+  RequestDigestInfo,
+  RequestInfo,
+  RequestNotificationInfo,
+  RequestRefinementMetricsInfo,
+} from './types';
 
 const projects: ProjectInfo[] = [
   { id: 'p1', name: 'Winston', path: '/Users/mark/sentinel/winston', createdAt: '2026-03-08T00:00:00.000Z' },
@@ -259,6 +265,34 @@ const digest: RequestDigestInfo = {
   ],
 };
 
+const refinementMetrics: RequestRefinementMetricsInfo = {
+  generatedAt: '2026-03-11T09:10:00.000Z',
+  projectId: 'p1',
+  counts: {
+    pending: 1,
+    queued: 3,
+    manualRefreshes: 1,
+    succeeded: 2,
+    failed: 1,
+    cacheHits: 1,
+    applied: 1,
+    disagreed: 1,
+  },
+  rates: {
+    applyRate: 0.5,
+    disagreementRate: 0.5,
+  },
+  latencyBuckets: {
+    under1s: 0,
+    under5s: 2,
+    under15s: 1,
+    over15s: 0,
+  },
+  lastActivityAt: '2026-03-11T09:10:00.000Z',
+  lastSuccessAt: '2026-03-11T09:05:00.000Z',
+  lastFailureAt: '2026-03-11T09:02:00.000Z',
+};
+
 beforeEach(() => {
   window.history.replaceState({}, '', '/');
   Object.defineProperty(window.navigator, 'clipboard', {
@@ -270,6 +304,12 @@ beforeEach(() => {
   vi.stubGlobal(
     'fetch',
     vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (url.includes('/triage-refinement/refresh')) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true }) });
+      }
+      if (url.includes('/triage-refinement/metrics')) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(refinementMetrics) });
+      }
       if (url.includes('/digest/preferences')) {
         return Promise.resolve({ ok: true, json: () => Promise.resolve({ actor: 'local-user', cadence: 'weekly' }) });
       }
@@ -410,7 +450,9 @@ describe('RequestList', () => {
     expect(screen.getAllByText('Shipped compact mode').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Need reporter reply').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Watching').length).toBeGreaterThan(0);
+    expect(screen.getByText('Matches baseline')).toBeInTheDocument();
     expect(screen.getByText('Reporter visibility')).toBeInTheDocument();
+    expect(screen.getByText('Refinement health')).toBeInTheDocument();
     expect(screen.getAllByText('Need reporter reply on Improve terminal split UX').length).toBeGreaterThan(0);
 
     const selects = container.querySelectorAll('select');
@@ -691,6 +733,8 @@ describe('RequestList', () => {
     ).toBeInTheDocument();
     expect(screen.getAllByText('Terminal resize layout regression').length).toBeGreaterThan(0);
     expect(screen.getByText('Ready')).toBeInTheDocument();
+    expect(screen.getAllByText('Matches baseline').length).toBeGreaterThan(0);
+    expect(screen.getByText('50% disagreement')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Use refinement' }));
 
@@ -699,8 +743,33 @@ describe('RequestList', () => {
         .mocked(fetch)
         .mock.calls.find(([input, init]) => input === '/api/sentinel/requests/r1' && init?.method === 'PATCH');
       expect(patchCall).toBeDefined();
-      expect(JSON.parse(String(patchCall?.[1]?.body ?? '{}'))).toMatchObject({ priority: 'critical' });
+      expect(JSON.parse(String(patchCall?.[1]?.body ?? '{}'))).toMatchObject({
+        priority: 'critical',
+        triageSource: 'llm_refinement',
+        triageSourceField: 'priority',
+      });
     });
+  });
+
+  it('refreshes llm refinement from the detail view', async () => {
+    render(<RequestList projects={projects} requests={requests} />);
+
+    fireEvent.click(screen.getAllByText('Improve terminal split UX')[0]!);
+    expect(await screen.findByText('Refresh refinement')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh refinement' }));
+
+    await waitFor(() =>
+      expect(
+        vi
+          .mocked(fetch)
+          .mock.calls.some(
+            ([input, init]) =>
+              input === '/api/sentinel/requests/r1/triage-refinement/refresh' &&
+              (init as RequestInit | undefined)?.method === 'POST',
+          ),
+      ).toBe(true),
+    );
   });
 
   it('posts follow-up and watch actions from the detail view', async () => {
