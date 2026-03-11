@@ -40,6 +40,50 @@ type CampaignDetail = CampaignInfo & {
   failedWork?: Array<{ id: string; title: string; description: string; cost: number; error?: string }>;
 };
 
+type RequestRecord = {
+  id: string;
+  projectId: string;
+  type: 'feature' | 'feedback' | 'bug';
+  title: string;
+  description: string;
+  status: 'new' | 'triaged' | 'planned' | 'in_progress' | 'blocked' | 'done' | 'rejected';
+  priority: 'low' | 'medium' | 'high' | 'critical';
+  impactArea: string;
+  reporter: string;
+  watchers: string[];
+  nextActionOwner: 'none' | 'reporter' | 'team';
+  nextActionLabel?: string;
+  lastActivityActor: string;
+  lastActivitySummary: string;
+  createdAt: string;
+  updatedAt: string;
+  triage: {
+    suggestedPriority: 'low' | 'medium' | 'high' | 'critical';
+    suggestedImpactArea: string;
+    confidence: 'low' | 'medium' | 'high';
+    summary: string;
+    rationale: string[];
+    missingInformation: string[];
+    riskFlags: Array<{ code: string; label: string; severity: 'info' | 'warning' | 'danger' }>;
+    themes: string[];
+    llmRefinement?: {
+      status: 'idle' | 'pending' | 'complete' | 'failed';
+      mode: 'off' | 'manual' | 'background';
+      generatedAt?: string;
+      summary?: string;
+      suggestedPriority?: 'low' | 'medium' | 'high' | 'critical';
+      suggestedImpactArea?: string;
+      missingInformation: string[];
+      themes: string[];
+      duplicateHints: Array<{ requestId: string; title: string; score: number; reasons: string[] }>;
+      rationale: string[];
+      confidence?: 'low' | 'medium' | 'high';
+      warnings: string[];
+      error?: string;
+    };
+  };
+};
+
 async function fulfillJson(route: Route, data: unknown, status = 200) {
   await route.fulfill({
     status,
@@ -216,6 +260,148 @@ async function installSentinelDashboardMocks(page: Page) {
     },
   ];
 
+  let refinementStage: 'idle' | 'pending' | 'complete' = 'idle';
+  let refinementPollCount = 0;
+  let refinementApplied = false;
+  let requestPriority: RequestRecord['priority'] = 'medium';
+  let requestUpdatedAt = '2026-03-09T10:10:00.000Z';
+
+  const buildRequests = (stageOverride?: typeof refinementStage): RequestRecord[] => {
+    const stage = stageOverride ?? refinementStage;
+    return [
+      {
+        id: 'req-refine',
+        projectId: 'project-default',
+        type: 'feature',
+        title: 'Terminal shortcuts need clearer grouping',
+        description: 'Group terminal shortcuts by workflow so non-technical users can discover them faster.',
+        status: 'triaged',
+        priority: requestPriority,
+        impactArea: 'terminal',
+        reporter: 'design-user',
+        watchers: ['local-user'],
+        nextActionOwner: 'team',
+        nextActionLabel: 'Needs triage refinement review',
+        lastActivityActor: 'triager-1',
+        lastActivitySummary:
+          stage === 'complete'
+            ? 'AI refinement completed for the terminal shortcuts request.'
+            : stage === 'pending'
+              ? 'AI refinement queued for the terminal shortcuts request.'
+              : 'Deterministic triage is ready; AI refinement is optional.',
+        createdAt: '2026-03-09T09:00:00.000Z',
+        updatedAt: requestUpdatedAt,
+        triage: {
+          suggestedPriority: 'high',
+          suggestedImpactArea: 'terminal',
+          confidence: 'medium',
+          summary: 'Deterministic triage identifies terminal workflow usability work with missing screenshot context.',
+          rationale: ['The request focuses on terminal shortcut discoverability and workflow friction.'],
+          missingInformation: ['Attach a screenshot of the current shortcuts drawer.'],
+          riskFlags: [{ code: 'needs_context', label: 'Needs screenshot context', severity: 'warning' }],
+          themes: ['Terminal', 'Workflow'],
+          llmRefinement:
+            stage === 'idle'
+              ? {
+                  status: 'idle',
+                  mode: 'background',
+                  missingInformation: [],
+                  themes: [],
+                  duplicateHints: [],
+                  rationale: [],
+                  warnings: [],
+                }
+              : stage === 'pending'
+                ? {
+                    status: 'pending',
+                    mode: 'background',
+                    missingInformation: [],
+                    themes: [],
+                    duplicateHints: [],
+                    rationale: [],
+                    warnings: [],
+                  }
+                : {
+                    status: 'complete',
+                    mode: 'background',
+                    generatedAt: '2026-03-09T10:18:00.000Z',
+                    summary:
+                      'The request is a terminal workflow issue. Shortcut grouping is likely high urgency because discoverability friction slows repeated operator actions.',
+                    suggestedPriority: 'critical',
+                    missingInformation: ['Confirm whether the friction exists in split terminals and standalone terminals.'],
+                    themes: ['Terminal', 'Workflow', 'Discoverability'],
+                    duplicateHints: [
+                      {
+                        requestId: 'req-archive',
+                        title: 'Terminal command groups feel buried',
+                        score: 0.79,
+                        reasons: ['Related shortcut discoverability complaint'],
+                      },
+                    ],
+                    rationale: ['Repeated operator tasks and workflow friction justify escalating the priority.'],
+                    confidence: 'high',
+                    warnings: [],
+                  },
+        },
+      },
+      {
+        id: 'req-archive',
+        projectId: 'project-default',
+        type: 'feedback',
+        title: 'Terminal command groups feel buried',
+        description: 'Earlier reporter note about terminal command grouping.',
+        status: 'done',
+        priority: 'low',
+        impactArea: 'terminal',
+        reporter: 'operator-1',
+        watchers: ['local-user'],
+        nextActionOwner: 'none',
+        lastActivityActor: 'admin-1',
+        lastActivitySummary: 'Request shipped',
+        createdAt: '2026-03-08T09:00:00.000Z',
+        updatedAt: '2026-03-09T08:30:00.000Z',
+        triage: {
+          suggestedPriority: 'low',
+          suggestedImpactArea: 'terminal',
+          confidence: 'low',
+          summary: 'Historical request kept for duplicate context.',
+          rationale: [],
+          missingInformation: [],
+          riskFlags: [],
+          themes: ['Terminal'],
+        },
+      },
+    ];
+  };
+
+  const buildRefinementMetrics = () => ({
+    generatedAt: '2026-03-11T09:10:00.000Z',
+    projectId: 'project-default',
+    counts: {
+      pending: refinementStage === 'pending' ? 1 : 0,
+      queued: refinementStage === 'idle' ? 0 : 1,
+      manualRefreshes: refinementStage === 'idle' ? 0 : 1,
+      succeeded: refinementStage === 'complete' ? 1 : 0,
+      failed: 0,
+      cacheHits: 0,
+      applied: refinementApplied ? 1 : 0,
+      disagreed: refinementStage === 'complete' ? 1 : 0,
+    },
+    rates: {
+      applyRate: refinementApplied ? 1 : 0,
+      disagreementRate: refinementStage === 'complete' ? 1 : 0,
+    },
+    latencyBuckets: {
+      under1s: 0,
+      under5s: refinementStage === 'complete' ? 1 : 0,
+      under15s: 0,
+      over15s: 0,
+    },
+    lastActivityAt: refinementStage === 'idle' ? undefined : '2026-03-11T09:10:00.000Z',
+    lastSuccessAt: refinementStage === 'complete' ? '2026-03-11T09:09:00.000Z' : undefined,
+    lastFailureAt: undefined,
+  });
+
   await page.route('**/api/sentinel/**', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -297,6 +483,163 @@ async function installSentinelDashboardMocks(page: Page) {
     }
 
     if (path === '/api/sentinel/requests') {
+      if (refinementStage === 'pending') {
+        refinementPollCount += 1;
+        if (refinementPollCount >= 2) {
+          refinementStage = 'complete';
+          requestUpdatedAt = '2026-03-09T10:18:00.000Z';
+          return fulfillJson(route, buildRequests('complete'));
+        }
+        return fulfillJson(route, buildRequests('pending'));
+      }
+      return fulfillJson(route, buildRequests());
+    }
+
+    if (path === '/api/sentinel/notifications') {
+      return fulfillJson(route, [
+        {
+          id: 'notif-refine',
+          actor: 'local-user',
+          requestId: 'req-refine',
+          projectId: 'project-default',
+          requestTitle: 'Terminal shortcuts need clearer grouping',
+          kind: 'next_action',
+          title: 'Need review on Terminal shortcuts need clearer grouping',
+          message: 'triager-1 queued AI refinement for the current request.',
+          eventType: 'request.updated',
+          createdAt: '2026-03-09T10:12:00.000Z',
+          readAt: refinementApplied ? '2026-03-09T10:19:00.000Z' : undefined,
+        },
+      ]);
+    }
+
+    if (path === '/api/sentinel/notifications/read' && request.method() === 'POST') {
+      return fulfillJson(route, { ok: true });
+    }
+
+    if (path === '/api/sentinel/digest') {
+      return fulfillJson(route, {
+        actor: 'local-user',
+        cadence: 'daily',
+        generatedAt: '2026-03-11T09:00:00.000Z',
+        windowStartedAt: '2026-03-10T09:00:00.000Z',
+        lastViewedAt: '2026-03-10T08:00:00.000Z',
+        counts: {
+          changedRequests: 1,
+          unreadNotifications: refinementApplied ? 0 : 1,
+          awaitingReporter: 0,
+          blocked: 0,
+          shipped: 0,
+          highRisk: 1,
+          newSinceLastViewed: 1,
+        },
+        entries: [
+          {
+            requestId: 'req-refine',
+            projectId: 'project-default',
+            requestTitle: 'Terminal shortcuts need clearer grouping',
+            status: 'triaged',
+            priority: requestPriority,
+            nextActionOwner: 'team',
+            updatedAt: requestUpdatedAt,
+            lastNotificationAt: '2026-03-09T10:12:00.000Z',
+            notificationCount: 1,
+            unreadCount: refinementApplied ? 0 : 1,
+            kinds: ['next_action'],
+            title: 'Need review on Terminal shortcuts need clearer grouping',
+            message: 'triager-1 queued AI refinement for the current request.',
+          },
+        ],
+      });
+    }
+
+    if (path === '/api/sentinel/digest/preferences' && request.method() === 'POST') {
+      return fulfillJson(route, { actor: 'local-user', cadence: 'weekly' });
+    }
+
+    if (path === '/api/sentinel/digest/viewed' && request.method() === 'POST') {
+      return fulfillJson(route, { actor: 'local-user' });
+    }
+
+    if (path === '/api/sentinel/requests/triage-refinement/metrics') {
+      return fulfillJson(route, buildRefinementMetrics());
+    }
+
+    const requestRefreshMatch = path.match(/^\/api\/sentinel\/requests\/([^/]+)\/triage-refinement\/refresh$/);
+    if (requestRefreshMatch && request.method() === 'POST') {
+      refinementStage = 'pending';
+      refinementPollCount = 0;
+      requestUpdatedAt = '2026-03-09T10:12:00.000Z';
+      return fulfillJson(route, { queued: true });
+    }
+
+    const requestPatchMatch = path.match(/^\/api\/sentinel\/requests\/([^/]+)$/);
+    if (requestPatchMatch && request.method() === 'PATCH') {
+      const requestId = decodeURIComponent(requestPatchMatch[1]!);
+      if (requestId === 'req-refine') {
+        const body = request.postDataJSON() as {
+          priority?: RequestRecord['priority'];
+          impactArea?: string;
+          triageSource?: 'deterministic' | 'llm_refinement';
+        };
+        if (body.priority) requestPriority = body.priority;
+        if (body.triageSource === 'llm_refinement') {
+          refinementApplied = true;
+          requestUpdatedAt = '2026-03-09T10:19:00.000Z';
+        }
+      }
+      return fulfillJson(route, { ok: true });
+    }
+
+    const requestDetailMatch = path.match(/^\/api\/sentinel\/requests\/([^/]+)\/(events|comments|links|attachments)$/);
+    if (requestDetailMatch && request.method() === 'GET') {
+      const requestId = decodeURIComponent(requestDetailMatch[1]!);
+      const detailType = requestDetailMatch[2]!;
+      if (requestId === 'req-refine') {
+        if (detailType === 'events') {
+          return fulfillJson(route, [
+            {
+              id: 'req-event-1',
+              requestId,
+              actor: 'triager-1',
+              eventType: 'request.updated',
+              payload: { detail: 'Refinement workflow active' },
+              createdAt: requestUpdatedAt,
+            },
+          ]);
+        }
+        if (detailType === 'comments') {
+          return fulfillJson(route, [
+            {
+              id: 'req-comment-1',
+              requestId,
+              author: 'triager-1',
+              body: 'Grouping shortcuts by workflow should reduce operator scanning time.',
+              visibility: 'public',
+              kind: 'status_update',
+              createdAt: '2026-03-09T10:05:00.000Z',
+            },
+          ]);
+        }
+        if (detailType === 'links') {
+          return fulfillJson(route, []);
+        }
+        if (detailType === 'attachments') {
+          return fulfillJson(route, [
+            {
+              id: 'attach-1',
+              requestId,
+              kind: 'screenshot',
+              filename: 'shortcuts-drawer.png',
+              contentType: 'image/png',
+              sizeBytes: 4096,
+              createdAt: '2026-03-09T10:03:00.000Z',
+              analysisStatus: 'complete',
+              analysisUpdatedAt: '2026-03-09T10:04:00.000Z',
+            },
+          ]);
+        }
+      }
       return fulfillJson(route, []);
     }
 
@@ -355,6 +698,30 @@ test.describe('Sentinel active campaign dashboard', () => {
     await page.addInitScript(() => {
       localStorage.clear();
       sessionStorage.clear();
+      class MockWebSocket {
+        static readonly OPEN = 1;
+        static readonly CLOSED = 3;
+        readyState = MockWebSocket.CLOSED;
+        onopen: ((event: Event) => void) | null = null;
+        onclose: ((event: CloseEvent) => void) | null = null;
+        onerror: ((event: Event) => void) | null = null;
+        onmessage: ((event: MessageEvent<string>) => void) | null = null;
+        constructor() {
+          window.setTimeout(() => this.onerror?.(new Event('error')), 0);
+        }
+        send() {}
+        close() {}
+        addEventListener() {}
+        removeEventListener() {}
+        dispatchEvent() {
+          return true;
+        }
+      }
+      Object.defineProperty(window, 'WebSocket', {
+        configurable: true,
+        writable: true,
+        value: MockWebSocket,
+      });
     });
     await installSentinelDashboardMocks(page);
   });
@@ -434,5 +801,33 @@ test.describe('Sentinel active campaign dashboard', () => {
     await page.getByRole('button', { name: 'Implement clipboard stabilization' }).click();
     await expect(page.getByRole('heading', { name: 'Chester Sessions' })).toBeVisible();
     await expect(page.getByText('Campaign summary')).toHaveCount(0);
+  });
+
+  test('refreshes request refinement, waits for completion, and applies the suggestion', async ({ page }) => {
+    await openSentinelDashboard(page);
+
+    await page.locator('nav').getByRole('button', { name: /Requests/ }).click();
+    await expect(page.getByText('Triage incoming feedback fast')).toBeVisible();
+
+    const requestRow = page.getByTestId('request-row-req-refine');
+    await expect(requestRow).toBeVisible();
+    await requestRow.click();
+
+    const refinementPanel = page.getByTestId('request-llm-refinement');
+    await expect(refinementPanel).toContainText('AI ready on refresh');
+    await expect(refinementPanel).toContainText('Idle');
+
+    await page.getByTestId('request-refinement-refresh').click();
+    await expect(refinementPanel).toContainText('AI pending');
+    await expect(refinementPanel).toContainText('Refreshing...');
+
+    await expect(refinementPanel).toContainText('Differs from baseline', { timeout: 7000 });
+    await expect(refinementPanel).toContainText('The request is a terminal workflow issue');
+    await expect(page.getByTestId('request-refinement-metrics')).toContainText('0% apply rate');
+
+    await refinementPanel.getByRole('button', { name: 'Use refinement' }).click();
+    await expect(refinementPanel).toContainText('Priority aligned');
+    await expect(page.getByTestId('request-refinement-metrics')).toContainText('100% apply rate');
+    await expect(requestRow).toContainText('critical');
   });
 });

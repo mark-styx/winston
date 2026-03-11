@@ -2101,6 +2101,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                 key={request.id}
                 type="button"
                 onClick={() => setSelectedId(request.id)}
+                data-testid={`request-row-${request.id}`}
                 style={{
                   width: '100%',
                   border: 'none',
@@ -2374,6 +2375,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                           key={request.id}
                           type="button"
                           onClick={() => setSelectedId(request.id)}
+                          data-testid={`request-board-card-${request.id}`}
                           style={{
                             textAlign: 'left',
                             border: `1px solid ${selectedId === request.id ? '#2f5b87' : '#303038'}`,
@@ -3042,6 +3044,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
             )}
             {selected.triage?.llmRefinement && (
               <div
+                data-testid="request-llm-refinement"
                 style={{
                   border: '1px solid #2f2f35',
                   borderRadius: 12,
@@ -3106,6 +3109,7 @@ export default function RequestList({ projects, requests, onRequestUpdated }: Re
                     </span>
                     <button
                       type="button"
+                      data-testid="request-refinement-refresh"
                       disabled={busy || refreshingRefinement || selected.triage.llmRefinement.status === 'pending'}
                       onClick={() => void handleRefreshTriageRefinement()}
                       style={{
