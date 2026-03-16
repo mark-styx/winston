@@ -5,7 +5,7 @@ import FeatureForm from './FeatureForm';
 import type { ProjectInfo } from './types';
 
 const projects: ProjectInfo[] = [
-  { id: 'p1', name: 'Winston', path: '/Users/mark/sentinel/winston', createdAt: '2026-03-08T00:00:00.000Z' },
+  { id: 'p1', name: 'Winston', path: '/home/dev/projects/winston', createdAt: '2026-03-08T00:00:00.000Z' },
 ];
 
 describe('FeatureForm', () => {
@@ -85,7 +85,7 @@ describe('FeatureForm', () => {
     const { container } = render(<FeatureForm projects={projects} onClose={onClose} onSubmitted={onSubmitted} />);
 
     fireEvent.change(screen.getByLabelText('Project'), {
-      target: { value: 'Winston (/Users/mark/sentinel/winston)' },
+      target: { value: 'Winston (/home/dev/projects/winston)' },
     });
     fireEvent.change(screen.getByLabelText('Describe what happened'), {
       target: { value: 'The terminal prompt gets cut off after resize.' },

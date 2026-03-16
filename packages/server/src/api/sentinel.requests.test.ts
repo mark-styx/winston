@@ -118,7 +118,7 @@ describe('Sentinel request tracking API', () => {
       url: '/api/sentinel/projects',
       payload: {
         name: 'Winston',
-        path: '/Users/mark/sentinel/winston',
+        path: '/home/dev/projects/winston',
         repoUrl: 'https://github.com/Cleboost/Rustmius',
       },
     });

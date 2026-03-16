@@ -6,6 +6,20 @@ dist/
 # Chester session summaries
 .chester/
 
+# Claude Code local settings
+.claude/
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Keys and certificates
+*.pem
+*.key
+*.p12
+*.pfx
+
 # Playwright artifacts
 playwright-report/
 test-results/

@@ -3,7 +3,7 @@
 # Watches source files and triggers rebuild + server restart on changes.
 # Designed to run as a launchd KeepAlive service.
 
-PROJECT_DIR="/Users/mark/sentinel/winston"
+PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$PROJECT_DIR" || exit 1
 
 LOG_DIR="$HOME/Library/Logs/winston"

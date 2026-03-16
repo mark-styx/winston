@@ -138,7 +138,7 @@ beforeEach(() => {
     proposals: [],
     campaigns: [],
     projects: [
-      { id: 'p1', name: 'Winston', path: '/Users/mark/sentinel/winston', createdAt: '2026-03-10T00:00:00.000Z' },
+      { id: 'p1', name: 'Winston', path: '/home/dev/projects/winston', createdAt: '2026-03-10T00:00:00.000Z' },
       { id: 'p2', name: 'Rustmius', path: '/tmp/Rustmius', createdAt: '2026-03-10T00:00:00.000Z' },
     ],
     requests: [

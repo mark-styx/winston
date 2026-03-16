@@ -46,7 +46,7 @@ npm run typecheck    # tsc --noEmit (both packages)
 - Changing WebSocket message format or HTTP API contracts
 - Modifying config schema (affects `~/.winston/config.yaml`)
 - Service worker changes (affects PWA/offline behavior and update flow)
-- Port changes (breaks phone access at `192.168.1.147:3000`)
+- Port changes (breaks phone access at `<LAN_IP>:3000`)
 
 ### Never do
 - Commit API keys, tokens, or secrets

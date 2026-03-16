@@ -3,7 +3,7 @@ import { projectKey } from './state.js';
 
 describe('projectKey', () => {
   it('strips leading slash and replaces slashes with dashes', () => {
-    expect(projectKey('/Users/mark/winston')).toBe('Users-mark-winston');
+    expect(projectKey('/home/dev/winston')).toBe('home-dev-winston');
   });
 
   it('handles root path', () => {

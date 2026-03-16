@@ -8,7 +8,7 @@ function makeConfig(): WinstonConfig {
     llm: { baseUrl: '', apiKey: '', model: '', systemPrompt: '', providers: [] },
     agent: { maxIterations: 10, allowedCommands: ['*'] },
     terminal: { shell: '/bin/zsh', cwd: '/tmp' },
-    project: { directory: '/Users/mark/sentinel/winston' },
+    project: { directory: '/home/dev/projects/winston' },
     cli: { claudePath: '', cursorPath: '' },
     chat: {
       maxMessages: 500,

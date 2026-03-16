@@ -476,7 +476,7 @@ async function installSentinelDashboardMocks(page: Page) {
         {
           id: 'project-default',
           name: 'Winston',
-          path: '/Users/mark/sentinel/winston',
+          path: '/home/dev/projects/winston',
           createdAt: '2026-03-01T00:00:00.000Z',
         },
       ]);

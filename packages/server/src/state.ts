@@ -47,7 +47,7 @@ const WINSTON_DIR = path.join(os.homedir(), '.winston');
 const PROJECTS_DIR = path.join(WINSTON_DIR, 'projects');
 
 export function projectKey(dir: string): string {
-  // "/Users/mark/winston" → "Users-mark-winston"
+  // "/home/dev/winston" → "home-dev-winston"
   return dir.replace(/^\//, '').replace(/\//g, '-');
 }
 

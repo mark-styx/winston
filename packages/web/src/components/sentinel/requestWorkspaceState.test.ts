@@ -8,7 +8,7 @@ import {
 } from './requestWorkspaceState.js';
 
 const projects: ProjectInfo[] = [
-  { id: 'p1', name: 'Winston', path: '/Users/mark/sentinel/winston', createdAt: '2026-03-08T00:00:00.000Z' },
+  { id: 'p1', name: 'Winston', path: '/home/dev/projects/winston', createdAt: '2026-03-08T00:00:00.000Z' },
 ];
 
 const requests: RequestInfo[] = [
